@@ -62,7 +62,7 @@ behind it.
 | KC1 / KCA (multi) | required, after Single/IMG core | none | `Unsupported` | `Unsupported` | `Unsupported` |
 | Multi SysEx | only if verifiable | none | `Unsupported` | `Unsupported` | `Unsupported` |
 | KRA (arpeggio) | pass-through only | none | `Unsupported` | `Unsupported` | n/a |
-| FAT12 / 1.44 MB IMG | required | `Observed` | `Unsupported` | `Unsupported` | n/a |
+| FAT12 / 1.44 MB IMG | required | `Observed` | `Experimental` | `Unsupported` | n/a |
 | Bank capacity model | required | `VerifiedAgainstCorpus` | `Unsupported` | n/a | n/a |
 
 Writing is `Unsupported` everywhere on purpose. See
@@ -437,6 +437,34 @@ reference images exactly.
 The risk here is implementation correctness — 12-bit cluster packing, chain
 traversal, keeping both FAT copies in sync — not format discovery. Generated
 images will be cross-validated with an independent FAT tool (§31).
+
+## Reader (stage E3a) — `Experimental`
+
+`src/disk/fat12`, read-only. Implemented from the public FAT specification;
+the level is `Experimental` because it has not yet been run against the 15
+corpus images.
+
+| Rule | Source / evidence |
+| --- | --- |
+| BPB must say 512 B/sector, 1 sector/cluster, 1 reserved, 2 FATs, 224 root entries, 2880 sectors, 9 sectors/FAT, 18 sectors/track, 2 heads; otherwise the image is **not traversed** | FAT specification; no layout is guessed |
+| Root directory at `0x2600`, data at `0x4200`, clusters 2..2848 | derived from the BPB above; unit-tested |
+| 12-bit entries: even cluster = low byte + low nibble of the next, odd = high nibble + next byte | FAT specification; unit-tested at the bit level |
+| `0x000` free, `0xFF7` bad, `0xFF8`–`0xFFF` end of chain | FAT specification |
+| Missing `0x55AA` boot signature: reported, reading continues | some formatters omit it; the BPB already identifies the layout |
+| FAT copies compared entry by entry over clusters 2..2848; a file whose chain differs between them is `StructurallyAmbiguous` and not extracted | project rule: no guessing which copy is right |
+| A file is extracted only when its chain is loop-free, in range, owned by it alone, free of free/bad clusters, and exactly as long as its size needs | project rule (§5): never repair |
+| Long-file-name entries ignored (8.3 names are used); deleted entries skipped; subdirectories followed to depth 8 with loop protection | FAT specification |
+
+Cross-check: a unit test builds an image with **mtools** (`mformat`, `mcopy`,
+`mdel`, `mmd`) - including a file fragmented by a deletion and a
+subdirectory - and asserts that this reader returns every file byte for byte
+and reports the same free space as `mdir`. It runs in Linux CI and skips where
+mtools is absent.
+
+Not known from evidence: how a Kawai K5000 itself formats a disk (label,
+boot code, whether it writes the signature), and what FlashFloppy needs beyond
+the size (FlashFloppy's source says a raw `.img` is recognised by size alone).
+Both are checks for the corpus images and the hardware log.
 
 ---
 

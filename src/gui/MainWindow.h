@@ -11,6 +11,7 @@ class QAction;
 class QProgressBar;
 class QPushButton;
 class QSplitter;
+class QStackedWidget;
 
 namespace k5000::gui {
 
@@ -61,6 +62,10 @@ public:
     QAction* sortBankAction = nullptr;
     QAction* compactBankAction = nullptr;
     QAction* findAction = nullptr;
+    QAction* openImageAction = nullptr;
+    QAction* closeImageAction = nullptr;
+    QAction* extractSelectedAction = nullptr;
+    QAction* extractAllAction = nullptr;
     QAction* newProjectAction = nullptr;
     QAction* openProjectAction = nullptr;
     QAction* saveProjectAction = nullptr;
@@ -83,6 +88,18 @@ public:
     std::function<UnsavedChoice()> unsavedChangesPrompt;
     /// Replaceable for tests: asks where to save; empty means cancelled.
     std::function<QString()> saveAsPrompt;
+    /// Replaceable for tests: asks for a folder to extract into; empty means cancelled.
+    std::function<QString()> extractDirectoryPrompt;
+    /// Replaceable for tests: shows files that could not be extracted.
+    std::function<void(const QString& summary, const QStringList& details)> extractionReport;
+
+    enum class Destination { Singles = 0, DiskImages = 1 };
+    void showDestination(Destination destination);
+    [[nodiscard]] Destination destination() const noexcept { return destination_; }
+    [[nodiscard]] DiskImagePanel* diskImagePanel() const noexcept { return diskPanel_; }
+    /// Extract into `directory` (no dialog): the selected files, or all.
+    std::vector<library::ExportResult> extractImageFilesTo(const QString& directory, bool all);
+
     /// Replaceable for tests: shows what could not be resolved on opening.
     std::function<void(const QString& summary, const QStringList& problems)> openProblemsReport;
 
@@ -132,6 +149,10 @@ private:
     void applyViewSettings(const library::ViewSettings& view);
 
     AppController controller_;
+    DiskImagePanel* diskPanel_ = nullptr;
+    QStackedWidget* stack_ = nullptr;
+    QList<QPushButton*> navTabs_;
+    Destination destination_ = Destination::Singles;
     LibraryPanel* library_ = nullptr;
     BankPanel* bankA_ = nullptr;
     BankPanel* bankD_ = nullptr;

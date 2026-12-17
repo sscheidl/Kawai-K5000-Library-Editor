@@ -1,0 +1,1 @@
+k5000_add_subdirectory_if_present(fat12)

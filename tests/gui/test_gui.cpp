@@ -3,6 +3,7 @@
 // workspace underneath - not on pixels.
 
 #include "Fixtures.h"
+#include "ImageFixtures.h"
 #include "MainWindow.h"
 #include "TempDir.h"
 #include "Theme.h"
@@ -174,6 +175,8 @@ private Q_SLOTS:
     void aProjectIsNotSavedOverAPresetFile();
     void aCopyCannotOutliveItsLibraryEntry();
     void cancellingCloseKeepsAnImportRunning();
+    void diskImageOpensReadOnlyAndExtracts();
+    void aDamagedImageIsShownAndKeepsThePreviousOne();
     void screenshot();
 };
 
@@ -1106,6 +1109,72 @@ void GuiTest::cancellingCloseKeepsAnImportRunning() {
     QVERIFY(!s.window.openProjectFile(qpath(s.corpus.dir.path() / "none.k5kproj")));
     QVERIFY(prompts.reportSummary.contains(QStringLiteral("import")));
     QVERIFY(finished.wait(10000));
+}
+
+void GuiTest::diskImageOpensReadOnlyAndExtracts() {
+    Session s(false);
+    TempDir dir;
+    const auto bank = k5000::test::patternBytes(134660, 1);
+    const auto single = k5000::test::patternBytes(1060, 2);
+    auto built =
+        k5000::test::makeImage({{"BANKA.KAA", bank, {}}, {"BASS.KA1", single, {}}, {"BAD.KA1", single, {}}});
+    const auto badStart = static_cast<std::uint16_t>(built.bytes[built.entryOffsets[2] + 26] |
+                                                     (built.bytes[built.entryOffsets[2] + 27] << 8));
+    k5000::test::setFat(built.bytes, badStart, badStart); // a loop
+    const auto img = dir.write("DISK.IMG", built.bytes);
+
+    QVERIFY(!s.window.extractAllAction->isEnabled());
+    QVERIFY(s.window.controller().openDiskImage(qpath(img)));
+    s.window.showDestination(MainWindow::Destination::DiskImages);
+    DiskImagePanel* panel = s.window.diskImagePanel();
+    QCOMPARE(panel->table()->rowCount(), 3);
+    QCOMPARE(panel->table()->item(0, 0)->text(), QStringLiteral("BANKA.KAA"));
+    QCOMPARE(panel->table()->item(0, 2)->text(), QStringLiteral("264"));
+    QCOMPARE(panel->table()->item(2, 5)->text(), QStringLiteral("Malformed"));
+    QVERIFY(panel->summary()->text().contains(QStringLiteral("K5000")));
+    QVERIFY(s.window.extractAllAction->isEnabled());
+    QVERIFY(!s.window.extractSelectedAction->isEnabled()); // nothing selected yet
+
+    // Selected files only.
+    TempDir out;
+    panel->table()->selectRow(1);
+    QVERIFY(s.window.extractSelectedAction->isEnabled());
+    s.window.extractDirectoryPrompt = [&out] { return qpath(out.path()); };
+    QStringList refused;
+    s.window.extractionReport = [&refused](const QString&, const QStringList& details) { refused = details; };
+    s.window.extractSelectedAction->trigger();
+    QCOMPARE(k5000::test::readAll(out.path() / "BASS.KA1"), single);
+    QVERIFY(!std::filesystem::exists(out.path() / "BANKA.KAA"));
+    QVERIFY(refused.isEmpty());
+
+    // Extract All: the broken file is reported, the existing one is not replaced.
+    s.window.extractAllAction->trigger();
+    QCOMPARE(k5000::test::readAll(out.path() / "BANKA.KAA"), bank);
+    QCOMPARE(refused.size(), 2);
+    QVERIFY(refused.join(QLatin1Char('\n'))
+                .contains(QStringLiteral("BASS.KA1: a file with this name already exists")));
+    QVERIFY(refused.join(QLatin1Char('\n')).contains(QStringLiteral("BAD.KA1")));
+    QVERIFY(!std::filesystem::exists(out.path() / "BAD.KA1"));
+
+    // The image file was only read.
+    QCOMPARE(k5000::test::readAll(img), built.bytes);
+
+    s.window.closeImageAction->trigger();
+    QCOMPARE(panel->table()->rowCount(), 0);
+    QVERIFY(!s.window.extractAllAction->isEnabled());
+}
+
+void GuiTest::aDamagedImageIsShownAndKeepsThePreviousOne() {
+    Session s(false);
+    TempDir dir;
+    const auto good = dir.write(
+        "GOOD.IMG", k5000::test::makeImage({{"A.KA1", k5000::test::patternBytes(10, 1), {}}}).bytes);
+    const auto bad = dir.write("BAD.IMG", std::vector<std::uint8_t>(1000, 0));
+    QVERIFY(s.window.controller().openDiskImage(qpath(good)));
+    QSignalSpy messages(&s.window.controller(), &AppController::statusMessage);
+    QVERIFY(!s.window.controller().openDiskImage(qpath(bad)));
+    QVERIFY(messages.last().first().toString().contains(QStringLiteral("1.44 MB")));
+    QCOMPARE(s.window.diskImagePanel()->table()->rowCount(), 1); // GOOD.IMG is still shown
 }
 
 void GuiTest::screenshot() {

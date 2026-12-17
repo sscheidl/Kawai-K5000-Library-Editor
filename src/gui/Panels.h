@@ -106,6 +106,29 @@ private:
     QPlainTextEdit* diagnostics_;
 };
 
+/// The Disk Images destination: one image, read-only. Its files, their
+/// cluster chains, and every inconsistency found.
+class DiskImagePanel : public QFrame {
+    Q_OBJECT
+
+public:
+    explicit DiskImagePanel(AppController& controller, QWidget* parent = nullptr);
+
+    [[nodiscard]] QTableWidget* table() const noexcept { return table_; }
+    [[nodiscard]] QLabel* summary() const noexcept { return summary_; }
+    /// Files selected in the table, in table order (directories excluded).
+    [[nodiscard]] std::vector<const fat12::FileEntry*> selectedFiles() const;
+
+private:
+    void refresh();
+
+    AppController& controller_;
+    QLabel* title_;
+    QLabel* summary_;
+    QTableWidget* table_;
+    QPlainTextEdit* diagnostics_;
+};
+
 class ImportReportDialog : public QDialog {
     Q_OBJECT
 

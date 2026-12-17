@@ -6,6 +6,21 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added — stage E3a, reading disk images
+
+- **Disk Images page**: open a 1.44 MB FAT12 `.IMG` read-only and see its
+  files, sizes, cluster chains, fragmentation, used and free space, and every
+  inconsistency found.
+- **Extract Selected / Extract All**: byte-exact copies into new files, read
+  back before they get their name; existing files are never replaced; a file
+  whose cluster chain is inconsistent is reported and not copied.
+- `fat12` reader: refuses non-standard layouts rather than guessing; reports
+  differing FAT copies, loops, cross-links, free or bad clusters in a chain,
+  chains too short or too long, invalid 8.3 names, lost clusters.
+- `k5000cli img` and `k5000cli img-extract`.
+- Cross-check against mtools (an independent FAT implementation) in the unit
+  tests; Linux CI installs it.
+
 ### Added — stage E2a, projects
 
 - **Save and open the session** as a project file (`.k5kproj`): the Library
