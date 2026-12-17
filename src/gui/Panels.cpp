@@ -1,0 +1,448 @@
+#include "Panels.h"
+
+#include "Convert.h"
+#include "k5000/ka1/Parser.h"
+#include "k5000/kaa/Bank.h"
+
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QDragEnterEvent>
+#include <QFormLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QLocale>
+#include <QMimeData>
+#include <QPlainTextEdit>
+#include <QTableWidget>
+#include <QUrl>
+#include <QVBoxLayout>
+
+namespace k5000::gui {
+
+using namespace k5000::library;
+
+namespace {
+
+QStringList localPaths(const QMimeData* data) {
+    QStringList paths;
+    if (data != nullptr && data->hasUrls()) {
+        for (const QUrl& url : data->urls()) {
+            if (url.isLocalFile()) {
+                paths.push_back(url.toLocalFile());
+            }
+        }
+    }
+    return paths;
+}
+
+QString hexByte(std::uint8_t value) {
+    return QStringLiteral("0x%1")
+        .arg(value, 2, 16, QLatin1Char('0'))
+        .toUpper()
+        .replace(QLatin1Char('X'), QLatin1Char('x'));
+}
+
+QLabel* makeLabel(const QString& text, const char* objectName, QWidget* parent) {
+    auto* label = new QLabel(text, parent);
+    label->setObjectName(QString::fromLatin1(objectName));
+    return label;
+}
+
+} // namespace
+
+// --- LibraryView --------------------------------------------------------------
+
+void LibraryView::dragEnterEvent(QDragEnterEvent* event) {
+    if (!localPaths(event->mimeData()).isEmpty()) {
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+    } else {
+        event->ignore();
+    }
+}
+
+void LibraryView::dragMoveEvent(QDragMoveEvent* event) {
+    if (!localPaths(event->mimeData()).isEmpty()) {
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+    } else {
+        event->ignore();
+    }
+}
+
+void LibraryView::dropEvent(QDropEvent* event) {
+    const QStringList paths = localPaths(event->mimeData());
+    if (paths.isEmpty()) {
+        event->ignore();
+        return;
+    }
+    // Copy, never move: dropping a file here must not make the file manager
+    // think it may delete the original.
+    event->setDropAction(Qt::CopyAction);
+    event->accept();
+    Q_EMIT pathsDropped(paths);
+}
+
+// --- LibraryPanel -------------------------------------------------------------
+
+LibraryPanel::LibraryPanel(AppController& controller, QWidget* parent)
+    : QFrame(parent), controller_(controller), model_(new LibraryModel(controller, this)),
+      proxy_(new LibraryProxyModel(this)), view_(new LibraryView(this)), search_(new QLineEdit(this)),
+      count_(makeLabel({}, "panelStat", this)) {
+    setObjectName(QStringLiteral("panel"));
+    proxy_->setSourceModel(model_);
+
+    search_->setPlaceholderText(tr("Search name or source file"));
+    search_->setClearButtonEnabled(true);
+    search_->setAccessibleName(tr("Search library"));
+    connect(search_, &QLineEdit::textChanged, proxy_, &LibraryProxyModel::setQuery);
+
+    view_->setModel(proxy_);
+    view_->setAccessibleName(tr("Library"));
+    view_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    view_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    view_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    view_->setAlternatingRowColors(true);
+    view_->setShowGrid(false);
+    view_->setWordWrap(false);
+    view_->setSortingEnabled(true);
+    view_->sortByColumn(LibraryModel::NameColumn, Qt::AscendingOrder);
+    view_->verticalHeader()->hide();
+    view_->verticalHeader()->setDefaultSectionSize(view_->fontMetrics().height() + 10);
+    view_->horizontalHeader()->setHighlightSections(false);
+    view_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    view_->horizontalHeader()->setSectionResizeMode(LibraryModel::StatusColumn, QHeaderView::Stretch);
+    view_->horizontalHeader()->setMinimumSectionSize(36);
+    view_->setColumnWidth(LibraryModel::NameColumn, 96);
+    view_->setColumnWidth(LibraryModel::SlotColumn, 44);
+    view_->setColumnWidth(LibraryModel::SourceColumn, 112);
+    view_->setColumnWidth(LibraryModel::CompositionColumn, 104);
+    view_->setColumnWidth(LibraryModel::SizeColumn, 54);
+    view_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    view_->setDragEnabled(true);
+    view_->setAcceptDrops(true);
+    view_->setDragDropMode(QAbstractItemView::DragDrop);
+    view_->setDefaultDropAction(Qt::CopyAction);
+    view_->setDropIndicatorShown(false);
+    view_->setContextMenuPolicy(Qt::CustomContextMenu);
+
+    auto* header = new QHBoxLayout;
+    header->addWidget(makeLabel(tr("Library"), "panelTitle", this));
+    header->addStretch(1);
+    header->addWidget(count_);
+
+    auto* hint =
+        makeLabel(tr("Sorting and searching here change only this list - never a slot."), "hint", this);
+    hint->setWordWrap(true);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(10, 10, 10, 10);
+    layout->setSpacing(8);
+    layout->addLayout(header);
+    layout->addWidget(search_);
+    layout->addWidget(view_, 1);
+    layout->addWidget(hint);
+
+    connect(proxy_, &QAbstractItemModel::rowsInserted, this, &LibraryPanel::updateCount);
+    connect(proxy_, &QAbstractItemModel::rowsRemoved, this, &LibraryPanel::updateCount);
+    connect(proxy_, &QAbstractItemModel::modelReset, this, &LibraryPanel::updateCount);
+    connect(proxy_, &QAbstractItemModel::layoutChanged, this, &LibraryPanel::updateCount);
+    updateCount();
+}
+
+void LibraryPanel::updateCount() {
+    const int shown = proxy_->rowCount();
+    const int total = model_->rowCount();
+    count_->setText(shown == total ? tr("%n preset(s)", nullptr, total)
+                                   : tr("%1 of %2").arg(shown).arg(total));
+}
+
+std::vector<PresetPtr> LibraryPanel::selectedPresets() const {
+    QModelIndexList rows = view_->selectionModel()->selectedRows();
+    std::sort(rows.begin(), rows.end(),
+              [](const QModelIndex& a, const QModelIndex& b) { return a.row() < b.row(); });
+    std::vector<PresetPtr> presets;
+    for (const QModelIndex& index : rows) {
+        if (PresetPtr preset = proxy_->presetAt(index)) {
+            presets.push_back(std::move(preset));
+        }
+    }
+    return presets;
+}
+
+PresetPtr LibraryPanel::currentPreset() const {
+    return proxy_->presetAt(view_->currentIndex());
+}
+
+// --- BankPanel ----------------------------------------------------------------
+
+BankPanel::BankPanel(AppController& controller, BankId bank, QWidget* parent)
+    : QFrame(parent), controller_(controller), bank_(bank), model_(new BankModel(controller, bank, this)),
+      view_(new BankView(*model_, this)), stats_(makeLabel({}, "panelStat", this)),
+      warning_(makeLabel({}, "capacityWarning", this)) {
+    setObjectName(QStringLiteral("panel"));
+    view_->setAccessibleName(tr("Bank %1 slots").arg(QLatin1Char(bankLetter(bank))));
+
+    auto* header = new QHBoxLayout;
+    header->addWidget(makeLabel(tr("Bank %1").arg(QLatin1Char(bankLetter(bank))), "panelTitle", this));
+    header->addStretch(1);
+    header->addWidget(stats_);
+
+    warning_->setWordWrap(true);
+    warning_->hide();
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(10, 10, 10, 10);
+    layout->setSpacing(8);
+    layout->addLayout(header);
+    layout->addWidget(warning_);
+    layout->addWidget(view_, 1);
+
+    connect(&controller_, &AppController::workspaceChanged, this, &BankPanel::updateHeader);
+    updateHeader();
+}
+
+void BankPanel::updateHeader() {
+    const Workspace& workspace = controller_.workspace();
+    const std::size_t used = workspace.usedBytes(bank_);
+    const QLocale locale;
+    // Used and free budget are always shown (decision Q3).
+    stats_->setText(tr("%1 / %2 slots  \u00b7  %3 / %4 bytes (%5 %)")
+                        .arg(workspace.occupiedCount(bank_))
+                        .arg(kSlotsPerBank)
+                        .arg(locale.toString(static_cast<qulonglong>(used)),
+                             locale.toString(static_cast<qulonglong>(kaa::kPatchDataBudget)))
+                        .arg(static_cast<qulonglong>(used * 100 / kaa::kPatchDataBudget)));
+
+    const bool over = workspace.overByteBudget(bank_);
+    if (over) {
+        warning_->setText(tr("Over the 131,072-byte patch memory of a K5000 single bank by %1 bytes. This is "
+                             "a warning from a "
+                             "capacity model that has not been verified on the instrument; no bank file can "
+                             "be written from "
+                             "this workspace yet.")
+                              .arg(locale.toString(static_cast<qulonglong>(used - kaa::kPatchDataBudget))));
+    }
+    warning_->setVisible(over);
+}
+
+// --- InspectorPanel -----------------------------------------------------------
+
+InspectorPanel::InspectorPanel(QWidget* parent)
+    : QFrame(parent), title_(makeLabel({}, "panelTitle", this)), diagnostics_(new QPlainTextEdit(this)) {
+    setObjectName(QStringLiteral("panel"));
+
+    auto* form = new QFormLayout;
+    form->setLabelAlignment(Qt::AlignLeft);
+    form->setHorizontalSpacing(12);
+    form->setVerticalSpacing(5);
+    for (const QString& key : {tr("Name"), tr("Workspace slot"), tr("Source file"), tr("Container"),
+                               tr("Source slot"), tr("Sources"), tr("Wave kits"), tr("Size"), tr("Checksum"),
+                               tr("Status"), tr("Usable"), tr("Format support")}) {
+        auto* keyLabel = makeLabel(key, "inspectorKey", this);
+        auto* valueLabel = new QLabel(this);
+        valueLabel->setWordWrap(true);
+        valueLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        form->addRow(keyLabel, valueLabel);
+        rows_.push_back({key, valueLabel});
+    }
+
+    diagnostics_->setReadOnly(true);
+    diagnostics_->setAccessibleName(tr("Diagnostics"));
+    diagnostics_->setPlaceholderText(tr("No diagnostics."));
+    diagnostics_->setMinimumHeight(90);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(10, 10, 10, 10);
+    layout->setSpacing(8);
+    layout->addWidget(makeLabel(tr("Inspector"), "panelStat", this));
+    layout->addWidget(title_);
+    layout->addLayout(form);
+    layout->addWidget(makeLabel(tr("Diagnostics"), "inspectorKey", this));
+    layout->addWidget(diagnostics_, 1);
+    clear();
+}
+
+void InspectorPanel::setValue(const QString& key, const QString& value) {
+    for (const auto& row : rows_) {
+        if (row.first == key) {
+            row.second->setText(value);
+            return;
+        }
+    }
+}
+
+QString InspectorPanel::value(const QString& key) const {
+    for (const auto& row : rows_) {
+        if (row.first == key) {
+            return row.second->text();
+        }
+    }
+    return {};
+}
+
+void InspectorPanel::clear() {
+    title_->setText(tr("Nothing selected"));
+    for (const auto& row : rows_) {
+        row.second->setText(QStringLiteral("\u2014"));
+    }
+    diagnostics_->clear();
+}
+
+void InspectorPanel::showEmptySlot(SlotRef slot) {
+    clear();
+    title_->setText(tr("%1 - empty slot").arg(toQString(slot.label())));
+    setValue(tr("Workspace slot"), toQString(slot.label()));
+}
+
+void InspectorPanel::showPreset(const PresetPtr& preset, std::optional<SlotRef> slot) {
+    if (!preset) {
+        clear();
+        return;
+    }
+    const ka1::Single& single = preset->single;
+    const QLocale locale;
+    const QString dash = QStringLiteral("\u2014");
+
+    title_->setText(toQString(single.trimmedName()));
+
+    QString rawName;
+    for (const std::uint8_t byte : single.rawName) {
+        rawName += QStringLiteral("%1 ").arg(byte, 2, 16, QLatin1Char('0')).toUpper();
+    }
+    setValue(tr("Name"), tr("\"%1\"  (bytes %2)").arg(toQString(single.name), rawName.trimmed()));
+    setValue(tr("Workspace slot"), slot ? toQString(slot->label()) : tr("not placed (Library)"));
+    setValue(tr("Source file"), toQString(preset->sourceFile));
+    setValue(tr("Container"), toQString(library::toString(preset->container)));
+    setValue(tr("Source slot"),
+             preset->sourceSlot
+                 ? tr("%1 (bank letter not stored in a KAA)").arg(toQString(preset->sourceSlotLabel()))
+                 : tr("none - a standalone KA1 has no slot"));
+    setValue(tr("Sources"), tr("%1  (%2)").arg(single.sourceCount).arg(toQString(preset->composition())));
+
+    QStringList kits;
+    for (const ka1::SourceDescriptor& source : single.sources) {
+        kits << tr("S%1 %2 (%3)")
+                    .arg(source.index + 1)
+                    .arg(toQString(ka1::toString(source.type)))
+                    .arg(source.waveKit);
+    }
+    setValue(tr("Wave kits"), kits.isEmpty() ? dash : kits.join(QStringLiteral(", ")));
+    setValue(tr("Size"), tr("%1 bytes").arg(locale.toString(static_cast<qulonglong>(preset->size()))));
+    setValue(tr("Checksum"), tr("stored %1, calculated %2 - %3")
+                                 .arg(hexByte(single.checksumStored), hexByte(single.checksumCalculated),
+                                      single.checksumMatches() ? tr("match") : tr("MISMATCH")));
+    setValue(tr("Status"), statusText(*preset));
+    setValue(tr("Usable"), preset->usable() ? tr("yes - can be placed and exported byte-exact")
+                                            : tr("no - listed for inspection only"));
+
+    // Wording comes from the format descriptors, not from this file (Q4).
+    const FormatSupport& support =
+        preset->container == ContainerKind::KaaBank ? kaa::support() : ka1::support();
+    setValue(tr("Format support"),
+             tr("%1: reading %2, writing %3")
+                 .arg(toQString(support.format), toQString(k5000::toString(support.parsing)),
+                      toQString(k5000::toString(support.writing))));
+
+    QStringList lines;
+    if (preset->containerSuspect) {
+        lines << tr(
+            "Every readable slot of this bank failed its checksum. The bank's base address is suspect, "
+            "so these bytes probably belong to other patches.");
+    }
+    for (const Diagnostic& diagnostic : single.diagnostics) {
+        lines << tr("[%1] %2").arg(toQString(k5000::toString(diagnostic.severity)),
+                                   toQString(diagnostic.message()));
+    }
+    diagnostics_->setPlainText(lines.join(QLatin1Char('\n')));
+}
+
+// --- ImportReportDialog -------------------------------------------------------
+
+ImportReportDialog::ImportReportDialog(const std::vector<FileReport>& report, const ImportSummary& summary,
+                                       QWidget* parent)
+    : QDialog(parent), table_(new QTableWidget(this)),
+      problemsOnly_(new QCheckBox(tr("Show problems only"), this)) {
+    setWindowTitle(tr("Import Report"));
+    resize(900, 520);
+
+    QString headline = tr("%1 preset(s) added (%2 usable) from %3 file(s).")
+                           .arg(summary.presetsAdded)
+                           .arg(summary.presetsUsable)
+                           .arg(summary.filesSeen);
+    if (summary.problems > 0) {
+        headline += tr(" %1 file(s) reported a problem.").arg(summary.problems);
+    }
+    if (summary.ignoredFiles > 0) {
+        headline +=
+            tr(" %1 unrelated file(s) in the scanned folders were ignored.").arg(summary.ignoredFiles);
+    }
+    if (summary.cancelled) {
+        headline += tr(" The import was cancelled before all files were read.");
+    }
+    auto* summaryLabel = new QLabel(headline, this);
+    summaryLabel->setWordWrap(true);
+
+    table_->setColumnCount(5);
+    table_->setHorizontalHeaderLabels({tr("File"), tr("Format"), tr("Result"), tr("Presets"), tr("Details")});
+    table_->setRowCount(static_cast<int>(report.size()));
+    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table_->setAlternatingRowColors(true);
+    table_->setShowGrid(false);
+    table_->verticalHeader()->hide();
+    table_->horizontalHeader()->setStretchLastSection(true);
+
+    isProblem_.reserve(report.size());
+    for (std::size_t i = 0; i < report.size(); ++i) {
+        const FileReport& file = report[i];
+        const int row = static_cast<int>(i);
+        isProblem_.push_back(file.hasProblem());
+
+        auto* name = new QTableWidgetItem(toQString(file.path.filename()));
+        name->setToolTip(toQString(file.path));
+        table_->setItem(row, 0, name);
+        table_->setItem(row, 1, new QTableWidgetItem(toQString(file.detectedFormat)));
+        auto* outcome = new QTableWidgetItem(toQString(library::toString(file.outcome)));
+        if (file.hasProblem()) {
+            outcome->setForeground(QColor(0xd7, 0xb3, 0x6b));
+        }
+        table_->setItem(row, 2, outcome);
+        table_->setItem(row, 3, new QTableWidgetItem(QString::number(file.presetsListed)));
+
+        // Source file, format, location, expected and actual - never a bare
+        // exception string (specification section 35).
+        QStringList details{toQString(file.message)};
+        for (const Diagnostic& diagnostic : file.diagnostics) {
+            details << toQString(diagnostic.message());
+        }
+        auto* detail = new QTableWidgetItem(details.first());
+        detail->setToolTip(details.join(QLatin1Char('\n')));
+        table_->setItem(row, 4, detail);
+    }
+    table_->resizeColumnsToContents();
+    table_->setColumnWidth(0, std::min(table_->columnWidth(0), 260));
+
+    problemsOnly_->setChecked(summary.problems > 0);
+    connect(problemsOnly_, &QCheckBox::toggled, this, &ImportReportDialog::applyFilter);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->addWidget(summaryLabel);
+    layout->addWidget(problemsOnly_);
+    layout->addWidget(table_, 1);
+    layout->addWidget(buttons);
+    applyFilter();
+}
+
+void ImportReportDialog::applyFilter() {
+    for (int row = 0; row < table_->rowCount(); ++row) {
+        table_->setRowHidden(row, problemsOnly_->isChecked() && !isProblem_[static_cast<std::size_t>(row)]);
+    }
+}
+
+} // namespace k5000::gui

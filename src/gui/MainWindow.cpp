@@ -1,0 +1,696 @@
+#include "MainWindow.h"
+
+#include "Convert.h"
+#include "k5000/ka1/Parser.h"
+#include "k5000/kaa/Bank.h"
+
+#include <QActionGroup>
+#include <QApplication>
+#include <QFileDialog>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QResizeEvent>
+#include <QSplitter>
+#include <QStatusBar>
+#include <QVBoxLayout>
+
+namespace k5000::gui {
+
+using namespace k5000::library;
+
+MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
+    setWindowTitle(tr("K5000 Librarian"));
+    resize(1500, 900);
+    setMinimumSize(980, 600);
+
+    library_ = new LibraryPanel(controller_, this);
+    bankA_ = new BankPanel(controller_, BankId::A, this);
+    bankD_ = new BankPanel(controller_, BankId::D, this);
+    inspector_ = new InspectorPanel(this);
+
+    // A / D switch for the single-bank layout. Hovering a drag over a button
+    // brings that bank forward, so a cross-bank drag needs no mode change.
+    switchA_ = new QPushButton(tr("Bank A"), this);
+    switchD_ = new QPushButton(tr("Bank D"), this);
+    for (QPushButton* button : {switchA_, switchD_}) {
+        button->setObjectName(QStringLiteral("bankSwitch"));
+        button->setCheckable(true);
+        button->setAcceptDrops(true);
+        button->installEventFilter(this);
+    }
+    connect(switchA_, &QPushButton::clicked, this, [this] { showBank(BankId::A); });
+    connect(switchD_, &QPushButton::clicked, this, [this] { showBank(BankId::D); });
+
+    bankSwitch_ = new QWidget(this);
+    auto* switchLayout = new QHBoxLayout(bankSwitch_);
+    switchLayout->setContentsMargins(0, 0, 0, 0);
+    switchLayout->setSpacing(5);
+    switchLayout->addWidget(switchA_);
+    switchLayout->addWidget(switchD_);
+    switchLayout->addStretch(1);
+
+    auto* banks = new QSplitter(Qt::Horizontal, this);
+    banks->setChildrenCollapsible(false);
+    banks->addWidget(bankA_);
+    banks->addWidget(bankD_);
+
+    auto* center = new QWidget(this);
+    auto* centerLayout = new QVBoxLayout(center);
+    centerLayout->setContentsMargins(0, 0, 0, 0);
+    centerLayout->setSpacing(6);
+    centerLayout->addWidget(bankSwitch_);
+    centerLayout->addWidget(banks, 1);
+
+    auto* splitter = new QSplitter(Qt::Horizontal, this);
+    splitter->setChildrenCollapsible(false);
+    splitter->addWidget(library_);
+    splitter->addWidget(center);
+    splitter->addWidget(inspector_);
+    splitter->setStretchFactor(0, 0);
+    splitter->setStretchFactor(1, 1);
+    splitter->setStretchFactor(2, 0);
+    splitter->setSizes({500, 700, 300});
+    library_->setMinimumWidth(320);
+    inspector_->setMinimumWidth(260);
+
+    auto* page = new QWidget(this);
+    auto* pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(0, 0, 0, 0);
+    pageLayout->setSpacing(0);
+    pageLayout->addWidget(createNavigationBar());
+    auto* body = new QWidget(page);
+    auto* bodyLayout = new QVBoxLayout(body);
+    bodyLayout->setContentsMargins(10, 10, 10, 10);
+    bodyLayout->addWidget(splitter);
+    pageLayout->addWidget(body, 1);
+    setCentralWidget(page);
+
+    progress_ = new QProgressBar(this);
+    progress_->setFixedWidth(180);
+    progress_->hide();
+    cancelImport_ = new QPushButton(tr("Cancel"), this);
+    cancelImport_->hide();
+    statusBar()->addPermanentWidget(progress_);
+    statusBar()->addPermanentWidget(cancelImport_);
+    connect(cancelImport_, &QPushButton::clicked, &controller_, &AppController::cancelImport);
+
+    createActions();
+    createMenus();
+    connectViews();
+
+    setDensity(Density::Normal);
+    updateBankLayout();
+    showBank(BankId::A);
+    updateActions();
+    updateInspector();
+    statusBar()->showMessage(
+        tr("Import KA1 files, KAA banks or folders to begin. Source files are never modified."));
+}
+
+QWidget* MainWindow::createNavigationBar() {
+    auto* bar = new QWidget(this);
+    bar->setObjectName(QStringLiteral("navBar"));
+    bar->setAttribute(Qt::WA_StyledBackground, true);
+
+    auto* mark = new QLabel(QStringLiteral("K5"), bar);
+    mark->setObjectName(QStringLiteral("brandMark"));
+    mark->setAlignment(Qt::AlignCenter);
+    auto* title = new QLabel(tr("K5000 Librarian"), bar);
+    title->setObjectName(QStringLiteral("brandTitle"));
+    auto* sub = new QLabel(tr("Offline patch library \u00b7 K5000S / K5000R"), bar);
+    sub->setObjectName(QStringLiteral("brandSub"));
+    auto* brand = new QVBoxLayout;
+    brand->setSpacing(1);
+    brand->addWidget(title);
+    brand->addWidget(sub);
+
+    auto* layout = new QHBoxLayout(bar);
+    layout->setContentsMargins(14, 9, 14, 9);
+    layout->setSpacing(10);
+    layout->addWidget(mark);
+    layout->addLayout(brand);
+    layout->addSpacing(24);
+
+    // The five destinations of the specification. Only Singles exists in this
+    // version; the others are shown disabled rather than as empty mock pages.
+    const QStringList destinations{tr("Singles"), tr("Multis"), tr("Disk Images"), tr("SysEx"),
+                                   tr("Settings")};
+    for (int i = 0; i < destinations.size(); ++i) {
+        auto* tab = new QPushButton(destinations[i], bar);
+        tab->setObjectName(QStringLiteral("navTab"));
+        tab->setCheckable(true);
+        tab->setChecked(i == 0);
+        tab->setEnabled(i == 0);
+        if (i != 0) {
+            tab->setToolTip(tr("Not available in this version."));
+        }
+        layout->addWidget(tab);
+    }
+    layout->addStretch(1);
+    return bar;
+}
+
+void MainWindow::createActions() {
+    const auto make = [this](const QString& text, const QKeySequence& shortcut, auto slot) {
+        auto* action = new QAction(text, this);
+        if (!shortcut.isEmpty()) {
+            action->setShortcut(shortcut);
+        }
+        connect(action, &QAction::triggered, this, slot);
+        addAction(action);
+        return action;
+    };
+
+    importFilesAction = make(tr("&Import Files..."), QKeySequence::Open, [this] { importFiles(); });
+    importFolderAction = make(tr("Import &Folder..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O),
+                              [this] { importFolder(); });
+    importReportAction = make(tr("Import &Report..."), {}, [this] { showImportReport(); });
+    exportAction =
+        make(tr("&Export as KA1..."), QKeySequence(Qt::CTRL | Qt::Key_E), [this] { exportSelection(); });
+
+    undoAction = make(tr("&Undo"), QKeySequence::Undo, [this] { controller_.undo(); });
+    redoAction = make(tr("&Redo"), {}, [this] { controller_.redo(); });
+    redoAction->setShortcuts(
+        {QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)});
+    cutAction = make(tr("Cu&t"), QKeySequence::Cut, [this] { cutSelection(); });
+    copyAction = make(tr("&Copy"), QKeySequence::Copy, [this] { copySelection(); });
+    pasteAction = make(tr("&Paste"), QKeySequence::Paste, [this] { pasteClipboard(); });
+    clearAction = make(tr("C&lear Slots"), QKeySequence::Delete, [this] { clearSelection(); });
+    swapAction = make(tr("S&wap the Two Selected Slots"), {}, [this] { swapSelection(); });
+
+    // Present, visible and disabled: renaming needs a KA1 writer, and writing
+    // is Unsupported until the reserved bytes of the common block are known.
+    renameAction = make(tr("Re&name..."), QKeySequence(Qt::Key_F2), [] {});
+    renameAction->setEnabled(false);
+    renameAction->setToolTip(tr("Renaming is not available: it would require writing a modified KA1, and KA1 "
+                                "writing is not verified yet."));
+
+    addToBankAAction = make(tr("Add to Bank &A"), {}, [this] { addSelectionToBank(BankId::A); });
+    addToBankDAction = make(tr("Add to Bank &D"), {}, [this] { addSelectionToBank(BankId::D); });
+    sortBankAction = make(tr("&Sort Slots by Name..."), {}, [this] { sortFocusedBank(); });
+    compactBankAction = make(tr("Close &Gaps"), {}, [this] { controller_.compactBank(focusedBank()); });
+
+    findAction = make(tr("&Find in Library"), QKeySequence::Find, [this] {
+        library_->searchField()->setFocus(Qt::ShortcutFocusReason);
+        library_->searchField()->selectAll();
+    });
+}
+
+void MainWindow::createMenus() {
+    QMenu* file = menuBar()->addMenu(tr("&File"));
+    file->addAction(importFilesAction);
+    file->addAction(importFolderAction);
+    file->addAction(importReportAction);
+    file->addSeparator();
+    file->addAction(exportAction);
+    file->addSeparator();
+    QAction* quit = file->addAction(tr("E&xit"));
+    quit->setShortcut(QKeySequence::Quit);
+    connect(quit, &QAction::triggered, this, &QWidget::close);
+
+    QMenu* edit = menuBar()->addMenu(tr("&Edit"));
+    edit->addAction(undoAction);
+    edit->addAction(redoAction);
+    edit->addSeparator();
+    edit->addAction(cutAction);
+    edit->addAction(copyAction);
+    edit->addAction(pasteAction);
+    edit->addAction(clearAction);
+    edit->addAction(swapAction);
+    edit->addAction(renameAction);
+    edit->addSeparator();
+    edit->addAction(findAction);
+    edit->setToolTipsVisible(true);
+
+    QMenu* bank = menuBar()->addMenu(tr("&Bank"));
+    bank->addAction(addToBankAAction);
+    bank->addAction(addToBankDAction);
+    bank->addSeparator();
+    bank->addAction(sortBankAction);
+    bank->addAction(compactBankAction);
+
+    QMenu* view = menuBar()->addMenu(tr("&View"));
+    auto* densityGroup = new QActionGroup(this);
+    const QStringList densityNames{tr("&Compact Cards"), tr("&Normal Cards"), tr("&Detailed Cards")};
+    for (int i = 0; i < densityNames.size(); ++i) {
+        QAction* action = view->addAction(densityNames[i]);
+        action->setCheckable(true);
+        action->setChecked(i == static_cast<int>(density_));
+        action->setData(i);
+        densityGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, i] { setDensity(static_cast<Density>(i)); });
+    }
+    view->addSeparator();
+    auto* layoutGroup = new QActionGroup(this);
+    const QStringList layoutNames{tr("Bank Layout: &Automatic"), tr("Bank Layout: A and D &Side by Side"),
+                                  tr("Bank Layout: &One Bank")};
+    for (int i = 0; i < layoutNames.size(); ++i) {
+        QAction* action = view->addAction(layoutNames[i]);
+        action->setCheckable(true);
+        action->setChecked(i == 0);
+        layoutGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, i] { setBankLayout(static_cast<BankLayout>(i)); });
+    }
+    densityGroup->setObjectName(QStringLiteral("densityGroup"));
+
+    QMenu* help = menuBar()->addMenu(tr("&Help"));
+    QAction* support = help->addAction(tr("&Format Support..."));
+    connect(support, &QAction::triggered, this, [this] { showFormatSupport(); });
+}
+
+void MainWindow::connectViews() {
+    connect(&controller_, &AppController::statusMessage, this, [this](const QString& text, bool warning) {
+        statusBar()->showMessage(warning ? tr("\u26a0 %1").arg(text) : text);
+    });
+    connect(&controller_, &AppController::undoStateChanged, this, &MainWindow::updateActions);
+    connect(&controller_, &AppController::clipboardChanged, this, &MainWindow::updateActions);
+    connect(&controller_, &AppController::workspaceChanged, this, [this] {
+        updateActions();
+        updateInspector();
+    });
+
+    connect(&controller_, &AppController::importStarted, this, [this] {
+        progress_->setRange(0, 0);
+        progress_->show();
+        cancelImport_->show();
+        updateActions();
+    });
+    connect(&controller_, &AppController::importProgress, this,
+            [this](int done, int total, const QString& file) {
+                if (total == 0) {
+                    // Still scanning folders: the file count is not known yet.
+                    progress_->setRange(0, 0);
+                    statusBar()->showMessage(tr("Scanning folders..."));
+                    return;
+                }
+                progress_->setRange(0, total);
+                progress_->setValue(done);
+                if (!file.isEmpty()) {
+                    statusBar()->showMessage(tr("Reading %1 (%2 of %3)").arg(file).arg(done + 1).arg(total));
+                }
+            });
+    connect(&controller_, &AppController::importFinished, this, [this](const ImportSummary& summary) {
+        lastSummary_ = summary;
+        progress_->hide();
+        cancelImport_->hide();
+        updateActions();
+    });
+
+    connect(library_->view(), &LibraryView::pathsDropped, &controller_, &AppController::startImport);
+
+    QAbstractItemView* const views[] = {library_->view(), bankA_->view(), bankD_->view()};
+    for (QAbstractItemView* view : views) {
+        view->installEventFilter(this);
+        connect(view->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
+            updateActions();
+            updateInspector();
+        });
+        connect(view->selectionModel(), &QItemSelectionModel::currentChanged, this,
+                [this] { updateInspector(); });
+        connect(view, &QWidget::customContextMenuRequested, this,
+                [this, view](const QPoint& position) { showContextMenu(view, position); });
+    }
+    for (BankPanel* panel : {bankA_, bankD_}) {
+        connect(panel->view(), &BankView::densityStepRequested, this, [this](int step) {
+            const int next = std::clamp(static_cast<int>(density_) + step, 0, 2);
+            setDensity(static_cast<Density>(next));
+        });
+    }
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::FocusIn) {
+        if (watched == library_->view()) {
+            setActivePane(Pane::Library);
+        } else if (watched == bankA_->view()) {
+            setActivePane(Pane::BankA);
+        } else if (watched == bankD_->view()) {
+            setActivePane(Pane::BankD);
+        }
+    } else if (event->type() == QEvent::DragEnter && (watched == switchA_ || watched == switchD_)) {
+        showBank(watched == switchA_ ? BankId::A : BankId::D);
+        event->ignore();
+        return true;
+    } else if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        // Esc drops a pending cut and the selection; it changes no slot.
+        controller_.clearClipboard();
+        if (auto* view = qobject_cast<QAbstractItemView*>(watched)) {
+            view->clearSelection();
+        }
+        return true;
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+    QMainWindow::resizeEvent(event);
+    updateBankLayout();
+}
+
+void MainWindow::setBankLayout(BankLayout layout) {
+    bankLayout_ = layout;
+    updateBankLayout();
+}
+
+void MainWindow::setDensity(Density density) {
+    density_ = density;
+    bankA_->view()->setDensity(density);
+    bankD_->view()->setDensity(density);
+    if (const auto* group = findChild<QActionGroup*>(QStringLiteral("densityGroup"))) {
+        for (QAction* action : group->actions()) {
+            action->setChecked(action->data().toInt() == static_cast<int>(density));
+        }
+    }
+    updateBankLayout();
+}
+
+void MainWindow::updateBankLayout() {
+    // docs/UI_SPEC.md: dual-bank from 1920 px at Compact or Normal density,
+    // otherwise one bank with an A/D switch. The user can override either way.
+    bool dual = false;
+    switch (bankLayout_) {
+    case BankLayout::Automatic:
+        dual = width() >= kDualBankMinimumWidth && density_ != Density::Detailed;
+        break;
+    case BankLayout::Dual:
+        dual = true;
+        break;
+    case BankLayout::Single:
+        dual = false;
+        break;
+    }
+    dualShown_ = dual;
+    bankSwitch_->setVisible(!dual);
+    bankA_->setVisible(dual || shownBank_ == BankId::A);
+    bankD_->setVisible(dual || shownBank_ == BankId::D);
+}
+
+void MainWindow::showBank(BankId bank) {
+    shownBank_ = bank;
+    switchA_->setChecked(bank == BankId::A);
+    switchD_->setChecked(bank == BankId::D);
+    updateBankLayout();
+    updateActions();
+}
+
+void MainWindow::setActivePane(Pane pane) {
+    if (activePane_ != pane) {
+        activePane_ = pane;
+        updateActions();
+        updateInspector();
+    }
+}
+
+BankPanel* MainWindow::activeBankPanel() const {
+    switch (activePane_) {
+    case Pane::BankA:
+        return bankA_;
+    case Pane::BankD:
+        return bankD_;
+    case Pane::Library:
+        break;
+    }
+    return nullptr;
+}
+
+BankId MainWindow::focusedBank() const {
+    if (const BankPanel* panel = activeBankPanel()) {
+        return panel->bank();
+    }
+    return shownBank_;
+}
+
+void MainWindow::updateActions() {
+    const CommandStack& stack = controller_.undoStack();
+    undoAction->setEnabled(stack.canUndo());
+    undoAction->setText(stack.canUndo() ? tr("&Undo %1").arg(toQString(stack.undoText())) : tr("&Undo"));
+    redoAction->setEnabled(stack.canRedo());
+    redoAction->setText(stack.canRedo() ? tr("&Redo %1").arg(toQString(stack.redoText())) : tr("&Redo"));
+
+    const BankPanel* panel = activeBankPanel();
+    const Workspace& workspace = controller_.workspace();
+    int occupiedSelected = 0;
+    int selectedSlots = 0;
+    if (panel != nullptr) {
+        const auto slots = panel->view()->selectedSlots();
+        selectedSlots = static_cast<int>(slots.size());
+        for (const SlotRef& ref : slots) {
+            occupiedSelected += workspace.occupied(ref) ? 1 : 0;
+        }
+    }
+    const auto libraryPresets =
+        activePane_ == Pane::Library ? library_->selectedPresets() : std::vector<PresetPtr>{};
+    const bool usableInLibrary = std::any_of(libraryPresets.begin(), libraryPresets.end(),
+                                             [](const PresetPtr& p) { return p->usable(); });
+
+    cutAction->setEnabled(occupiedSelected > 0);
+    copyAction->setEnabled(occupiedSelected > 0 || usableInLibrary);
+    pasteAction->setEnabled(panel != nullptr && controller_.canPaste() &&
+                            panel->view()->targetSlot().has_value());
+    clearAction->setEnabled(occupiedSelected > 0);
+    swapAction->setEnabled(panel != nullptr && selectedSlots == 2);
+    exportAction->setEnabled(occupiedSelected > 0 || usableInLibrary);
+    addToBankAAction->setEnabled(usableInLibrary);
+    addToBankDAction->setEnabled(usableInLibrary);
+
+    const BankId bank = focusedBank();
+    const QChar letter = QLatin1Char(bankLetter(bank));
+    sortBankAction->setText(tr("&Sort Bank %1 Slots by Name...").arg(letter));
+    sortBankAction->setEnabled(workspace.occupiedCount(bank) >= 2);
+    compactBankAction->setText(tr("Close &Gaps in Bank %1").arg(letter));
+    compactBankAction->setEnabled(workspace.occupiedCount(bank) >= 1);
+
+    const bool importing = controller_.importRunning();
+    importFilesAction->setEnabled(!importing);
+    importFolderAction->setEnabled(!importing);
+    importReportAction->setEnabled(!controller_.lastImportReport().empty());
+}
+
+void MainWindow::updateInspector() {
+    if (const BankPanel* panel = activeBankPanel()) {
+        const QModelIndex current = panel->view()->currentIndex();
+        if (!current.isValid()) {
+            inspector_->clear();
+            return;
+        }
+        const SlotRef ref = panel->model()->slotRef(current.row());
+        if (const PresetPtr preset = controller_.workspace().at(ref)) {
+            inspector_->showPreset(preset, ref);
+        } else {
+            inspector_->showEmptySlot(ref);
+        }
+        return;
+    }
+    if (const PresetPtr preset = library_->currentPreset()) {
+        inspector_->showPreset(preset, std::nullopt);
+    } else {
+        inspector_->clear();
+    }
+}
+
+void MainWindow::showContextMenu(QWidget* view, const QPoint& position) {
+    view->setFocus(Qt::MouseFocusReason);
+    QMenu menu(this);
+    menu.setToolTipsVisible(true);
+    if (view == library_->view()) {
+        menu.addAction(addToBankAAction);
+        menu.addAction(addToBankDAction);
+        menu.addSeparator();
+        menu.addAction(copyAction);
+        menu.addAction(exportAction);
+    } else {
+        menu.addAction(cutAction);
+        menu.addAction(copyAction);
+        menu.addAction(pasteAction);
+        menu.addAction(clearAction);
+        menu.addAction(swapAction);
+        menu.addAction(renameAction);
+        menu.addSeparator();
+        menu.addAction(exportAction);
+        menu.addSeparator();
+        menu.addAction(sortBankAction);
+        menu.addAction(compactBankAction);
+    }
+    menu.exec(view->mapToGlobal(position));
+}
+
+void MainWindow::importFiles() {
+    const QStringList files = QFileDialog::getOpenFileNames(
+        this, tr("Import K5000 Singles"), {}, tr("K5000 singles (*.ka1 *.KA1 *.kaa *.KAA);;All files (*)"));
+    if (!files.isEmpty()) {
+        controller_.startImport(files);
+    }
+}
+
+void MainWindow::importFolder() {
+    const QString folder =
+        QFileDialog::getExistingDirectory(this, tr("Import Folder (including subfolders)"));
+    if (!folder.isEmpty()) {
+        controller_.startImport({folder});
+    }
+}
+
+void MainWindow::showImportReport() {
+    ImportReportDialog dialog(controller_.lastImportReport(), lastSummary_, this);
+    dialog.exec();
+}
+
+void MainWindow::exportSelection() {
+    std::vector<ExportItem> items;
+    if (const BankPanel* panel = activeBankPanel()) {
+        for (const SlotRef& ref : panel->view()->selectedSlots()) {
+            if (const PresetPtr preset = controller_.workspace().at(ref)) {
+                items.push_back({preset, suggestedFileName(*preset, ref)});
+            }
+        }
+    } else {
+        for (const PresetPtr& preset : library_->selectedPresets()) {
+            if (preset->usable()) {
+                items.push_back({preset, suggestedFileName(*preset)});
+            }
+        }
+    }
+    if (items.empty()) {
+        return;
+    }
+
+    const QString note =
+        tr("The preset is written exactly as it was imported, byte for byte. Existing files are "
+           "never overwritten.");
+    if (items.size() == 1) {
+        // No overwrite prompt from the dialog: an existing file is refused by
+        // the exporter, and offering to replace it would be a false promise.
+        const QString file = QFileDialog::getSaveFileName(
+            this, tr("Export as KA1"), toQString(items.front().fileName), tr("K5000 single (*.KA1)"), nullptr,
+            QFileDialog::DontConfirmOverwrite);
+        if (file.isEmpty()) {
+            return;
+        }
+        const ExportResult result = controller_.exportToFile(items.front().preset, file);
+        if (!result.ok()) {
+            QMessageBox::warning(this, tr("Export as KA1"),
+                                 tr("%1 was not exported:\n%2\n\n%3")
+                                     .arg(toQString(result.target), toQString(result.message), note));
+        }
+        return;
+    }
+
+    const QString directory =
+        QFileDialog::getExistingDirectory(this, tr("Export %1 presets as KA1 into...").arg(items.size()));
+    if (directory.isEmpty()) {
+        return;
+    }
+    const auto results = controller_.exportToDirectory(items, directory);
+    QStringList refused;
+    for (const ExportResult& result : results) {
+        if (!result.ok()) {
+            refused << tr("%1: %2").arg(toQString(result.target.filename()), toQString(result.message));
+        }
+    }
+    if (!refused.isEmpty()) {
+        QMessageBox box(QMessageBox::Warning, tr("Export as KA1"),
+                        tr("%1 of %2 presets were exported. %3 were not.\n\n%4")
+                            .arg(results.size() - static_cast<std::size_t>(refused.size()))
+                            .arg(results.size())
+                            .arg(refused.size())
+                            .arg(note),
+                        QMessageBox::Ok, this);
+        box.setDetailedText(refused.join(QLatin1Char('\n')));
+        box.exec();
+    }
+}
+
+void MainWindow::addSelectionToBank(BankId bank) {
+    if (controller_.addToBank(library_->selectedPresets(), bank) && !dualShown_) {
+        showBank(bank);
+    }
+}
+
+void MainWindow::cutSelection() {
+    if (const BankPanel* panel = activeBankPanel()) {
+        controller_.cutSlots(panel->view()->selectedSlots());
+    }
+}
+
+void MainWindow::copySelection() {
+    if (const BankPanel* panel = activeBankPanel()) {
+        controller_.copySlots(panel->view()->selectedSlots());
+        return;
+    }
+    std::vector<PresetPtr> usable;
+    for (const PresetPtr& preset : library_->selectedPresets()) {
+        if (preset->usable()) {
+            usable.push_back(preset);
+        }
+    }
+    controller_.copyPresets(usable);
+}
+
+void MainWindow::pasteClipboard() {
+    if (const BankPanel* panel = activeBankPanel()) {
+        if (const auto target = panel->view()->targetSlot()) {
+            controller_.paste(*target);
+        }
+    }
+}
+
+void MainWindow::clearSelection() {
+    // Removes presets from the workspace only. The Library entry and the
+    // source file are untouched, and the step can be undone.
+    if (const BankPanel* panel = activeBankPanel()) {
+        controller_.clearSlots(panel->view()->selectedSlots());
+    }
+}
+
+void MainWindow::swapSelection() {
+    if (const BankPanel* panel = activeBankPanel()) {
+        const auto slots = panel->view()->selectedSlots();
+        if (slots.size() == 2) {
+            controller_.swapSlots(slots[0], slots[1]);
+        }
+    }
+}
+
+void MainWindow::sortFocusedBank() {
+    const BankId bank = focusedBank();
+    // Unlike sorting the Library list, this renumbers presets. Say so first.
+    const auto answer = QMessageBox::question(
+        this, tr("Sort Slots by Name"),
+        tr("This changes slot numbers: the presets in Bank %1 are reassigned, in name order, to the slots "
+           "that "
+           "are occupied now.\n\nIt is not the same as sorting the Library list, which changes no slot. "
+           "The step can be undone.")
+            .arg(QLatin1Char(bankLetter(bank))),
+        QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel);
+    if (answer == QMessageBox::Ok) {
+        controller_.sortBankByName(bank);
+    }
+}
+
+void MainWindow::showFormatSupport() {
+    // Generated from the format descriptors, the same source `k5000cli
+    // formats` prints (decision Q4). Nothing here is hand-written status.
+    QString text =
+        tr("<p>Verification levels per format. Write paths below <b>GoldenTested</b> are disabled.</p>"
+           "<table cellpadding='4'><tr><th align='left'>Format</th><th align='left'>Reading</th>"
+           "<th align='left'>Writing</th><th align='left'>Conversion</th></tr>");
+    for (const FormatSupport* support : {&ka1::support(), &kaa::support()}) {
+        text += QStringLiteral("<tr><td>%1</td><td>%2</td><td>%3</td><td>%4</td></tr>")
+                    .arg(toQString(support->format), toQString(k5000::toString(support->parsing)),
+                         toQString(k5000::toString(support->writing)),
+                         toQString(k5000::toString(support->conversion)));
+    }
+    text +=
+        tr("</table><p>Exporting a KA1 is a byte-exact copy of the imported payload, not a writer: no preset "
+           "is renamed, repaired or re-checksummed.</p><p>SysEx, Multi (KC1/KCA), disk images and MIDI are "
+           "not part of this version. Nothing has been verified on a real K5000 yet.</p>");
+    QMessageBox::information(this, tr("Format Support"), text);
+}
+
+} // namespace k5000::gui

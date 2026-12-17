@@ -28,3 +28,10 @@ foreach(dir unit integration golden)
         add_subdirectory("${dir}")
     endif()
 endforeach()
+
+# Offscreen GUI tests: only where the GUI itself is built and Qt Test exists.
+if(TARGET k5000_gui AND TARGET Qt6::Test)
+    add_subdirectory(gui)
+else()
+    message(STATUS "Tests: GUI tests skipped (no Qt 6 GUI build or no Qt Test)")
+endif()

@@ -6,6 +6,58 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added — stage E1, the first usable offline patch library
+
+- **Desktop application** (`K5000Librarian`, Qt 6 Widgets). Library, Bank A and
+  Bank D, Inspector; graphite and gold as in the approved prototype. A and D sit
+  side by side from 1920 px and collapse to one bank with a switch below that.
+- **Import** of KA1 files, KAA banks and folders, read-only, off the GUI thread,
+  with progress, cancel and a per-file report. One unreadable file no longer
+  decides the fate of a folder of thousands.
+- **Library list** with search and sorting. A standalone KA1 shows no slot,
+  because it has none.
+- **Bank A / Bank D workspace** with place, move, copy, swap, clear, close gaps
+  and sort-by-name, by menu, keyboard and drag-and-drop, all undoable. An
+  occupied slot is never overwritten.
+- **Export as KA1**: a byte-identical copy to a new file, read back and parsed
+  again before it is given its name.
+- `k5000::CommandStack`, the generic undo history, in `src/core`.
+- GUI tests on Qt's offscreen platform; CI jobs for MSVC Debug and Release with
+  Qt, and for GCC on Linux. The Release job attaches a portable test folder.
+- `docs/STATUS_2026-12-17_E0.md`: revision audit, the four reference sources at
+  fixed commits with their licences, and where they contradict each other.
+
+### Changed
+
+- **`k5000cli extract` uses the same exporter as the GUI.** It no longer writes
+  a slot whose structure is an unsupported variant; it reports it instead.
+
+### Fixed
+
+- **Export could replace a file created by another process** (audit F6, P3).
+  The temporary file is now created exclusively and promoted with a rename that
+  refuses an existing target.
+- **Presets from a shifted bank were about to be treated as usable.** When a
+  bank's derived base address is wrong, each slot alone looks like a preset with
+  a wrong checksum. Those presets are now listed for inspection only.
+
+- **Four defects found by the Codex review of the E1 pull request** (all P2),
+  each with a regression test:
+  - An import could not be cancelled while folders were still being scanned,
+    and closing the window waited for the whole walk. The scan now asks too.
+  - A truncated drag payload was applied up to the point of damage. Decoding is
+    now all or nothing.
+  - A cut remembered slot numbers, not presets: after a sort, paste moved the
+    wrong preset. A cut is now withdrawn as soon as one of its slots changes.
+  - Drag data from a second running instance was read as ids and slots of this
+    one. Payloads carry an instance token and are refused elsewhere.
+
+### Decided
+
+- **Q8** The owner's work order moves the K5000 SysEx protocol and ME-1 banks
+  E/F into Version 1 and replaces Q1's sequence with stages E0 to E5. Q2, Q3 and
+  Q4 are unchanged; no verification level was raised.
+
 ### Audited
 
 - **The KA1/KAA subsystem freeze is lifted.** The commissioned Codex review never

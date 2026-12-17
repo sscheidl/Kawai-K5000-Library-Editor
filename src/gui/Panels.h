@@ -1,0 +1,126 @@
+#pragma once
+
+// The three regions of the Singles screen (docs/UI_SPEC.md): Library on the
+// left, the bank panels in the centre, the Inspector on the right - plus the
+// import report dialog.
+
+#include "BankView.h"
+#include "Models.h"
+
+#include <QDialog>
+#include <QFrame>
+#include <QTableView>
+
+class QCheckBox;
+class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
+class QTableWidget;
+
+namespace k5000::gui {
+
+/// Library table. Accepts files and folders dropped from the file manager.
+class LibraryView : public QTableView {
+    Q_OBJECT
+
+public:
+    using QTableView::QTableView;
+
+Q_SIGNALS:
+    void pathsDropped(const QStringList& paths);
+
+protected:
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dragMoveEvent(QDragMoveEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
+};
+
+class LibraryPanel : public QFrame {
+    Q_OBJECT
+
+public:
+    explicit LibraryPanel(AppController& controller, QWidget* parent = nullptr);
+
+    [[nodiscard]] LibraryView* view() const noexcept { return view_; }
+    [[nodiscard]] LibraryProxyModel* proxy() const noexcept { return proxy_; }
+    [[nodiscard]] LibraryModel* model() const noexcept { return model_; }
+    [[nodiscard]] QLineEdit* searchField() const noexcept { return search_; }
+
+    /// Selected presets in the order shown (so "Add to Bank" follows the
+    /// current view sort, top to bottom).
+    [[nodiscard]] std::vector<library::PresetPtr> selectedPresets() const;
+    [[nodiscard]] library::PresetPtr currentPreset() const;
+
+private:
+    void updateCount();
+
+    AppController& controller_;
+    LibraryModel* model_;
+    LibraryProxyModel* proxy_;
+    LibraryView* view_;
+    QLineEdit* search_;
+    QLabel* count_;
+};
+
+class BankPanel : public QFrame {
+    Q_OBJECT
+
+public:
+    BankPanel(AppController& controller, library::BankId bank, QWidget* parent = nullptr);
+
+    [[nodiscard]] BankView* view() const noexcept { return view_; }
+    [[nodiscard]] BankModel* model() const noexcept { return model_; }
+    [[nodiscard]] library::BankId bank() const noexcept { return bank_; }
+    [[nodiscard]] QLabel* capacityWarning() const noexcept { return warning_; }
+    [[nodiscard]] QLabel* stats() const noexcept { return stats_; }
+
+private:
+    void updateHeader();
+
+    AppController& controller_;
+    library::BankId bank_;
+    BankModel* model_;
+    BankView* view_;
+    QLabel* stats_;
+    QLabel* warning_;
+};
+
+class InspectorPanel : public QFrame {
+    Q_OBJECT
+
+public:
+    explicit InspectorPanel(QWidget* parent = nullptr);
+
+    void showPreset(const library::PresetPtr& preset, std::optional<library::SlotRef> slot);
+    void showEmptySlot(library::SlotRef slot);
+    void clear();
+
+    /// The text currently shown for `key` ("Name", "Checksum", ...).
+    [[nodiscard]] QString value(const QString& key) const;
+
+private:
+    void setValue(const QString& key, const QString& value);
+
+    QLabel* title_;
+    QList<QPair<QString, QLabel*>> rows_;
+    QPlainTextEdit* diagnostics_;
+};
+
+class ImportReportDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    ImportReportDialog(const std::vector<library::FileReport>& report, const ImportSummary& summary,
+                       QWidget* parent = nullptr);
+
+    [[nodiscard]] QTableWidget* table() const noexcept { return table_; }
+
+private:
+    void applyFilter();
+
+    QTableWidget* table_;
+    QCheckBox* problemsOnly_;
+    std::vector<bool> isProblem_;
+};
+
+} // namespace k5000::gui

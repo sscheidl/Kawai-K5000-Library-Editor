@@ -28,6 +28,28 @@ Result: **Configuring done / Generating done**, `CMAKE_CXX_COMPILER_ID = MSVC`
 still reported as skipped because no GUI code exists yet — Qt detection is what
 this test establishes.
 
+## Second environment: Linux, used for stage E1 (2026-12-17)
+
+Stage E1 was written and run in a Linux container, not on the Windows machine
+above. Recorded so nobody mistakes it for an MSVC result.
+
+| Component | Version |
+| --- | --- |
+| GCC | 13.3.0 |
+| CMake | 3.28.3, Ninja |
+| Qt | 6.10.3 `gcc_64`, from the Qt online repository |
+| clang-format | 18.1.3 |
+
+```bash
+cmake -S . -B build/qt -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=<Qt>/6.10.3/gcc_64
+cmake --build build/qt
+QT_QPA_PLATFORM=offscreen ctest --test-dir build/qt --output-on-failure
+```
+
+The MSVC Debug and Release builds, and the same tests on Windows, run in CI
+(`.github/workflows/ci.yml`, job `windows-gui`). They have not been run by hand
+on the development machine for this stage.
+
 ## Missing — action required
 
 Nothing. The toolchain is complete for the work in progress.

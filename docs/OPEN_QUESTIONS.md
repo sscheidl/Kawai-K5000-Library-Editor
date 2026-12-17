@@ -168,3 +168,57 @@ Consequences:
 - The copyright holder is recorded as `sscheidl`, taken from the git
   configuration. Replace it with a full legal name if the project is ever
   published or distributed in a context where that matters.
+
+---
+
+## Q8 — Scope and sequence amended by the owner's work order
+
+**DECIDED 2026-12-17 by the repository owner, in
+[issue 3](https://github.com/sscheidl/Kawai-K5000-Library-Editor/issues/3).
+This reopens Q1's sequence and three exclusions of specification §22. It does
+not loosen Q2, Q3 or Q4.**
+
+What changes:
+
+| Topic | Before | Now |
+| --- | --- | --- |
+| Direct MIDI / SysEx transfer | Reserved for Version 1.5 (§22, §23) | Part of Version 1, as stage E4. The device **codecs and protocol rules** are built and tested against a fake transport first; a real port adapter waits for a separate owner decision. No real MIDI port is enumerated, opened or written to in this work order. |
+| ME-1 banks E and F | Out of scope (§22) | In scope for stages E2 and E4 **where evidenced**. Not every model has an ME-1, and a bank is not assumed to hold 128 fully usable slots. |
+| K5000W bank B | Not addressed | Not promised. The target stays K5000S/R. |
+| Sequence | Q1: `KA1 → KAA → workspace → Single SysEx → FAT12 → IMG → Deep Extract → KC1 → KCA → Multi → integration` | Five stages, each delivered as its own small pull request and reviewed before the next begins. |
+
+The stages:
+
+```
+E0  revision audit and source inventory
+E1  first usable offline patch library: import, list, search/sort, Bank A/D
+    workspace with Undo/Redo, byte-identical KA1 export
+E2  offline preset/bank management and format conversion: KA1/KAA writers,
+    KC1/KCA, banks A/D/E/F, workspace persistence, batch import/export
+E3  Gotek / FDD-emulator images: 1.44 MB FAT12 IMG open, extract, create, edit
+E4  K5000 SysEx device protocol: codecs, fake transport, native <-> SysEx
+E5  integration and hardening
+```
+
+What does **not** change:
+
+- **Q1's "no guessing" clause.** A stage ships only what the evidence supports.
+  If KC1/KCA or a SysEx variant does not reach `GoldenTested`, its write path
+  stays disabled and the release notes say so.
+- **Q4.** No write path below `GoldenTested` is enabled by default, and no level
+  is raised without the code and tests behind it. Stage E1 adds no serializer:
+  its KA1 export is a byte-exact copy and every writing level is still
+  `Unsupported`.
+- **Q2.** The reference corpus stays private and read-only; public CI runs on
+  synthetic fixtures.
+- **Q3.** Unverified capacity limits warn; only verified ones gate.
+- Hardware claims. Nothing is `HardwareVerified` until a dated row exists in
+  `HARDWARE_ACCEPTANCE.md`.
+
+Where Q1's order and the stage order disagree — Multi (KC1/KCA) now comes in E2,
+before the disk-image work of E3 — the stage order wins. Within a stage, a
+format blocker means switching to an independent part and reporting it, not
+guessing.
+
+Still excluded from Version 1: a graphical additive/harmonic/formant editor,
+cloud services, automatic categorization, audition.
