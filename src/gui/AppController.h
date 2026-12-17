@@ -11,6 +11,8 @@
 #include "k5000/library/Exporter.h"
 #include "k5000/library/Importer.h"
 #include "k5000/library/Library.h"
+#include "k5000/library/LibraryCommands.h"
+#include "k5000/library/Project.h"
 #include "k5000/library/Workspace.h"
 
 #include <QObject>
@@ -87,6 +89,28 @@ public:
     /// produced here or is damaged.
     void reportForeignDrop();
 
+    // --- library -------------------------------------------------------------
+    /// Take presets out of the Library list, undoably. Refused whole while any
+    /// of them is still placed in a bank. No file is touched.
+    bool removeFromLibrary(const std::vector<library::PresetPtr>& presets);
+
+    // --- project ------------------------------------------------------------
+    /// The file the session was last saved to or opened from; empty for a new,
+    /// unsaved session.
+    [[nodiscard]] const QString& projectPath() const noexcept { return projectPath_; }
+    /// True when there is something a save would keep that is not saved: an
+    /// import since the last save, or undo history away from the saved point.
+    [[nodiscard]] bool isModified() const noexcept { return libraryDirty_ || !stack_.isClean(); }
+
+    /// Start an empty session. The caller asks about unsaved changes first.
+    bool newProject();
+    /// Save to `path`. On success it becomes the project path and the session
+    /// counts as unmodified.
+    bool saveProject(const QString& path, const library::ViewSettings& view);
+    /// Replace the session with the project at `path`. On failure the session
+    /// is left exactly as it was. `loaded` receives the counts and problems.
+    bool openProject(const QString& path, library::LoadedProject* loaded = nullptr);
+
     // --- export -----------------------------------------------------------
     [[nodiscard]] library::ExportResult exportToFile(const library::PresetPtr& preset, const QString& file);
     [[nodiscard]] std::vector<library::ExportResult>
@@ -101,6 +125,11 @@ Q_SIGNALS:
     void importStarted();
     void importProgress(int done, int total, const QString& file);
     void importFinished(const k5000::gui::ImportSummary& summary);
+    /// The Library is about to change in a way other than appending, and has.
+    void libraryAboutToReset();
+    void libraryReset();
+    /// The project path or the modified state may have changed.
+    void projectStateChanged();
 
 private:
     bool applyPlan(const library::Plan& plan);
@@ -125,6 +154,9 @@ private:
     /// refers to those presets, not to whatever sits in the slots later.
     std::vector<library::PresetPtr> cutPresets_;
     std::vector<library::PresetPtr> copied_;
+
+    QString projectPath_;
+    bool libraryDirty_ = false;
 };
 
 } // namespace k5000::gui

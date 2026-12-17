@@ -46,6 +46,14 @@ public:
     [[nodiscard]] std::size_t size() const noexcept { return commands_.size(); }
     [[nodiscard]] std::size_t index() const noexcept { return index_; }
 
+    /// Marks the current point in the history as saved. isClean() is true
+    /// exactly when undo and redo have brought the history back to it. Once
+    /// the commands leading to that point are discarded by a new push, it can
+    /// never be reached again.
+    void setClean() noexcept { cleanIndex_ = index_; }
+    [[nodiscard]] bool isClean() const noexcept { return cleanIndex_ == index_; }
+
+    /// Removes every command. The empty history counts as clean.
     void clear();
 
     /// Called after every push, undo, redo and clear.
@@ -56,6 +64,8 @@ private:
 
     std::vector<std::unique_ptr<Command>> commands_;
     std::size_t index_ = 0; // number of commands currently applied
+    static constexpr std::size_t kUnreachable = static_cast<std::size_t>(-1);
+    std::size_t cleanIndex_ = 0;
     std::function<void()> changed_;
 };
 

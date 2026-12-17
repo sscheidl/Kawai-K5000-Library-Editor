@@ -4,6 +4,8 @@ add_executable(k5000_unit_tests
     test_ka1_parser.cpp
     test_kaa_bank.cpp
     test_library_import.cpp
+    test_project.cpp
+    test_sha256.cpp
     test_verification.cpp
     test_workspace.cpp
     Fixtures.cpp

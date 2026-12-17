@@ -1,5 +1,6 @@
 #include "k5000/library/Importer.h"
 
+#include "k5000/core/Sha256.h"
 #include "k5000/ka1/Parser.h"
 #include "k5000/kaa/Bank.h"
 #include "k5000/library/Library.h"
@@ -117,6 +118,7 @@ void importKa1(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
     preset.sourceFile = path;
     preset.container = ContainerKind::Ka1File;
     preset.structureKnown = true;
+    preset.payloadSha256 = toHex(sha256(preset.single.rawPayload));
 
     report.presetsListed = 1;
     report.presetsUsable = preset.usable() ? 1 : 0;
@@ -158,6 +160,7 @@ void importKaa(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
         preset.sourceSlot = patch.slot;
         preset.structureKnown = true;
         preset.containerSuspect = extraction.baseAddressSuspect;
+        preset.payloadSha256 = toHex(sha256(preset.single.rawPayload));
         allValid = allValid && preset.single.validationState == ValidationState::Valid;
         ++report.presetsListed;
         if (preset.usable()) {

@@ -50,3 +50,33 @@ function(k5000_provide_catch2 out_available)
         set(${out_available} FALSE PARENT_SCOPE)
     endif()
 endfunction()
+
+# ---------------------------------------------------------------------------
+# nlohmann/json - reading and writing project files (specification section 20)
+#
+# Header-only, MIT. Pinned to a release archive whose SHA-256 is checked, so a
+# changed download fails the configure step instead of building silently.
+# An installed copy of the same major version is preferred.
+# ---------------------------------------------------------------------------
+set(K5000_JSON_VERSION "3.11.3" CACHE STRING "Pinned nlohmann/json release")
+option(K5000_FETCH_JSON "Download nlohmann/json if it is not installed locally" ON)
+
+function(k5000_provide_json)
+    find_package(nlohmann_json 3.11 QUIET)
+    if(nlohmann_json_FOUND)
+        message(STATUS "nlohmann/json: using installed ${nlohmann_json_VERSION}")
+        return()
+    endif()
+    if(NOT K5000_FETCH_JSON)
+        message(FATAL_ERROR
+            "nlohmann/json 3.11 was not found and K5000_FETCH_JSON is OFF. "
+            "Install it, or allow the download.")
+    endif()
+    message(STATUS "nlohmann/json: fetching ${K5000_JSON_VERSION}")
+    FetchContent_Declare(nlohmann_json
+        URL      https://github.com/nlohmann/json/releases/download/v${K5000_JSON_VERSION}/json.tar.xz
+        URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    set(JSON_Install OFF CACHE INTERNAL "")
+    FetchContent_MakeAvailable(nlohmann_json)
+endfunction()

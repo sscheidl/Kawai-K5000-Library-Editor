@@ -6,7 +6,10 @@
 
 #include <QActionGroup>
 #include <QApplication>
+#include <QCloseEvent>
+#include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -16,6 +19,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QSettings>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QVBoxLayout>
@@ -25,7 +29,6 @@ namespace k5000::gui {
 using namespace k5000::library;
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
-    setWindowTitle(tr("K5000 Librarian"));
     resize(1500, 900);
     setMinimumSize(980, 600);
 
@@ -104,6 +107,40 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     createMenus();
     connectViews();
 
+    unsavedChangesPrompt = [this] {
+        const QString name = controller_.projectPath().isEmpty()
+                                 ? tr("Untitled")
+                                 : QFileInfo(controller_.projectPath()).fileName();
+        const auto answer = QMessageBox::question(
+            this, tr("Unsaved Changes"),
+            tr("Save the changes to %1?\n\nUnsaved changes are the Library list and the bank arrangement. "
+               "Preset files are never changed either way.")
+                .arg(name),
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+        return answer == QMessageBox::Save      ? UnsavedChoice::Save
+               : answer == QMessageBox::Discard ? UnsavedChoice::Discard
+                                                : UnsavedChoice::Cancel;
+    };
+    saveAsPrompt = [this] {
+        const QString suggested = controller_.projectPath().isEmpty()
+                                      ? tr("Untitled%1").arg(QString::fromLatin1(library::kProjectExtension))
+                                      : controller_.projectPath();
+        return QFileDialog::getSaveFileName(
+            this, tr("Save Project As"), suggested,
+            tr("K5000 Librarian projects (*%1)").arg(QString::fromLatin1(library::kProjectExtension)));
+    };
+    openProblemsReport = [this](const QString& summary, const QStringList& problems) {
+        QMessageBox box(problems.isEmpty() ? QMessageBox::Critical : QMessageBox::Warning, tr("Open Project"),
+                        summary, QMessageBox::Ok, this);
+        if (!problems.isEmpty()) {
+            box.setDetailedText(problems.join(QLatin1Char('\n')));
+        }
+        box.exec();
+    };
+    connect(&controller_, &AppController::projectStateChanged, this, &MainWindow::updateWindowTitle);
+    rebuildRecentMenu();
+    updateWindowTitle();
+
     setDensity(Density::Normal);
     updateBankLayout();
     showBank(BankId::A);
@@ -167,8 +204,18 @@ void MainWindow::createActions() {
         return action;
     };
 
-    importFilesAction = make(tr("&Import Files..."), QKeySequence::Open, [this] { importFiles(); });
-    importFolderAction = make(tr("Import &Folder..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O),
+    // Ctrl+O, Ctrl+S and Ctrl+Shift+S belong to the project (specification
+    // section 13). Importing moved to Ctrl+I.
+    newProjectAction = make(tr("&New Project"), QKeySequence::New, [this] { newProject(); });
+    openProjectAction =
+        make(tr("&Open Project..."), QKeySequence::Open, [this] { openProjectInteractive(); });
+    saveProjectAction =
+        make(tr("&Save Project"), QKeySequence::Save, [this] { saveProjectInteractive(false); });
+    saveProjectAsAction = make(tr("Save Project &As..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S),
+                               [this] { saveProjectInteractive(true); });
+    importFilesAction =
+        make(tr("&Import Files..."), QKeySequence(Qt::CTRL | Qt::Key_I), [this] { importFiles(); });
+    importFolderAction = make(tr("Import &Folder..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I),
                               [this] { importFolder(); });
     importReportAction = make(tr("Import &Report..."), {}, [this] { showImportReport(); });
     exportAction =
@@ -181,7 +228,9 @@ void MainWindow::createActions() {
     cutAction = make(tr("Cu&t"), QKeySequence::Cut, [this] { cutSelection(); });
     copyAction = make(tr("&Copy"), QKeySequence::Copy, [this] { copySelection(); });
     pasteAction = make(tr("&Paste"), QKeySequence::Paste, [this] { pasteClipboard(); });
-    clearAction = make(tr("C&lear Slots"), QKeySequence::Delete, [this] { clearSelection(); });
+    // Delete acts on the focused pane: clears bank slots, or takes presets out
+    // of the Library list. Neither touches a file; both can be undone.
+    clearAction = make(tr("C&lear Slots"), QKeySequence::Delete, [this] { deleteSelection(); });
     swapAction = make(tr("S&wap the Two Selected Slots"), {}, [this] { swapSelection(); });
 
     // Present, visible and disabled: renaming needs a KA1 writer, and writing
@@ -204,6 +253,12 @@ void MainWindow::createActions() {
 
 void MainWindow::createMenus() {
     QMenu* file = menuBar()->addMenu(tr("&File"));
+    file->addAction(newProjectAction);
+    file->addAction(openProjectAction);
+    recentMenu = file->addMenu(tr("Open &Recent"));
+    file->addAction(saveProjectAction);
+    file->addAction(saveProjectAsAction);
+    file->addSeparator();
     file->addAction(importFilesAction);
     file->addAction(importFolderAction);
     file->addAction(importReportAction);
@@ -453,7 +508,13 @@ void MainWindow::updateActions() {
     copyAction->setEnabled(occupiedSelected > 0 || usableInLibrary);
     pasteAction->setEnabled(panel != nullptr && controller_.canPaste() &&
                             panel->view()->targetSlot().has_value());
-    clearAction->setEnabled(occupiedSelected > 0);
+    if (activePane_ == Pane::Library) {
+        clearAction->setText(tr("Remove from &Library"));
+        clearAction->setEnabled(!libraryPresets.empty());
+    } else {
+        clearAction->setText(tr("C&lear Slots"));
+        clearAction->setEnabled(occupiedSelected > 0);
+    }
     swapAction->setEnabled(panel != nullptr && selectedSlots == 2);
     exportAction->setEnabled(occupiedSelected > 0 || usableInLibrary);
     addToBankAAction->setEnabled(usableInLibrary);
@@ -504,6 +565,8 @@ void MainWindow::showContextMenu(QWidget* view, const QPoint& position) {
         menu.addSeparator();
         menu.addAction(copyAction);
         menu.addAction(exportAction);
+        menu.addSeparator();
+        menu.addAction(clearAction);
     } else {
         menu.addAction(cutAction);
         menu.addAction(copyAction);
@@ -637,6 +700,188 @@ void MainWindow::pasteClipboard() {
         if (const auto target = panel->view()->targetSlot()) {
             controller_.paste(*target);
         }
+    }
+}
+
+void MainWindow::deleteSelection() {
+    if (activePane_ == Pane::Library) {
+        removeSelectionFromLibrary();
+    } else {
+        clearSelection();
+    }
+}
+
+void MainWindow::removeSelectionFromLibrary() {
+    controller_.removeFromLibrary(library_->selectedPresets());
+}
+
+library::ViewSettings MainWindow::viewSettings() const {
+    static const char* const densities[] = {"compact", "normal", "detailed"};
+    static const char* const layouts[] = {"automatic", "dual", "single"};
+    return {{"density", densities[static_cast<int>(density_)]},
+            {"bankLayout", layouts[static_cast<int>(bankLayout_)]},
+            {"shownBank", shownBank_ == BankId::A ? "A" : "D"}};
+}
+
+void MainWindow::applyViewSettings(const library::ViewSettings& view) {
+    // Unknown values are ignored: view settings never stop a project opening.
+    const auto value = [&view](const char* key) {
+        const auto it = view.find(key);
+        return it == view.end() ? std::string() : it->second;
+    };
+    const std::string density = value("density");
+    if (density == "compact") {
+        setDensity(Density::Compact);
+    } else if (density == "normal") {
+        setDensity(Density::Normal);
+    } else if (density == "detailed") {
+        setDensity(Density::Detailed);
+    }
+    const std::string layout = value("bankLayout");
+    if (layout == "automatic") {
+        setBankLayout(BankLayout::Automatic);
+    } else if (layout == "dual") {
+        setBankLayout(BankLayout::Dual);
+    } else if (layout == "single") {
+        setBankLayout(BankLayout::Single);
+    }
+    const std::string bank = value("shownBank");
+    if (bank == "A" || bank == "D") {
+        showBank(bank == "A" ? BankId::A : BankId::D);
+    }
+}
+
+void MainWindow::updateWindowTitle() {
+    const QString path = controller_.projectPath();
+    const QString name = path.isEmpty() ? tr("Untitled") : QFileInfo(path).fileName();
+    setWindowTitle(tr("%1[*] - K5000 Librarian").arg(name));
+    setWindowModified(controller_.isModified());
+}
+
+bool MainWindow::maybeSave() {
+    if (!controller_.isModified()) {
+        return true;
+    }
+    switch (unsavedChangesPrompt()) {
+    case UnsavedChoice::Save:
+        return saveProjectInteractive(false);
+    case UnsavedChoice::Discard:
+        return true;
+    case UnsavedChoice::Cancel:
+        break;
+    }
+    return false;
+}
+
+bool MainWindow::saveProjectTo(const QString& path) {
+    QString target = path;
+    if (QFileInfo(target).suffix().isEmpty()) {
+        target += QString::fromLatin1(library::kProjectExtension);
+    }
+    if (!controller_.saveProject(target, viewSettings())) {
+        return false;
+    }
+    rememberRecent(target);
+    return true;
+}
+
+bool MainWindow::saveProjectInteractive(bool askForName) {
+    if (!askForName && !controller_.projectPath().isEmpty()) {
+        return saveProjectTo(controller_.projectPath());
+    }
+    const QString path = saveAsPrompt();
+    if (path.isEmpty()) {
+        return false;
+    }
+    const bool saved = saveProjectTo(path);
+    if (!saved) {
+        QMessageBox::warning(this, tr("Save Project"), statusBar()->currentMessage());
+    }
+    return saved;
+}
+
+bool MainWindow::newProject() {
+    if (!maybeSave()) {
+        return false;
+    }
+    return controller_.newProject();
+}
+
+bool MainWindow::openProjectFile(const QString& path) {
+    if (!maybeSave()) {
+        return false;
+    }
+    library::LoadedProject loaded;
+    if (!controller_.openProject(path, &loaded)) {
+        openProblemsReport(tr("The project %1 was not opened: %2.")
+                               .arg(QDir::toNativeSeparators(path), toQString(loaded.message)),
+                           {});
+        return false;
+    }
+    applyViewSettings(loaded.view);
+    rememberRecent(path);
+    if (!loaded.problems.empty()) {
+        QStringList problems;
+        for (const std::string& line : loaded.problems) {
+            problems << toQString(line);
+        }
+        openProblemsReport(
+            tr("%1 of %2 presets could not be found as they were saved: %3 missing, %4 changed. "
+               "They are kept as placeholders in the Library and in their bank slots, and cannot "
+               "be placed again or exported until the files are back.")
+                .arg(loaded.missing + loaded.changed)
+                .arg(loaded.present + loaded.missing + loaded.changed)
+                .arg(loaded.missing)
+                .arg(loaded.changed),
+            problems);
+    }
+    return true;
+}
+
+void MainWindow::openProjectInteractive() {
+    const QString path =
+        QFileDialog::getOpenFileName(this, tr("Open Project"), {},
+                                     tr("K5000 Librarian projects (*%1);;All files (*)")
+                                         .arg(QString::fromLatin1(library::kProjectExtension)));
+    if (!path.isEmpty()) {
+        openProjectFile(path);
+    }
+}
+
+QStringList MainWindow::recentProjects() const {
+    return QSettings().value(QStringLiteral("recentProjects")).toStringList();
+}
+
+void MainWindow::rememberRecent(const QString& path) {
+    const QString absolute = QFileInfo(path).absoluteFilePath();
+    QStringList recent = recentProjects();
+    recent.removeAll(absolute);
+    recent.prepend(absolute);
+    while (recent.size() > kMaxRecentProjects) {
+        recent.removeLast();
+    }
+    QSettings().setValue(QStringLiteral("recentProjects"), recent);
+    rebuildRecentMenu();
+}
+
+void MainWindow::rebuildRecentMenu() {
+    recentMenu->clear();
+    const QStringList recent = recentProjects();
+    for (const QString& path : recent) {
+        QAction* action = recentMenu->addAction(QDir::toNativeSeparators(path));
+        connect(action, &QAction::triggered, this, [this, path] { openProjectFile(path); });
+    }
+    recentMenu->setEnabled(!recent.isEmpty());
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    if (controller_.importRunning()) {
+        controller_.cancelImport();
+    }
+    if (maybeSave()) {
+        event->accept();
+    } else {
+        event->ignore();
     }
 }
 

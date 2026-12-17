@@ -11,11 +11,14 @@
 #include <QAction>
 #include <QApplication>
 #include <QDataStream>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTableWidget>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QUrl>
 #include <QWheelEvent>
@@ -162,6 +165,13 @@ private Q_SLOTS:
     void controlWheelChangesDensityOnly();
     void capacityWarningAppearsOverBudget();
     void exportWritesExactBytesAndNeverOverwrites();
+    void projectSavesAndReopensTheSession();
+    void unsavedChangesAreOfferedBeforeTheyAreLost();
+    void undoBackToTheSavedPointIsUnmodified();
+    void missingSourcesOpenAsPlaceholders();
+    void aProjectThatCannotBeReadLeavesTheSessionAlone();
+    void deleteInTheLibraryRemovesFromTheListOnly();
+    void aProjectIsNotSavedOverAPresetFile();
     void screenshot();
 };
 
@@ -809,6 +819,249 @@ void GuiTest::exportWritesExactBytesAndNeverOverwrites() {
     QCOMPARE(k5000::test::readAll(s.corpus.dir.path() / "WarmPad.KA1"), s.corpus.padPayload);
 }
 
+namespace {
+
+/// Answers the window's questions instead of a user, and records them.
+struct ScriptedPrompts {
+    QList<UnsavedChoice> unsavedAnswers;
+    QString saveAsAnswer;
+    int unsavedAsked = 0;
+    QString reportSummary;
+    QStringList reportProblems;
+    int reports = 0;
+
+    void attach(MainWindow& window) {
+        window.unsavedChangesPrompt = [this] {
+            ++unsavedAsked;
+            return unsavedAnswers.isEmpty() ? UnsavedChoice::Cancel : unsavedAnswers.takeFirst();
+        };
+        window.saveAsPrompt = [this] { return saveAsAnswer; };
+        window.openProblemsReport = [this](const QString& summary, const QStringList& problems) {
+            ++reports;
+            reportSummary = summary;
+            reportProblems = problems;
+        };
+    }
+};
+
+} // namespace
+
+void GuiTest::projectSavesAndReopensTheSession() {
+    Session s;
+    ScriptedPrompts prompts;
+    prompts.attach(s.window);
+    QVERIFY(s.window.controller().isModified()); // the import is unsaved work
+    QVERIFY(s.window.isWindowModified());
+    QVERIFY(s.window.windowTitle().startsWith(QStringLiteral("Untitled")));
+
+    selectLibraryRows(s.window.libraryPanel(), {"Bass", "Lead"});
+    s.window.addToBankAAction->trigger();
+    selectLibraryRows(s.window.libraryPanel(), {"Organ"});
+    s.window.addToBankDAction->trigger();
+    s.window.setDensity(Density::Compact);
+
+    const QString file = qpath(s.corpus.dir.path() / "session.k5kproj");
+    QVERIFY(s.window.saveProjectTo(file));
+    QVERIFY(!s.window.controller().isModified());
+    QVERIFY(!s.window.isWindowModified());
+    QVERIFY(s.window.windowTitle().startsWith(QStringLiteral("session.k5kproj")));
+    QCOMPARE(s.window.recentProjects().first(), QFileInfo(file).absoluteFilePath());
+
+    // A fresh window opens it into the same state.
+    MainWindow other;
+    ScriptedPrompts otherPrompts;
+    otherPrompts.attach(other);
+    QVERIFY(other.openProjectFile(file));
+    QCOMPARE(otherPrompts.reports, 0); // nothing missing
+    QCOMPARE(other.libraryPanel()->model()->rowCount(), 8);
+    QCOMPARE(nameAt(other, BankId::A, 0), QStringLiteral("Bass"));
+    QCOMPARE(nameAt(other, BankId::A, 1), QStringLiteral("Lead"));
+    QCOMPARE(nameAt(other, BankId::D, 0), QStringLiteral("Organ"));
+    QVERIFY(other.density() == Density::Compact);
+    QVERIFY(!other.controller().isModified());
+    QVERIFY(!other.controller().undoStack().canUndo()); // history starts afresh
+    QCOMPARE(other.controller().projectPath(), file);
+
+    // Ctrl+S saves to the same file without asking where.
+    selectLibraryRows(other.libraryPanel(), {"Choir"});
+    other.addToBankAAction->trigger();
+    QVERIFY(other.controller().isModified());
+    prompts.saveAsAnswer.clear();
+    other.saveProjectAction->trigger();
+    QVERIFY(!other.controller().isModified());
+}
+
+void GuiTest::unsavedChangesAreOfferedBeforeTheyAreLost() {
+    Session s;
+    ScriptedPrompts prompts;
+    prompts.attach(s.window);
+    QVERIFY(s.window.controller().isModified());
+
+    // Cancel: nothing happens.
+    prompts.unsavedAnswers = {UnsavedChoice::Cancel};
+    QVERIFY(!s.window.newProject());
+    QCOMPARE(prompts.unsavedAsked, 1);
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 8);
+
+    // Save, but the save dialog is cancelled: still nothing happens.
+    prompts.unsavedAnswers = {UnsavedChoice::Save};
+    prompts.saveAsAnswer.clear();
+    QVERIFY(!s.window.newProject());
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 8);
+
+    // Save with a name: saved, then a new empty session.
+    TempDir out;
+    prompts.unsavedAnswers = {UnsavedChoice::Save};
+    prompts.saveAsAnswer = qpath(out.path() / "kept"); // the extension is added
+    QVERIFY(s.window.newProject());
+    QVERIFY(std::filesystem::exists(out.path() / "kept.k5kproj"));
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 0);
+    QVERIFY(s.window.controller().projectPath().isEmpty());
+    QVERIFY(!s.window.controller().isModified());
+
+    // Nothing to lose: no question at all.
+    const int asked = prompts.unsavedAsked;
+    QVERIFY(s.window.newProject());
+    QCOMPARE(prompts.unsavedAsked, asked);
+
+    // Discard: work is dropped, files are not touched.
+    s.window.controller().importBlocking(s.corpus.inputs());
+    prompts.unsavedAnswers = {UnsavedChoice::Discard};
+    QVERIFY(s.window.newProject());
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 0);
+    QVERIFY(std::filesystem::exists(s.corpus.dir.path() / "BANK.KAA"));
+
+    // Closing the window asks the same question.
+    s.window.controller().importBlocking(s.corpus.inputs());
+    prompts.unsavedAnswers = {UnsavedChoice::Cancel};
+    QVERIFY(!s.window.close());
+    QVERIFY(s.window.isVisible());
+    prompts.unsavedAnswers = {UnsavedChoice::Discard};
+    QVERIFY(s.window.close());
+}
+
+void GuiTest::undoBackToTheSavedPointIsUnmodified() {
+    Session s;
+    ScriptedPrompts prompts;
+    prompts.attach(s.window);
+    TempDir out;
+    QVERIFY(s.window.saveProjectTo(qpath(out.path() / "p.k5kproj")));
+
+    selectLibraryRows(s.window.libraryPanel(), {"Bass"});
+    s.window.addToBankAAction->trigger();
+    QVERIFY(s.window.isWindowModified());
+    s.window.undoAction->trigger();
+    QVERIFY(!s.window.isWindowModified());
+    s.window.redoAction->trigger();
+    QVERIFY(s.window.isWindowModified());
+}
+
+void GuiTest::missingSourcesOpenAsPlaceholders() {
+    Session s;
+    ScriptedPrompts prompts;
+    prompts.attach(s.window);
+    selectLibraryRows(s.window.libraryPanel(), {"Lead", "Bass"});
+    s.window.addToBankAAction->trigger(); // A001 Bass, A002 Lead (name order)
+    const QString file = qpath(s.corpus.dir.path() / "p.k5kproj");
+    QVERIFY(s.window.saveProjectTo(file));
+    std::filesystem::remove(s.corpus.dir.path() / "Lead.KA1");
+
+    MainWindow other;
+    ScriptedPrompts otherPrompts;
+    otherPrompts.attach(other);
+    QVERIFY(other.openProjectFile(file)); // opens despite the missing file
+    QCOMPARE(otherPrompts.reports, 1);
+    QVERIFY(otherPrompts.reportSummary.contains(QStringLiteral("1 missing")));
+    QCOMPARE(otherPrompts.reportProblems.size(), 1);
+    QVERIFY(otherPrompts.reportProblems.first().contains(QStringLiteral("Lead.KA1")));
+
+    // Still in its slot, marked, and not usable.
+    QCOMPARE(nameAt(other, BankId::A, 1), QStringLiteral("Lead"));
+    BankModel* bankA = other.bankPanel(BankId::A)->model();
+    QVERIFY(
+        bankA->index(1).data(BankModel::SourceRole).toString().startsWith(QStringLiteral("SOURCE MISSING")));
+    QVERIFY(bankA->index(1).data(BankModel::ProblemRole).toBool());
+    LibraryPanel* library = other.libraryPanel();
+    const int row = rowOf(library, QStringLiteral("Lead"));
+    QCOMPARE(library->proxy()->index(row, LibraryModel::StatusColumn).data().toString(),
+             QStringLiteral("Source missing"));
+    selectLibraryRows(library, {"Lead"});
+    QVERIFY(!other.addToBankDAction->isEnabled());
+    QVERIFY(!other.exportAction->isEnabled());
+    QVERIFY(other.inspector()
+                ->value(QStringLiteral("Source state"))
+                .startsWith(QStringLiteral("source missing")));
+    QCOMPARE(other.inspector()->value(QStringLiteral("Checksum")), QStringLiteral("\u2014"));
+
+    // Exporting it from the bank is refused with a reason.
+    TempDir out;
+    const ExportResult result = other.controller().exportToFile(
+        other.controller().workspace().at({BankId::A, 1}), qpath(out.path() / "L.KA1"));
+    QVERIFY(result.outcome == ExportOutcome::NotExportable);
+    QVERIFY(!std::filesystem::exists(out.path() / "L.KA1"));
+
+    // It can still be moved within the bank, and the move is undoable.
+    QVERIFY(other.controller().moveSlots({{BankId::A, 1}}, {BankId::A, 50}));
+    QCOMPARE(nameAt(other, BankId::A, 50), QStringLiteral("Lead"));
+}
+
+void GuiTest::aProjectThatCannotBeReadLeavesTheSessionAlone() {
+    Session s;
+    ScriptedPrompts prompts;
+    prompts.attach(s.window);
+    selectLibraryRows(s.window.libraryPanel(), {"Bass"});
+    s.window.addToBankAAction->trigger();
+    TempDir dir;
+    const auto bad = dir.write("broken.k5kproj", {'{', '"', 'f'});
+
+    prompts.unsavedAnswers = {UnsavedChoice::Discard};
+    QVERIFY(!s.window.openProjectFile(qpath(bad)));
+    QCOMPARE(prompts.reports, 1);
+    QVERIFY(prompts.reportSummary.contains(QStringLiteral("not valid JSON")));
+    // The session that was there is still there.
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 8);
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+    QVERIFY(s.window.controller().undoStack().canUndo());
+}
+
+void GuiTest::deleteInTheLibraryRemovesFromTheListOnly() {
+    Session s;
+    LibraryPanel* library = s.window.libraryPanel();
+    selectLibraryRows(library, {"Lead", "Choir"});
+    QCOMPARE(s.window.clearAction->text(), QStringLiteral("Remove from &Library"));
+    QTest::keyClick(library->view(), Qt::Key_Delete);
+    QCOMPARE(library->model()->rowCount(), 6);
+    QCOMPARE(rowOf(library, QStringLiteral("Lead")), -1);
+    QVERIFY(std::filesystem::exists(s.corpus.dir.path() / "Lead.KA1")); // never the file
+
+    s.window.undoAction->trigger();
+    QCOMPARE(library->model()->rowCount(), 8);
+    QVERIFY(rowOf(library, QStringLiteral("Lead")) >= 0);
+
+    // A preset that is placed in a bank stays, and so does the rest of the request.
+    selectLibraryRows(library, {"Bass"});
+    s.window.addToBankAAction->trigger();
+    selectLibraryRows(library, {"Bass", "Lead"});
+    QSignalSpy messages(&s.window.controller(), &AppController::statusMessage);
+    s.window.clearAction->trigger();
+    QCOMPARE(library->model()->rowCount(), 8);
+    QVERIFY(messages.last().first().toString().contains(QStringLiteral("A001")));
+
+    // In a bank, Delete still clears slots.
+    selectSlots(s.window.bankPanel(BankId::A), {0});
+    QCOMPARE(s.window.clearAction->text(), QStringLiteral("C&lear Slots"));
+}
+
+void GuiTest::aProjectIsNotSavedOverAPresetFile() {
+    Session s;
+    const auto lead = s.corpus.dir.path() / "Lead.KA1";
+    const auto before = k5000::test::readAll(lead);
+    QVERIFY(!s.window.saveProjectTo(qpath(lead)));
+    QCOMPARE(k5000::test::readAll(lead), before);
+    QVERIFY(s.window.controller().projectPath().isEmpty());
+    QVERIFY(s.window.controller().isModified());
+}
+
 void GuiTest::screenshot() {
     // Renders the window with content. With K5000_SCREENSHOT_DIR set, the
     // images are saved for a human to look at; otherwise this only proves that
@@ -852,6 +1105,12 @@ int main(int argc, char** argv) {
         qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
     }
     QApplication application(argc, argv);
+    // Recent projects and other settings go to a throw-away folder, never to
+    // the real user profile.
+    QCoreApplication::setOrganizationName(QStringLiteral("K5000LibrarianTests"));
+    QTemporaryDir settings;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
     k5000::gui::theme::apply(application);
     QLocale::setDefault(QLocale::c());
     GuiTest test;

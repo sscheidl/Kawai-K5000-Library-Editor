@@ -87,6 +87,9 @@ std::vector<SlotRef> decodeSlots(const QByteArray& data, quint64 instance) {
 }
 
 QString statusText(const Preset& preset) {
+    if (preset.sourceState != SourceState::Present) {
+        return toQString(library::toString(preset.sourceState));
+    }
     if (preset.containerSuspect) {
         return QObject::tr("Bank base suspect");
     }
@@ -123,6 +126,12 @@ LibraryModel::LibraryModel(AppController& controller, QObject* parent)
         endInsertRows();
     });
     shown_ = static_cast<int>(controller_.library().size());
+    // Removal, undo of a removal, and opening a project rewrite the list.
+    connect(&controller_, &AppController::libraryAboutToReset, this, [this] { beginResetModel(); });
+    connect(&controller_, &AppController::libraryReset, this, [this] {
+        shown_ = static_cast<int>(controller_.library().size());
+        endResetModel();
+    });
 }
 
 int LibraryModel::rowCount(const QModelIndex& parent) const {
@@ -170,7 +179,12 @@ QVariant LibraryModel::data(const QModelIndex& index, int role) const {
         if (preset->sourceSlot) {
             tip += tr("\nSlot %1 of the bank file").arg(toQString(preset->sourceSlotLabel()));
         }
-        if (!preset->usable()) {
+        if (preset->sourceState == SourceState::Missing) {
+            tip += tr("\nThe source could not be found when the project was opened. Placeholder only.");
+        } else if (preset->sourceState == SourceState::Changed) {
+            tip += tr("\nThe source no longer holds the bytes the project recorded. Placeholder only - "
+                      "import the file again to use what it holds now.");
+        } else if (!preset->usable()) {
             tip += tr("\nListed for inspection only: cannot be placed in a bank or exported.");
         }
         for (const Diagnostic& diagnostic : preset->single.diagnostics) {
@@ -369,9 +383,17 @@ QVariant BankModel::data(const QModelIndex& index, int role) const {
         if (!preset) {
             return QString();
         }
-        return preset->sourceSlot
-                   ? tr("%1 \u00b7 %2").arg(sourceText(*preset), toQString(preset->sourceSlotLabel()))
-                   : sourceText(*preset);
+        {
+            QString text =
+                preset->sourceSlot
+                    ? tr("%1 \u00b7 %2").arg(sourceText(*preset), toQString(preset->sourceSlotLabel()))
+                    : sourceText(*preset);
+            if (preset->sourceState != SourceState::Present) {
+                // Visible at every density that shows a second line.
+                text = tr("%1 \u00b7 %2").arg(statusText(*preset).toUpper(), text);
+            }
+            return text;
+        }
     case DetailRole:
         if (!preset) {
             return QString();
@@ -380,7 +402,8 @@ QVariant BankModel::data(const QModelIndex& index, int role) const {
             .arg(toQString(preset->composition()),
                  QLocale().toString(static_cast<qulonglong>(preset->size())), statusText(*preset));
     case ProblemRole:
-        return preset && preset->single.validationState != ValidationState::Valid;
+        return preset && (preset->sourceState != SourceState::Present ||
+                          preset->single.validationState != ValidationState::Valid);
     case Qt::ToolTipRole:
         if (!preset) {
             return tr("%1 - empty").arg(toQString(ref.label()));

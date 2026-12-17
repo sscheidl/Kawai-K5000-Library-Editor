@@ -28,10 +28,10 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | Windows Explorer drag-in | partial | yes | n/a | n/a | Files and folders onto the Library (and onto a bank, which imports to the Library). Tested with synthetic drop events, not with Explorer itself |
 | Internal drag-and-drop | yes | yes | n/a | n/a | Library → slot, slot → slot, across banks; Ctrl copies. Tested through the drop handler and synthetic drop events, not a real mouse drag |
 | Drag-out to Explorer | — | — | n/a | n/a | SHOULD, not blocking |
-| Keyboard shortcuts | partial | partial | n/a | n/a | Ctrl+O/Shift+O/E/F/Z/Y/Shift+Z/X/C/V, Delete, Esc. F2 present and disabled; Ctrl+S not yet. Undo/Redo/Delete/Esc tested as key events, the rest through their actions |
+| Keyboard shortcuts | partial | partial | n/a | n/a | Ctrl+N/O/S/Shift+S (project), Ctrl+I/Shift+I (import), Ctrl+E/F/Z/Y/Shift+Z/X/C/V, Delete, Esc. F2 present and disabled. Undo/Redo/Delete/Esc tested as key events, the rest through their actions |
 | Mouse-wheel behaviour | yes | yes | n/a | n/a | Ctrl+Wheel changes card density only |
 | Mouse Back/Forward | — | — | n/a | n/a | — |
-| Undo/Redo | yes | yes | n/a | n/a | One command type for every workspace change; same path for menu, keys and drops |
+| Undo/Redo | yes | yes | n/a | n/a | One history for workspace changes and Library removal; same path for menu, keys and drops. Saved point tracked for the unsaved-changes marker |
 | FAT12 reading | — | — | — | n/a | — |
 | FAT12 writing | — | — | — | — | Independent tool cross-check required |
 | IMG opening | — | — | — | n/a | — |
@@ -39,7 +39,7 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | IMG modification | — | — | — | — | Round-trip corruption risk |
 | IMG Extract All | — | — | — | n/a | — |
 | IMG Deep Extract | — | — | — | n/a | — |
-| Workspace persistence | — | — | n/a | n/a | — |
+| Workspace persistence | partial | yes | n/a | n/a | Library list and Bank A/D saved as references with SHA-256; missing/changed sources reopen as placeholders. Multi and disk-image state do not exist yet |
 | Source-file safety | yes | yes | yes | n/a | Size and mtime of every corpus file re-checked after a full parse run. Import, workspace and export tests re-read the synthetic sources and find them unchanged |
 | Hardware KA1 validation | n/a | n/a | n/a | — | — |
 | Hardware KAA validation | n/a | n/a | n/a | — | — |
@@ -50,9 +50,9 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 83 |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 102 |
 | Golden (Catch2, private corpus) | `tests/golden` | **no - all 8 skip** | 8 |
-| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 28 cases in one CTest entry |
+| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 33 cases in one CTest entry |
 
 The eight skipped golden tests are listed by name at the end of every `ctest`
 run. A green public run says nothing about the corpus.

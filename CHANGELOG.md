@@ -6,6 +6,29 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added — stage E2a, projects
+
+- **Save and open the session** as a project file (`.k5kproj`): the Library
+  list, Bank A and Bank D, and the view settings. New, Open, Open Recent, Save,
+  Save As; `*` in the title for unsaved work; Save / Discard / Cancel before
+  New, Open or closing loses anything.
+- **References only.** A project stores each preset's source path (absolute and
+  relative), slot, SHA-256, name and size - never the preset bytes.
+- **Missing or changed sources open as placeholders** that keep their slots,
+  say what is wrong, and cannot be placed again or exported. A changed file's
+  new content is never swapped in silently. A project moved together with its
+  presets finds them through the relative path.
+- **Remove from Library** (Delete with the Library focused), undoable, files
+  untouched, refused while a preset is placed in a bank.
+- `k5000::sha256`, and a saved-point marker in `CommandStack`.
+- nlohmann/json 3.11.3 as a pinned, hash-checked dependency for the project
+  format.
+
+### Changed
+
+- `Ctrl+O` opens a project, as specification §13 says. Import moved to `Ctrl+I`
+  and `Ctrl+Shift+I`.
+
 ### Added — stage E1, the first usable offline patch library
 
 - **Desktop application** (`K5000Librarian`, Qt 6 Widgets). Library, Bank A and
