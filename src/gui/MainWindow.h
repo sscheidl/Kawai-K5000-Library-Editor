@@ -5,6 +5,8 @@
 
 #include <QMainWindow>
 
+#include <functional>
+
 class QAction;
 class QProgressBar;
 class QPushButton;
@@ -13,6 +15,9 @@ class QSplitter;
 namespace k5000::gui {
 
 enum class BankLayout { Automatic, Dual, Single };
+
+/// Answer to "save the changes first?".
+enum class UnsavedChoice { Save, Discard, Cancel };
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -56,9 +61,36 @@ public:
     QAction* sortBankAction = nullptr;
     QAction* compactBankAction = nullptr;
     QAction* findAction = nullptr;
+    QAction* newProjectAction = nullptr;
+    QAction* openProjectAction = nullptr;
+    QAction* saveProjectAction = nullptr;
+    QAction* saveProjectAsAction = nullptr;
+    QMenu* recentMenu = nullptr;
+
+    // --- project, callable without dialogs ---------------------------------
+    /// Ask about unsaved changes if there are any. True when it is fine to
+    /// discard the session now (nothing to save, saved, or discarded).
+    bool maybeSave();
+    /// Save to `path` with the current view settings.
+    bool saveProjectTo(const QString& path);
+    /// Ask about unsaved changes, then open `path`.
+    bool openProjectFile(const QString& path);
+    /// Ask about unsaved changes, then start an empty session.
+    bool newProject();
+    [[nodiscard]] QStringList recentProjects() const;
+
+    /// Replaceable for tests: asks whether to save unsaved changes.
+    std::function<UnsavedChoice()> unsavedChangesPrompt;
+    /// Replaceable for tests: asks where to save; empty means cancelled.
+    std::function<QString()> saveAsPrompt;
+    /// Replaceable for tests: shows what could not be resolved on opening.
+    std::function<void(const QString& summary, const QStringList& problems)> openProblemsReport;
+
+    static constexpr int kMaxRecentProjects = 8;
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
@@ -89,6 +121,15 @@ private:
     void swapSelection();
     void sortFocusedBank();
     void showFormatSupport();
+    void removeSelectionFromLibrary();
+    void deleteSelection();
+    bool saveProjectInteractive(bool askForName);
+    void openProjectInteractive();
+    void updateWindowTitle();
+    void rememberRecent(const QString& path);
+    void rebuildRecentMenu();
+    [[nodiscard]] library::ViewSettings viewSettings() const;
+    void applyViewSettings(const library::ViewSettings& view);
 
     AppController controller_;
     LibraryPanel* library_ = nullptr;

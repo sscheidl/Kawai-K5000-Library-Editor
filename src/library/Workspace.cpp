@@ -115,8 +115,8 @@ Plan Workspace::planPlace(const std::vector<PresetPtr>& presets, SlotRef start) 
     }
     for (const PresetPtr& preset : presets) {
         if (!preset || !preset->usable()) {
-            return refuse("A preset with an unknown or damaged structure cannot be placed in a bank. "
-                          "It stays in the Library for inspection.");
+            return refuse("A preset with an unknown or damaged structure, or whose source is missing or has "
+                          "changed, cannot be placed in a bank. It stays in the Library for inspection.");
         }
     }
     if (start.slot + static_cast<int>(presets.size()) > kSlotsPerBank) {
@@ -320,6 +320,34 @@ Plan Workspace::planCompact(BankId bank) const {
     plan.ok = true;
     plan.text = std::string("Close gaps in Bank ") + bankLetter(bank);
     return plan;
+}
+
+std::vector<SlotRef> Workspace::slotsHolding(const PresetPtr& preset) const {
+    std::vector<SlotRef> slots;
+    if (!preset) {
+        return slots;
+    }
+    for (int b = 0; b < kBankCount; ++b) {
+        for (int i = 0; i < kSlotsPerBank; ++i) {
+            const SlotRef ref{static_cast<BankId>(b), i};
+            if (at(ref) == preset) {
+                slots.push_back(ref);
+            }
+        }
+    }
+    return slots;
+}
+
+void Workspace::reset(const std::vector<std::pair<SlotRef, PresetPtr>>& contents) {
+    for (auto& bank : banks_) {
+        bank.fill(nullptr);
+    }
+    for (const auto& [ref, preset] : contents) {
+        if (ref.valid()) {
+            slot(ref) = preset;
+        }
+    }
+    notify();
 }
 
 bool Workspace::apply(const Plan& plan, CommandStack& stack) {

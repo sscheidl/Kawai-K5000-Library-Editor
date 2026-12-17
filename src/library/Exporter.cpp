@@ -2,94 +2,16 @@
 
 #include "k5000/ka1/Parser.h"
 
-#include <array>
-#include <atomic>
-#include <cerrno>
-#include <chrono>
-#include <cstdio>
-#include <fstream>
+#include "FileWrite.h"
 
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <unistd.h>
-#endif
+#include <array>
+#include <cstdio>
 
 namespace k5000::library {
 namespace {
 
 namespace fs = std::filesystem;
-
-/// Create `path` for binary writing, failing if anything already has that name.
-std::FILE* createExclusive(const fs::path& path) {
-#if defined(_WIN32)
-    std::FILE* file = nullptr;
-    if (_wfopen_s(&file, path.c_str(), L"wbx") != 0) {
-        return nullptr;
-    }
-    return file;
-#else
-    return std::fopen(path.c_str(), "wbx");
-#endif
-}
-
-enum class RenameStatus { Ok, TargetExists, Failed };
-
-/// Give `from` the name `to` only if nothing is called `to`. The check and the
-/// rename are one operation in the file system, so no other process can slip a
-/// file in between.
-RenameStatus renameNoReplace(const fs::path& from, const fs::path& to) {
-#if defined(_WIN32)
-    // Without MOVEFILE_REPLACE_EXISTING, MoveFileEx fails if the target exists.
-    if (MoveFileExW(from.c_str(), to.c_str(), 0) != 0) {
-        return RenameStatus::Ok;
-    }
-    const DWORD error = GetLastError();
-    return (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS) ? RenameStatus::TargetExists
-                                                                         : RenameStatus::Failed;
-#else
-#if defined(__linux__) && defined(RENAME_NOREPLACE)
-    if (::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) {
-        return RenameStatus::Ok;
-    }
-    if (errno == EEXIST) {
-        return RenameStatus::TargetExists;
-    }
-    // Not every file system implements renameat2; fall through to link().
-#endif
-    // link() refuses an existing target atomically. The temporary name is
-    // removed afterwards; if that fails the export still succeeded.
-    if (::link(from.c_str(), to.c_str()) == 0) {
-        ::unlink(from.c_str());
-        return RenameStatus::Ok;
-    }
-    return errno == EEXIST ? RenameStatus::TargetExists : RenameStatus::Failed;
-#endif
-}
-
-fs::path temporaryName(const fs::path& target) {
-    static std::atomic<unsigned> counter{0};
-    const auto ticks = std::chrono::steady_clock::now().time_since_epoch().count();
-    fs::path name = target;
-    name += ".partial-" + std::to_string(static_cast<unsigned long long>(ticks) % 1000000007ULL) + "-" +
-            std::to_string(counter.fetch_add(1));
-    return name;
-}
-
-bool readBack(const fs::path& path, std::vector<std::uint8_t>& bytes) {
-    std::ifstream stream(path, std::ios::binary);
-    if (!stream) {
-        return false;
-    }
-    bytes.assign(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
-    return !stream.bad();
-}
-
-void removeQuietly(const fs::path& path) {
-    std::error_code ec;
-    fs::remove(path, ec);
-}
+using namespace detail;
 
 ExportResult result(ExportOutcome outcome, const fs::path& target, std::string message) {
     ExportResult r;
@@ -120,6 +42,11 @@ std::string_view toString(ExportOutcome outcome) noexcept {
 }
 
 ExportResult exportKa1(const Preset& preset, const fs::path& target) {
+    if (preset.sourceState != SourceState::Present) {
+        return result(ExportOutcome::NotExportable, target,
+                      "the preset's source is missing or has changed since the project was saved - only its "
+                      "reference is known");
+    }
     if (!preset.usable()) {
         return result(
             ExportOutcome::NotExportable, target,
@@ -140,18 +67,9 @@ ExportResult exportKa1(const Preset& preset, const fs::path& target) {
     }
 
     const fs::path temporary = temporaryName(target);
-    std::FILE* file = createExclusive(temporary);
-    if (file == nullptr) {
-        return result(ExportOutcome::WriteFailed, target, "the output file could not be created");
-    }
-    const std::size_t written = std::fwrite(payload.data(), 1, payload.size(), file);
-    const bool flushed = std::fflush(file) == 0;
-    // fclose is checked too: buffered data can still fail on close.
-    const bool closed = std::fclose(file) == 0;
-    if (written != payload.size() || !flushed || !closed) {
-        removeQuietly(temporary);
+    if (!writeNewFile(temporary, payload)) {
         return result(ExportOutcome::WriteFailed, target,
-                      "writing the output file failed (disk full or removed?)");
+                      "the output file could not be created or written (disk full or removed?)");
     }
 
     // The bytes on disk must be the bytes that were imported...

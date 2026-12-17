@@ -6,8 +6,10 @@
 
 #include "k5000/library/Preset.h"
 
+#include <functional>
 #include <set>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace k5000::library {
@@ -22,14 +24,39 @@ public:
     [[nodiscard]] std::size_t size() const noexcept { return presets_.size(); }
     [[nodiscard]] PresetPtr find(std::uint64_t id) const;
 
-    /// Source files already represented, in the normalized form produced by
-    /// normalizedSource(). Passed to the importer so a file is not added twice.
+    /// Source files already represented by a Present preset, in the form
+    /// produced by normalizedSource(). Passed to the importer so a file is not
+    /// added twice. A file whose presets are all placeholders (missing or
+    /// changed) is not listed, so it can be imported afresh.
     [[nodiscard]] const std::set<std::filesystem::path>& knownSources() const noexcept { return sources_; }
 
+    /// A preset that was taken out, with the position it had.
+    using Removed = std::pair<std::size_t, PresetPtr>;
+
+    /// Take the presets with these ids out of the list. Returns them with
+    /// their former positions, ascending, for restore(). Unknown ids are
+    /// ignored. The Library never touches a file.
+    std::vector<Removed> remove(const std::vector<std::uint64_t>& ids);
+    /// Put presets back where remove() found them. Ids are kept.
+    void restore(const std::vector<Removed>& removed);
+    /// Empty the list. Ids are not reused afterwards.
+    void clear();
+
+    /// Called before and after every change made by remove(), restore() and
+    /// clear() - not by add(), which only appends and is announced by its
+    /// caller. Views use the pair to reset themselves.
+    void setObserver(std::function<void()> aboutToChange, std::function<void()> changed);
+
 private:
+    void rebuildSources();
+    void aboutToChange() const;
+    void changed() const;
+
     std::vector<PresetPtr> presets_;
     std::set<std::filesystem::path> sources_;
     std::uint64_t nextId_ = 1;
+    std::function<void()> aboutToChange_;
+    std::function<void()> changed_;
 };
 
 /// Absolute, lexically normalized path used to recognise a file that was

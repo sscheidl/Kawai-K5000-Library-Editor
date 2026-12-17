@@ -34,7 +34,25 @@ AppController::AppController(QObject* parent) : QObject(parent) {
         dropStaleCut();
         Q_EMIT workspaceChanged();
     });
-    stack_.setChangedCallback([this] { Q_EMIT undoStateChanged(); });
+    stack_.setChangedCallback([this] {
+        Q_EMIT undoStateChanged();
+        Q_EMIT projectStateChanged();
+    });
+    library_.setObserver(
+        [this] { Q_EMIT libraryAboutToReset(); },
+        [this] {
+            // A copied preset that has left the Library - by a
+            // removal, its redo, or a new project - must not be
+            // pasted back into a bank.
+            const auto before = copied_.size();
+            copied_.erase(std::remove_if(copied_.begin(), copied_.end(),
+                                         [this](const PresetPtr& p) { return library_.find(p->id) != p; }),
+                          copied_.end());
+            Q_EMIT libraryReset();
+            if (copied_.size() != before) {
+                Q_EMIT clipboardChanged();
+            }
+        });
 }
 
 AppController::~AppController() {
@@ -46,6 +64,7 @@ AppController::~AppController() {
     }
     workspace_.setChangedCallback({});
     stack_.setChangedCallback({});
+    library_.setObserver({}, {});
 }
 
 ImportOptions AppController::importOptions() const {
@@ -134,6 +153,8 @@ ImportSummary AppController::finishImport(ImportResult result) {
         summary.presetsUsable = static_cast<int>(
             std::count_if(added.begin(), added.end(), [](const PresetPtr& p) { return p->usable(); }));
         Q_EMIT presetsAdded(first, first + static_cast<int>(added.size()) - 1);
+        libraryDirty_ = true;
+        Q_EMIT projectStateChanged();
     }
 
     QString text = summary.cancelled ? tr("Import cancelled: ") : tr("Import finished: ");
@@ -168,6 +189,14 @@ bool AppController::addToBank(const std::vector<PresetPtr>& presets, BankId bank
 }
 
 bool AppController::placeAt(const std::vector<PresetPtr>& presets, SlotRef start) {
+    // Everything placed in a bank must be in the Library, or a save could not
+    // record it.
+    for (const PresetPtr& preset : presets) {
+        if (!preset || library_.find(preset->id) != preset) {
+            Q_EMIT statusMessage(tr("Nothing was placed: a preset is no longer in the Library."), true);
+            return false;
+        }
+    }
     return applyPlan(workspace_.planPlace(presets, start));
 }
 
@@ -321,6 +350,110 @@ bool AppController::canPaste() const noexcept {
 
 bool AppController::isCut(SlotRef slot) const noexcept {
     return clipboardIsCut_ && std::find(cutSlots_.begin(), cutSlots_.end(), slot) != cutSlots_.end();
+}
+
+bool AppController::removeFromLibrary(const std::vector<PresetPtr>& presets) {
+    const RemovalPlan plan = planRemoval(library_, workspace_, presets);
+    if (!plan.ok) {
+        Q_EMIT statusMessage(toQString(plan.message), true);
+        return false;
+    }
+    // A copied preset that leaves the Library must not be pasted back in.
+    copied_.erase(std::remove_if(copied_.begin(), copied_.end(),
+                                 [&plan](const PresetPtr& p) {
+                                     return std::find(plan.ids.begin(), plan.ids.end(), p->id) !=
+                                            plan.ids.end();
+                                 }),
+                  copied_.end());
+    if (!applyRemoval(library_, plan, stack_)) {
+        Q_EMIT statusMessage(tr("Nothing was removed."), true);
+        return false;
+    }
+    Q_EMIT clipboardChanged();
+    Q_EMIT statusMessage(tr("%1. The files were not touched.").arg(toQString(plan.text)), false);
+    return true;
+}
+
+bool AppController::newProject() {
+    if (importRunning()) {
+        Q_EMIT statusMessage(tr("Wait for the import to finish first."), true);
+        return false;
+    }
+    clearClipboard();
+    stack_.clear();
+    workspace_.reset({});
+    library_.clear();
+    lastReport_.clear();
+    projectPath_.clear();
+    libraryDirty_ = false;
+    Q_EMIT projectStateChanged();
+    Q_EMIT statusMessage(tr("New project."), false);
+    return true;
+}
+
+bool AppController::saveProject(const QString& path, const ViewSettings& view) {
+    const SaveResult result = library::saveProject(toPath(path), library_, workspace_, view);
+    if (!result.ok) {
+        Q_EMIT statusMessage(tr("Not saved: %1.").arg(toQString(result.message)), true);
+        return false;
+    }
+    projectPath_ = path;
+    libraryDirty_ = false;
+    stack_.setClean();
+    Q_EMIT projectStateChanged();
+    Q_EMIT statusMessage(
+        tr("Saved %1 (%2).").arg(toQString(toPath(path).filename()), toQString(result.message)), false);
+    return true;
+}
+
+bool AppController::openProject(const QString& path, LoadedProject* report) {
+    if (importRunning()) {
+        Q_EMIT statusMessage(tr("Wait for the import to finish first."), true);
+        return false;
+    }
+    LoadedProject loaded = loadProject(toPath(path));
+    if (!loaded.ok) {
+        Q_EMIT statusMessage(tr("Not opened: %1.").arg(toQString(loaded.message)), true);
+        if (report != nullptr) {
+            *report = std::move(loaded);
+        }
+        return false;
+    }
+
+    // Everything was read and resolved; only now is the session replaced.
+    clearClipboard();
+    stack_.clear();
+    workspace_.reset({});
+    library_.clear();
+    lastReport_.clear();
+    const auto stored = library_.add(std::move(loaded.presets));
+    if (!stored.empty()) {
+        Q_EMIT presetsAdded(0, static_cast<int>(stored.size()) - 1);
+    }
+    std::vector<std::pair<SlotRef, PresetPtr>> contents;
+    contents.reserve(loaded.slots.size());
+    for (const auto& [ref, index] : loaded.slots) {
+        contents.emplace_back(ref, stored[index]);
+    }
+    workspace_.reset(contents);
+
+    projectPath_ = path;
+    libraryDirty_ = false;
+    stack_.setClean();
+    Q_EMIT projectStateChanged();
+
+    QString text = tr("Opened %1: %n preset(s) present", nullptr, loaded.present)
+                       .arg(toQString(toPath(path).filename()));
+    if (loaded.missing + loaded.changed > 0) {
+        text +=
+            tr(", %1 missing, %2 changed - shown as placeholders").arg(loaded.missing).arg(loaded.changed);
+    }
+    Q_EMIT statusMessage(text + QLatin1Char('.'), loaded.missing + loaded.changed > 0);
+    if (report != nullptr) {
+        loaded.presets.clear(); // moved into the library
+        *report = std::move(loaded);
+    }
+    return true;
 }
 
 ExportResult AppController::exportToFile(const PresetPtr& preset, const QString& file) {

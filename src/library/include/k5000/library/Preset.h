@@ -18,6 +18,19 @@
 
 namespace k5000::library {
 
+/// Whether the preset's bytes are actually here. Presets imported in this
+/// session are always Present. A preset restored from a saved project is
+/// Present only if its source file still holds exactly the bytes that were
+/// saved; otherwise it is a placeholder that keeps the reference and nothing
+/// else.
+enum class SourceState {
+    Present, ///< parsed from the source, bytes as recorded
+    Missing, ///< the source file, or the slot in it, could not be found or read
+    Changed  ///< found, but the bytes are not the ones the project recorded
+};
+
+std::string_view toString(SourceState state) noexcept;
+
 enum class ContainerKind {
     Ka1File, ///< a standalone .KA1 file
     KaaBank  ///< a slot inside a .KAA bank
@@ -40,6 +53,17 @@ struct Preset {
     /// this is a number without a bank letter.
     std::optional<int> sourceSlot;
 
+    SourceState sourceState = SourceState::Present;
+
+    /// Placeholders only: where the project's relative path pointed when it
+    /// was opened. Kept so that saving the project again preserves that
+    /// reference instead of rebuilding it from a stale absolute path.
+    std::filesystem::path alternateSource;
+
+    /// SHA-256 of `single.rawPayload`, lowercase hex. For a placeholder, the
+    /// digest the project recorded - the bytes it is waiting for.
+    std::string payloadSha256;
+
     /// True when the structure could be traversed, so `single.structuralSize`
     /// and the payload extent are known.
     bool structureKnown = false;
@@ -56,7 +80,8 @@ struct Preset {
     /// and is preserved verbatim, wrong checksum included. Everything worse is
     /// listed for inspection only - a file with trailing bytes or an ambiguous
     /// extent cannot be reproduced without choosing which bytes belong to it,
-    /// and neither can a slot of a bank whose base address is suspect.
+    /// and neither can a slot of a bank whose base address is suspect, nor a
+    /// placeholder whose source is missing or has changed.
     [[nodiscard]] bool usable() const noexcept;
 
     [[nodiscard]] std::size_t size() const noexcept { return single.structuralSize; }

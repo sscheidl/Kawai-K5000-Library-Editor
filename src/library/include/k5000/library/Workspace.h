@@ -20,6 +20,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace k5000::library {
@@ -102,13 +103,21 @@ public:
     /// Close the gaps: occupied presets keep their order and move to the front.
     [[nodiscard]] Plan planCompact(BankId bank) const;
 
+    /// Every slot, in either bank, that holds this preset.
+    [[nodiscard]] std::vector<SlotRef> slotsHolding(const PresetPtr& preset) const;
+
     // --- execution -----------------------------------------------------------
 
     /// Push `plan` as one undoable command. Returns false, and changes nothing,
     /// when the plan was refused or is empty.
     bool apply(const Plan& plan, CommandStack& stack);
 
-    /// Called after every applied, undone or redone change.
+    /// Replace the whole workspace, bypassing the undo history. Only for
+    /// loading a project or starting a new one; the caller clears the
+    /// history at the same time. Invalid slots are ignored.
+    void reset(const std::vector<std::pair<SlotRef, PresetPtr>>& contents);
+
+    /// Called after every applied, undone or redone change, and after reset().
     void setChangedCallback(std::function<void()> callback) { changed_ = std::move(callback); }
 
 private:

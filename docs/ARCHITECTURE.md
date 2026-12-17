@@ -107,6 +107,27 @@ close, checking each → read back and compare with the payload → parse again 
 compare → rename with a call that refuses an existing target. A failure at any
 step removes the temporary file and reports why.
 
+## Projects (stage E2a)
+
+`library::saveProject` / `loadProject` in `src/library/Project.cpp`. The file is
+JSON (nlohmann/json, kept private to `src/library`), and contains references
+only: per Library entry the source path (absolute and relative to the project),
+the slot, the SHA-256 of the preset bytes, the name and the size; per bank slot
+the index of a Library entry. Loading re-imports each referenced file once
+through the ordinary importer and accepts a preset only when its digest
+matches; anything else becomes a placeholder `Preset` with `sourceState`
+`Missing` or `Changed`, whose `usable()` is false. Saving writes a temporary
+file, reads it back, parses it again, and only then replaces the old project.
+It refuses any target with a K5000 extension or equal to a preset's source.
+
+Opening replaces the session only after the whole file has been read and
+resolved, and clears the undo history. `CommandStack::setClean()` marks the
+saved point; the window shows unsaved work when the history is away from it or
+an import happened since.
+
+Library removal (`LibraryCommands.h`) is an ordinary command on the same
+history as the workspace, so one Undo reverts whichever came last.
+
 ## GUI build notes
 
 - `src/gui` is compiled with `QT_NO_KEYWORDS`. The Qt-free libraries use `slots`

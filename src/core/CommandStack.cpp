@@ -6,6 +6,9 @@ void CommandStack::push(std::unique_ptr<Command> command) {
     if (!command) {
         return;
     }
+    if (cleanIndex_ > index_) {
+        cleanIndex_ = kUnreachable; // the saved state lay on the branch being discarded
+    }
     commands_.resize(index_);
     command->redo();
     commands_.push_back(std::move(command));
@@ -42,6 +45,7 @@ std::string CommandStack::redoText() const {
 void CommandStack::clear() {
     commands_.clear();
     index_ = 0;
+    cleanIndex_ = 0;
     notify();
 }
 

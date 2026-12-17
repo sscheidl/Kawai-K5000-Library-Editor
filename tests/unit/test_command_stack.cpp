@@ -96,3 +96,38 @@ TEST_CASE("the change callback fires for every history change", "[undo]") {
     stack.undo(); // nothing to undo: no notification
     CHECK(notifications == 4);
 }
+
+TEST_CASE("the clean state follows undo and redo back to the saved point", "[undo]") {
+    int value = 0;
+    CommandStack stack;
+    CHECK(stack.isClean());
+
+    stack.push(std::make_unique<AddCommand>(value, 1));
+    CHECK_FALSE(stack.isClean());
+    stack.setClean();
+    CHECK(stack.isClean());
+
+    stack.push(std::make_unique<AddCommand>(value, 2));
+    CHECK_FALSE(stack.isClean());
+    stack.undo();
+    CHECK(stack.isClean());
+    stack.undo();
+    CHECK_FALSE(stack.isClean());
+    stack.redo();
+    CHECK(stack.isClean());
+}
+
+TEST_CASE("a saved point on a discarded branch is never clean again", "[undo]") {
+    int value = 0;
+    CommandStack stack;
+    stack.push(std::make_unique<AddCommand>(value, 1));
+    stack.push(std::make_unique<AddCommand>(value, 2));
+    stack.setClean(); // saved with both applied
+    stack.undo();
+    stack.push(std::make_unique<AddCommand>(value, 3)); // discards the "+2" that was saved
+    CHECK_FALSE(stack.isClean());
+    stack.undo();
+    CHECK_FALSE(stack.isClean()); // same index as before, different history
+    stack.clear();
+    CHECK(stack.isClean());
+}

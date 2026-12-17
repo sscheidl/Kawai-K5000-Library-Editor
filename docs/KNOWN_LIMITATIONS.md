@@ -40,13 +40,42 @@ payload byte for byte and cannot change one. This is deliberate:
   requires address-ordered patches are all unknown. **The Bank A/D workspace is
   therefore an arrangement on screen: no KAA can be written from it.**
 
-**The workspace is not saved.** Closing the application discards the
-arrangement and the library list. Nothing on disk is lost - the source files
-are never touched - but the work of arranging is. Persistence is stage E2.
+**Projects store references, not presets.** A `.k5kproj` file holds, per
+Library entry, the source path (absolute and relative to the project), the slot,
+the SHA-256 of the preset's bytes, its name and size - and the bank
+arrangement. Consequences, all deliberate (decided for stage E2a):
 
-**Presets cannot be removed from the Library** during a session, and a source
-file is recognised by its path, not its content: the same preset imported from
-two files appears twice (no deduplication, specification §21).
+- If a source file is moved, renamed or deleted, its presets open as
+  **placeholders** ("Source missing"). They keep their place in the Library and
+  in the banks and can be moved or cleared, but not placed again or exported.
+- If a source file now holds different bytes in that place, the preset opens as
+  a placeholder too ("Source changed"). The new content is never swapped in
+  silently.
+- A project moved **together with** its preset folder still finds them through
+  the relative path.
+- A project file must be named `*.k5kproj`; any other name is refused, and so
+  is a preset's own source file.
+- Absolute paths written on another system (a `C:/...` path read on Linux, or
+  the reverse) are kept as written but not used; such presets are found only
+  through the relative path.
+- There is no "relink" yet. To repair a placeholder, put the file back and
+  reopen the project, or import the file again and arrange the new entry.
+  Re-importing is refused while any preset of that file is still present in the
+  Library (one file, one import); remove those entries first.
+- A project contains no preset bytes, so sharing it shares no commercial
+  content - and it is useless without the same preset files.
+
+**Projects cover the Library and Banks A/D only.** View settings (card density,
+bank layout) are kept too. There is no Multi or disk-image state to keep yet.
+
+**Removing from the Library** takes entries out of the list only, never a file,
+and can be undone. It is refused whole while any selected preset still sits in
+a bank slot. A source file is recognised by its path, not its content: the same
+preset imported from two files appears twice (no deduplication,
+specification §21).
+
+**Shortcuts changed:** `Ctrl+O` now opens a project (specification §13). Import
+moved to `Ctrl+I` (files) and `Ctrl+Shift+I` (folder).
 
 **Some presets are listed but cannot be placed or exported.** Anything whose
 exact byte extent is not established - trailing bytes after the patch, an

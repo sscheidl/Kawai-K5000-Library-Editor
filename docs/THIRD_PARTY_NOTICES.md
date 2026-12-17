@@ -8,6 +8,7 @@ recorded here with its purpose and license.
 | Component | Version | License | Purpose |
 | --- | --- | --- | --- |
 | Qt 6 (Core, Gui, Widgets) | >= 6.5 | LGPLv3 / commercial | Desktop GUI |
+| [nlohmann/json](https://github.com/nlohmann/json) | 3.11.3 (pinned, SHA-256 checked) | MIT, Copyright (c) 2013-2022 Niels Lohmann | Reading and writing project files. Header-only, compiled into the library; its MIT notice must travel with binaries, which this file does. |
 
 Qt is used under the LGPL. The application links Qt dynamically and ships the Qt
 DLLs produced by `windeployqt`; Qt sources are not modified.
@@ -33,6 +34,9 @@ Edisyn, KSynthLib / k5ktool, and the historical `KA1toKAA` / `KAAtoKA1` /
 ## Vendored code
 
 None. No third-party source code is copied into this repository.
+nlohmann/json is downloaded at configure time from its release archive, whose
+SHA-256 is pinned in `cmake/Dependencies.cmake`; an installed copy of 3.11 or
+later is used instead when present.
 
 - **Catch2** and **Qt** are consumed as external dependencies, not vendored.
   Catch2 is fetched at configure time; Qt is linked from a system installation.

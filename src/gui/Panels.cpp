@@ -239,7 +239,7 @@ InspectorPanel::InspectorPanel(QWidget* parent)
     form->setVerticalSpacing(5);
     for (const QString& key : {tr("Name"), tr("Workspace slot"), tr("Source file"), tr("Container"),
                                tr("Source slot"), tr("Sources"), tr("Wave kits"), tr("Size"), tr("Checksum"),
-                               tr("Status"), tr("Usable"), tr("Format support")}) {
+                               tr("Status"), tr("Usable"), tr("Source state"), tr("Format support")}) {
         auto* keyLabel = makeLabel(key, "inspectorKey", this);
         auto* valueLabel = new QLabel(this);
         valueLabel->setWordWrap(true);
@@ -337,6 +337,26 @@ void InspectorPanel::showPreset(const PresetPtr& preset, std::optional<SlotRef> 
     setValue(tr("Usable"), preset->usable() ? tr("yes - can be placed and exported byte-exact")
                                             : tr("no - listed for inspection only"));
 
+    const QString digest = toQString(preset->payloadSha256).left(16);
+    switch (preset->sourceState) {
+    case SourceState::Present:
+        setValue(tr("Source state"), tr("present (SHA-256 %1...)").arg(digest));
+        break;
+    case SourceState::Missing:
+    case SourceState::Changed:
+        // A placeholder knows its reference and nothing else. Showing parsed
+        // fields would show zeros that look like data.
+        setValue(tr("Source state"),
+                 tr("%1 - the project expects SHA-256 %2...").arg(statusText(*preset).toLower(), digest));
+        setValue(tr("Name"), tr("\"%1\" (as recorded in the project)").arg(toQString(single.name)));
+        for (const QString& key : {tr("Sources"), tr("Wave kits"), tr("Checksum")}) {
+            setValue(key, dash);
+        }
+        setValue(tr("Size"),
+                 tr("%1 bytes (as recorded)").arg(locale.toString(static_cast<qulonglong>(preset->size()))));
+        break;
+    }
+
     // Wording comes from the format descriptors, not from this file (Q4).
     const FormatSupport& support =
         preset->container == ContainerKind::KaaBank ? kaa::support() : ka1::support();
@@ -346,6 +366,15 @@ void InspectorPanel::showPreset(const PresetPtr& preset, std::optional<SlotRef> 
                       toQString(k5000::toString(support.writing))));
 
     QStringList lines;
+    if (preset->sourceState == SourceState::Missing) {
+        lines << tr("The source file, or this slot in it, was not found when the project was opened. The "
+                    "preset stays in the project as a placeholder. Restore the file and reopen the project.");
+    } else if (preset->sourceState == SourceState::Changed) {
+        lines << tr(
+            "The source file no longer holds the bytes this project recorded. Nothing was swapped in "
+            "silently. To use what the file holds now, import it again - for a bank file, first remove "
+            "its other entries from the Library.");
+    }
     if (preset->containerSuspect) {
         lines << tr(
             "Every readable slot of this bank failed its checksum. The bank's base address is suspect, "

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <set>
 
 namespace k5000::library {
 namespace {
@@ -68,13 +69,25 @@ bool tieBreak(const Preset& a, const Preset& b) noexcept {
 
 } // namespace
 
+std::string_view toString(SourceState state) noexcept {
+    switch (state) {
+    case SourceState::Present:
+        return "Present";
+    case SourceState::Missing:
+        return "Source missing";
+    case SourceState::Changed:
+        return "Source changed";
+    }
+    return "Source missing";
+}
+
 std::string_view toString(ContainerKind kind) noexcept {
     return kind == ContainerKind::Ka1File ? "KA1 file" : "KAA bank";
 }
 
 bool Preset::usable() const noexcept {
-    return structureKnown && !containerSuspect && !single.rawPayload.empty() &&
-           single.rawPayload.size() == single.structuralSize &&
+    return sourceState == SourceState::Present && structureKnown && !containerSuspect &&
+           !single.rawPayload.empty() && single.rawPayload.size() == single.structuralSize &&
            (single.validationState == ValidationState::Valid ||
             single.validationState == ValidationState::ChecksumMismatch);
 }
@@ -121,7 +134,9 @@ std::vector<PresetPtr> Library::add(std::vector<Preset> presets) {
     added.reserve(presets.size());
     for (Preset& preset : presets) {
         preset.id = nextId_++;
-        sources_.insert(normalizedSource(preset.sourceFile));
+        if (preset.sourceState == SourceState::Present) {
+            sources_.insert(normalizedSource(preset.sourceFile));
+        }
         auto stored = std::make_shared<const Preset>(std::move(preset));
         presets_.push_back(stored);
         added.push_back(std::move(stored));
@@ -129,9 +144,78 @@ std::vector<PresetPtr> Library::add(std::vector<Preset> presets) {
     return added;
 }
 
+std::vector<Library::Removed> Library::remove(const std::vector<std::uint64_t>& ids) {
+    const std::set<std::uint64_t> wanted(ids.begin(), ids.end());
+    std::vector<Removed> removed;
+    for (std::size_t i = 0; i < presets_.size(); ++i) {
+        if (wanted.count(presets_[i]->id) != 0) {
+            removed.emplace_back(i, presets_[i]);
+        }
+    }
+    if (removed.empty()) {
+        return removed;
+    }
+    aboutToChange();
+    // Back to front, so the recorded positions stay valid while erasing.
+    for (auto it = removed.rbegin(); it != removed.rend(); ++it) {
+        presets_.erase(presets_.begin() + static_cast<std::ptrdiff_t>(it->first));
+    }
+    rebuildSources();
+    changed();
+    return removed;
+}
+
+void Library::restore(const std::vector<Removed>& removed) {
+    if (removed.empty()) {
+        return;
+    }
+    aboutToChange();
+    // Front to back: each position was valid with every earlier one present.
+    for (const Removed& entry : removed) {
+        const std::size_t at = std::min(entry.first, presets_.size());
+        presets_.insert(presets_.begin() + static_cast<std::ptrdiff_t>(at), entry.second);
+    }
+    rebuildSources();
+    changed();
+}
+
+void Library::clear() {
+    aboutToChange();
+    presets_.clear();
+    sources_.clear();
+    changed();
+}
+
+void Library::setObserver(std::function<void()> aboutToChange, std::function<void()> changed) {
+    aboutToChange_ = std::move(aboutToChange);
+    changed_ = std::move(changed);
+}
+
+void Library::rebuildSources() {
+    sources_.clear();
+    for (const PresetPtr& preset : presets_) {
+        if (preset->sourceState == SourceState::Present) {
+            sources_.insert(normalizedSource(preset->sourceFile));
+        }
+    }
+}
+
+void Library::aboutToChange() const {
+    if (aboutToChange_) {
+        aboutToChange_();
+    }
+}
+
+void Library::changed() const {
+    if (changed_) {
+        changed_();
+    }
+}
+
 PresetPtr Library::find(std::uint64_t id) const {
-    // Ids are assigned in increasing order and presets are never removed, so
-    // the vector is sorted by id.
+    // Ids are assigned in increasing order, removal keeps the order and
+    // restore() puts presets back where they were, so the vector stays sorted
+    // by id.
     const auto it = std::lower_bound(presets_.begin(), presets_.end(), id,
                                      [](const PresetPtr& p, std::uint64_t value) { return p->id < value; });
     return (it != presets_.end() && (*it)->id == id) ? *it : nullptr;
@@ -181,6 +265,9 @@ bool lessThan(const Preset& a, const Preset& b, SortKey key) noexcept {
         }
         break;
     case SortKey::Status:
+        if (a.sourceState != b.sourceState) {
+            return a.sourceState < b.sourceState;
+        }
         if (a.single.validationState != b.single.validationState) {
             return a.single.validationState < b.single.validationState;
         }

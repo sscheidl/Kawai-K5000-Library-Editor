@@ -14,8 +14,11 @@ lists the presets with their provenance, searches and sorts them, arranges them
 in a Bank A / Bank D workspace with Undo/Redo, and exports any preset as a
 byte-identical KA1 to a new file.
 
+Since stage E2a the session can be saved as a project (`.k5kproj`) and opened
+again. A project stores references to the preset files, not the presets.
+
 What it does **not** do yet: write or rebuild a KAA bank, rename a preset, read
-SysEx, Multi (KC1/KCA) or disk images, talk MIDI, or save the workspace. No
+SysEx, Multi (KC1/KCA) or disk images, or talk MIDI. No
 serializer exists; writing is `Unsupported` for every format and stays that way
 until each rule behind it is verified. Nothing has been tested on a real K5000.
 See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
@@ -24,7 +27,7 @@ Work proceeds in the stages fixed by [decision Q8](docs/OPEN_QUESTIONS.md),
 each in its own small pull request:
 
 ```
-E1 offline library (this)  →  E2 bank/preset formats, KC1/KCA, ME-1 banks
+E1 offline library  →  E2a projects (this)  →  E2 bank/preset formats, KC1/KCA, ME-1 banks
 →  E3 Gotek / FAT12 disk images  →  E4 K5000 SysEx protocol  →  E5 integration
 ```
 

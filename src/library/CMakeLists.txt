@@ -1,9 +1,15 @@
 add_library(k5000_library STATIC
     Exporter.cpp
+    FileWrite.cpp
+    FileWrite.h
     Importer.cpp
     Library.cpp
+    LibraryCommands.cpp
+    Project.cpp
     Workspace.cpp)
 add_library(k5000::library ALIAS k5000_library)
 
 target_include_directories(k5000_library PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(k5000_library PUBLIC k5000::core k5000::ka1 k5000::kaa)
+target_link_libraries(k5000_library
+    PUBLIC k5000::core k5000::ka1 k5000::kaa
+    PRIVATE nlohmann_json::nlohmann_json)
