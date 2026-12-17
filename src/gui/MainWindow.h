@@ -1,0 +1,112 @@
+#pragma once
+
+#include "AppController.h"
+#include "Panels.h"
+
+#include <QMainWindow>
+
+class QAction;
+class QProgressBar;
+class QPushButton;
+class QSplitter;
+
+namespace k5000::gui {
+
+enum class BankLayout { Automatic, Dual, Single };
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+
+public:
+    explicit MainWindow(QWidget* parent = nullptr);
+
+    [[nodiscard]] AppController& controller() noexcept { return controller_; }
+    [[nodiscard]] LibraryPanel* libraryPanel() const noexcept { return library_; }
+    [[nodiscard]] BankPanel* bankPanel(library::BankId bank) const noexcept {
+        return bank == library::BankId::A ? bankA_ : bankD_;
+    }
+    [[nodiscard]] InspectorPanel* inspector() const noexcept { return inspector_; }
+
+    void setBankLayout(BankLayout layout);
+    /// True when Bank A and Bank D are shown side by side.
+    [[nodiscard]] bool dualBankShown() const noexcept { return dualShown_; }
+    void setDensity(Density density);
+    [[nodiscard]] Density density() const noexcept { return density_; }
+    void showBank(library::BankId bank);
+
+    /// Dual-bank needs this much window width (docs/UI_SPEC.md, decision Q5).
+    static constexpr int kDualBankMinimumWidth = 1920;
+
+    // The actions are public so that tests trigger exactly what a menu click
+    // or a shortcut triggers.
+    QAction* importFilesAction = nullptr;
+    QAction* importFolderAction = nullptr;
+    QAction* importReportAction = nullptr;
+    QAction* exportAction = nullptr;
+    QAction* undoAction = nullptr;
+    QAction* redoAction = nullptr;
+    QAction* cutAction = nullptr;
+    QAction* copyAction = nullptr;
+    QAction* pasteAction = nullptr;
+    QAction* clearAction = nullptr;
+    QAction* swapAction = nullptr;
+    QAction* renameAction = nullptr;
+    QAction* addToBankAAction = nullptr;
+    QAction* addToBankDAction = nullptr;
+    QAction* sortBankAction = nullptr;
+    QAction* compactBankAction = nullptr;
+    QAction* findAction = nullptr;
+
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
+private:
+    enum class Pane { Library, BankA, BankD };
+
+    void createActions();
+    void createMenus();
+    QWidget* createNavigationBar();
+    void connectViews();
+
+    [[nodiscard]] BankPanel* activeBankPanel() const;
+    [[nodiscard]] library::BankId focusedBank() const;
+    void setActivePane(Pane pane);
+    void updateActions();
+    void updateInspector();
+    void updateBankLayout();
+    void showContextMenu(QWidget* view, const QPoint& position);
+
+    void importFiles();
+    void importFolder();
+    void showImportReport();
+    void exportSelection();
+    void addSelectionToBank(library::BankId bank);
+    void cutSelection();
+    void copySelection();
+    void pasteClipboard();
+    void clearSelection();
+    void swapSelection();
+    void sortFocusedBank();
+    void showFormatSupport();
+
+    AppController controller_;
+    LibraryPanel* library_ = nullptr;
+    BankPanel* bankA_ = nullptr;
+    BankPanel* bankD_ = nullptr;
+    InspectorPanel* inspector_ = nullptr;
+    QPushButton* switchA_ = nullptr;
+    QPushButton* switchD_ = nullptr;
+    QWidget* bankSwitch_ = nullptr;
+    QProgressBar* progress_ = nullptr;
+    QPushButton* cancelImport_ = nullptr;
+
+    Pane activePane_ = Pane::Library;
+    library::BankId shownBank_ = library::BankId::A;
+    BankLayout bankLayout_ = BankLayout::Automatic;
+    bool dualShown_ = false;
+    Density density_ = Density::Normal;
+    ImportSummary lastSummary_;
+};
+
+} // namespace k5000::gui

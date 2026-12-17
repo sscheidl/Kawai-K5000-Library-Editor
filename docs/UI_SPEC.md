@@ -7,6 +7,39 @@ The interaction model here is binding for implementation. Sections marked
 *to be written* are still open, but nothing already stated may be changed
 silently.
 
+## Implementation status (stage E1, 2026-12-17)
+
+What the application does today, against this document. Nothing below changes
+the specification; it records how far the code has come.
+
+| Item | Status |
+| --- | --- |
+| Visual direction (graphite, gold accent, standard desktop behaviour) | implemented, colours taken from `prototype/gui/styles.css` |
+| Main navigation, five destinations | shown; only `Singles` is enabled, the other four are disabled, not mocked |
+| Singles: Library / Bank A + D / Inspector | implemented |
+| Responsive rule (dual from 1920 px, single below or at Detailed) | implemented, with a View-menu override |
+| Inactive bank as drop target in single-bank mode | hovering a drag over the `A` / `D` switch brings that bank forward |
+| Card model and three densities, `Ctrl + Wheel` | implemented |
+| Capacity on the bank header, warning when exceeded (Q3) | implemented as a warning; there is no export to gate |
+| Format confidence wording from `VerificationLevel` (Q4) | Inspector and Help → Format Support read the descriptors |
+| Keyboard | `Ctrl+O` `Ctrl+Shift+O` `Ctrl+E` `Ctrl+F` `Ctrl+C/X/V` `Ctrl+Z/Y/Shift+Z` `Ctrl+A` `Delete` `Esc`. `F2` is present and disabled (rename is blocked). `Ctrl+S` / `Ctrl+Shift+S` are not there: nothing can be saved yet |
+| Selection: Ctrl-click, Shift-click, lasso | provided by the views (extended selection, rubber band) |
+| Mouse 4 / 5 navigation history | not implemented - there is one destination |
+| One command path for every entry point | implemented, see `ARCHITECTURE.md` |
+| File-manager drop on the Library | implemented |
+| File-manager drop on a bank | imports into the Library; it does not place into slots |
+| Dropping a KAA offers "open as bank / insert / add to Library" | not implemented - a KAA is always added to the Library. Opening as a bank needs bank semantics that do not exist yet |
+| Rename | not available (KA1 writing is `Unsupported`) |
+| Multis, Disk Images, SysEx, Settings workspaces | not started |
+
+Two terms the application keeps apart, because confusing them loses work:
+
+- **View sorting** is the Library's column sort and its search field. It
+  reorders a list. No slot changes and nothing is added to Undo.
+- **Slot changes** happen only in a bank: place, move, copy, swap, clear, close
+  gaps, and *Sort Slots by Name*, which renumbers presets, asks first, and can
+  be undone. The bank grid itself is always in slot order; it has no view sort.
+
 ## Approved visual direction
 
 From `prototype/gui/GUI_HANDOFF.md`:

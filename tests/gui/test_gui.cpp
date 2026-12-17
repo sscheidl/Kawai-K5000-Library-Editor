@@ -1,0 +1,752 @@
+// GUI tests on the offscreen platform. They drive the same QActions, models
+// and drop handler that the mouse and keyboard reach, and assert on the
+// workspace underneath - not on pixels.
+
+#include "Fixtures.h"
+#include "MainWindow.h"
+#include "TempDir.h"
+#include "Theme.h"
+#include "k5000/ka1/Layout.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMimeData>
+#include <QSignalSpy>
+#include <QTableWidget>
+#include <QTest>
+#include <QUrl>
+#include <QWheelEvent>
+
+using namespace k5000;
+using namespace k5000::gui;
+using namespace k5000::library;
+using k5000::test::makeBank;
+using k5000::test::makeSingle;
+using k5000::test::TempDir;
+
+namespace {
+
+QString qpath(const std::filesystem::path& path) {
+    return QString::fromStdU16String(path.u16string());
+}
+
+/// A small, mixed library: one bank with three slots, three loose singles (one
+/// additive), one with a wrong checksum and one with trailing bytes.
+struct Corpus {
+    TempDir dir;
+    std::vector<std::uint8_t> padPayload;
+
+    Corpus() {
+        const auto bank = makeBank({{0, makeSingle("Organ", {{false}}), 0, {}},
+                                    {41, makeSingle("Bass", {{true}, {false}}), 0, {}},
+                                    {127, makeSingle("Zither", {{false}}), 0, {}}});
+        dir.write("BANK.KAA", bank.bytes);
+        padPayload = makeSingle("WarmPad", {{true}, {true}});
+        dir.write("WarmPad.KA1", padPayload);
+        dir.write("Lead.KA1", makeSingle("Lead", {{false}}));
+        dir.write("Choir.KA1", makeSingle("Choir", {{false}}));
+        auto badSum = makeSingle("BadSum", {{false}});
+        badSum[0] ^= 0x01;
+        dir.write("BadSum.KA1", badSum);
+        auto trailing = makeSingle("Extra", {{false}});
+        trailing.push_back(0);
+        dir.write("Extra.KA1", trailing);
+    }
+
+    [[nodiscard]] QStringList inputs() const { return {qpath(dir.path())}; }
+};
+
+int rowOf(const LibraryPanel* panel, const QString& name) {
+    for (int row = 0; row < panel->proxy()->rowCount(); ++row) {
+        if (panel->proxy()->index(row, LibraryModel::NameColumn).data().toString() == name) {
+            return row;
+        }
+    }
+    return -1;
+}
+
+void selectLibraryRows(LibraryPanel* panel, const QStringList& names) {
+    panel->view()->setFocus();
+    panel->view()->clearSelection();
+    for (const QString& name : names) {
+        const int row = rowOf(panel, name);
+        QVERIFY2(row >= 0, qPrintable(name));
+        const QModelIndex index = panel->proxy()->index(row, 0);
+        panel->view()->selectionModel()->select(index,
+                                                QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        panel->view()->selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
+    }
+}
+
+void selectSlots(BankPanel* panel, const QList<int>& rows) {
+    panel->view()->setFocus();
+    panel->view()->clearSelection();
+    for (const int row : rows) {
+        const QModelIndex index = panel->model()->index(row);
+        panel->view()->selectionModel()->select(index, QItemSelectionModel::Select);
+        panel->view()->selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
+    }
+}
+
+/// Deliver a drop the way Qt does: the target must first accept a drag-enter,
+/// otherwise the application never routes the drop to it.
+struct DropOutcome {
+    bool accepted = false;
+    Qt::DropAction action = Qt::IgnoreAction;
+};
+
+DropOutcome sendDrop(QWidget* target, const QPoint& position, const QMimeData* mime,
+                     Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+    const Qt::DropActions actions = Qt::CopyAction | Qt::MoveAction;
+    QDragEnterEvent enter(position, actions, mime, Qt::LeftButton, modifiers);
+    QCoreApplication::sendEvent(target, &enter);
+    QDragMoveEvent move(position, actions, mime, Qt::LeftButton, modifiers);
+    QCoreApplication::sendEvent(target, &move);
+    QDropEvent drop(QPointF(position), actions, mime, Qt::LeftButton, modifiers);
+    QCoreApplication::sendEvent(target, &drop);
+    return {drop.isAccepted(), drop.dropAction()};
+}
+
+QString nameAt(MainWindow& window, BankId bank, int slot) {
+    const PresetPtr& preset = window.controller().workspace().at({bank, slot});
+    return preset ? QString::fromStdString(preset->single.trimmedName()) : QString();
+}
+
+/// A window that is shown and active, so focus-dependent actions behave as
+/// they do for a user.
+struct Session {
+    Corpus corpus;
+    MainWindow window;
+
+    explicit Session(bool import = true) {
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.activateWindow();
+        if (import) {
+            window.controller().importBlocking(corpus.inputs());
+        }
+    }
+};
+
+} // namespace
+
+class GuiTest : public QObject {
+    Q_OBJECT
+
+private Q_SLOTS:
+    void importListsPresetsWithProvenance();
+    void looseKa1ShowsNoSlot();
+    void searchFiltersTheList();
+    void viewSortingNeverChangesSlots();
+    void asynchronousImportFinishesAndReports();
+    void importReportListsEveryFile();
+    void filesDroppedOnLibraryAreImported();
+    void addToBankFollowsTheViewOrderAndUndoes();
+    void unusablePresetsCannotBePlacedOrDragged();
+    void droppingLibraryPresetsPlacesThemAtTheSlot();
+    void dropOnOccupiedSlotIsRefused();
+    void draggingSlotsMovesOrCopies();
+    void cutMovesOnlyWhenPasted();
+    void escapeCancelsACut();
+    void copyPasteDuplicates();
+    void deleteClearsSlotsAndUndoRestores();
+    void swapNeedsExactlyTwoSlots();
+    void inspectorShowsTheSelectedPreset();
+    void renameIsVisiblyUnavailable();
+    void bankLayoutFollowsWidthAndDensity();
+    void controlWheelChangesDensityOnly();
+    void capacityWarningAppearsOverBudget();
+    void exportWritesExactBytesAndNeverOverwrites();
+    void screenshot();
+};
+
+void GuiTest::importListsPresetsWithProvenance() {
+    Session s;
+    const LibraryPanel* library = s.window.libraryPanel();
+    // 3 bank slots + WarmPad, Lead, Choir, BadSum, Extra.
+    QCOMPARE(library->model()->rowCount(), 8);
+
+    const int bass = rowOf(library, QStringLiteral("Bass"));
+    QVERIFY(bass >= 0);
+    const auto cell = [&](int column) { return library->proxy()->index(bass, column).data().toString(); };
+    QCOMPARE(cell(LibraryModel::SlotColumn), QStringLiteral("042"));
+    QCOMPARE(cell(LibraryModel::SourceColumn), QStringLiteral("BANK.KAA"));
+    QCOMPARE(cell(LibraryModel::CompositionColumn), QStringLiteral("1 ADD + 1 PCM"));
+    QCOMPARE(cell(LibraryModel::StatusColumn), QStringLiteral("Valid"));
+    QCOMPARE(library->proxy()->presetAt(library->proxy()->index(bass, 0))->size(), ka1::patchSize(2, 1));
+
+    QCOMPARE(library->proxy()
+                 ->index(rowOf(library, QStringLiteral("BadSum")), LibraryModel::StatusColumn)
+                 .data()
+                 .toString(),
+             QStringLiteral("Checksum mismatch"));
+    QCOMPARE(library->proxy()
+                 ->index(rowOf(library, QStringLiteral("Extra")), LibraryModel::StatusColumn)
+                 .data()
+                 .toString(),
+             QStringLiteral("Malformed"));
+}
+
+void GuiTest::looseKa1ShowsNoSlot() {
+    Session s;
+    const LibraryPanel* library = s.window.libraryPanel();
+    const int row = rowOf(library, QStringLiteral("Lead"));
+    // An em dash, not a made-up slot number.
+    QCOMPARE(library->proxy()->index(row, LibraryModel::SlotColumn).data().toString(),
+             QStringLiteral("\u2014"));
+    QVERIFY(!library->proxy()->presetAt(library->proxy()->index(row, 0))->sourceSlot.has_value());
+}
+
+void GuiTest::searchFiltersTheList() {
+    Session s;
+    LibraryPanel* library = s.window.libraryPanel();
+
+    s.window.findAction->trigger();
+    QVERIFY(library->searchField()->hasFocus());
+
+    QTest::keyClicks(library->searchField(), QStringLiteral("bank.kaa"));
+    QCOMPARE(library->proxy()->rowCount(), 3); // matched on the source file name
+
+    library->searchField()->setText(QStringLiteral("PAD"));
+    QCOMPARE(library->proxy()->rowCount(), 1);
+    QCOMPARE(library->proxy()->index(0, 0).data().toString(), QStringLiteral("WarmPad"));
+
+    library->searchField()->clear();
+    QCOMPARE(library->proxy()->rowCount(), 8);
+}
+
+void GuiTest::viewSortingNeverChangesSlots() {
+    Session s;
+    LibraryPanel* library = s.window.libraryPanel();
+    const auto names = [&] {
+        QStringList out;
+        for (int row = 0; row < library->proxy()->rowCount(); ++row) {
+            out << library->proxy()->index(row, 0).data().toString();
+        }
+        return out;
+    };
+
+    library->view()->sortByColumn(LibraryModel::NameColumn, Qt::AscendingOrder);
+    QCOMPARE(names(),
+             QStringList({"BadSum", "Bass", "Choir", "Extra", "Lead", "Organ", "WarmPad", "Zither"}));
+
+    // By slot: the three bank presets in slot order, then the loose files.
+    library->view()->sortByColumn(LibraryModel::SlotColumn, Qt::AscendingOrder);
+    QCOMPARE(names().mid(0, 3), QStringList({"Organ", "Bass", "Zither"}));
+
+    library->view()->sortByColumn(LibraryModel::SizeColumn, Qt::DescendingOrder);
+    QCOMPARE(names().first(), QStringLiteral("WarmPad"));
+
+    // However the list is ordered, each preset still reports the slot it was
+    // imported from, and no workspace slot was touched.
+    QCOMPARE(library->proxy()->index(rowOf(library, "Zither"), LibraryModel::SlotColumn).data().toString(),
+             QStringLiteral("128"));
+    QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::A), 0);
+    QCOMPARE(s.window.controller().undoStack().size(), std::size_t{0});
+}
+
+void GuiTest::asynchronousImportFinishesAndReports() {
+    Session s(false);
+    QSignalSpy finished(&s.window.controller(), &AppController::importFinished);
+    QSignalSpy progress(&s.window.controller(), &AppController::importProgress);
+
+    s.window.controller().startImport(s.corpus.inputs());
+    QVERIFY(s.window.controller().importRunning());
+    QVERIFY(!s.window.importFilesAction->isEnabled());
+    QVERIFY(finished.wait(10000));
+
+    QVERIFY(!s.window.controller().importRunning());
+    QVERIFY(s.window.importFilesAction->isEnabled());
+    QVERIFY(progress.count() >= 1);
+    const auto summary = finished.first().first().value<ImportSummary>();
+    QCOMPARE(summary.presetsAdded, 8);
+    QCOMPARE(summary.presetsUsable, 7);
+    QCOMPARE(summary.problems, 2); // BadSum and Extra
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 8);
+
+    // Importing the same folder again adds nothing.
+    s.window.controller().startImport(s.corpus.inputs());
+    QVERIFY(finished.wait(10000));
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 8);
+}
+
+void GuiTest::importReportListsEveryFile() {
+    Session s;
+    ImportSummary summary;
+    summary.problems = 2;
+    ImportReportDialog dialog(s.window.controller().lastImportReport(), summary);
+    QCOMPARE(dialog.table()->rowCount(), 6);
+    int hidden = 0;
+    QStringList problemFiles;
+    for (int row = 0; row < dialog.table()->rowCount(); ++row) {
+        if (dialog.table()->isRowHidden(row)) {
+            ++hidden;
+        } else {
+            problemFiles << dialog.table()->item(row, 0)->text();
+        }
+    }
+    // With problems present the dialog opens on them.
+    QCOMPARE(hidden, 4);
+    problemFiles.sort();
+    QCOMPARE(problemFiles, QStringList({"BadSum.KA1", "Extra.KA1"}));
+    QVERIFY(s.window.importReportAction->isEnabled());
+}
+
+void GuiTest::filesDroppedOnLibraryAreImported() {
+    Session s(false);
+    QSignalSpy finished(&s.window.controller(), &AppController::importFinished);
+
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(qpath(s.corpus.dir.path() / "Lead.KA1")),
+                  QUrl::fromLocalFile(qpath(s.corpus.dir.path() / "BANK.KAA"))});
+    QWidget* viewport = s.window.libraryPanel()->view()->viewport();
+    const DropOutcome drop = sendDrop(viewport, QPoint(20, 20), &mime);
+
+    QVERIFY(drop.accepted);
+    QCOMPARE(drop.action, Qt::CopyAction); // never a move of the user's files
+    QVERIFY(finished.wait(10000));
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 4);
+}
+
+void GuiTest::addToBankFollowsTheViewOrderAndUndoes() {
+    Session s;
+    LibraryPanel* library = s.window.libraryPanel();
+    library->view()->sortByColumn(LibraryModel::NameColumn, Qt::AscendingOrder);
+    selectLibraryRows(library, {"Zither", "Bass", "Lead"});
+
+    QVERIFY(s.window.addToBankAAction->isEnabled());
+    s.window.addToBankAAction->trigger();
+
+    // Top-to-bottom as shown, into the first free slots.
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+    QCOMPARE(nameAt(s.window, BankId::A, 1), QStringLiteral("Lead"));
+    QCOMPARE(nameAt(s.window, BankId::A, 2), QStringLiteral("Zither"));
+    QCOMPARE(s.window.bankPanel(BankId::A)->model()->index(0).data(BankModel::SlotLabelRole).toString(),
+             QStringLiteral("A001"));
+    QVERIFY(s.window.bankPanel(BankId::A)->stats()->text().startsWith(QStringLiteral("3 / 128 slots")));
+
+    QVERIFY(s.window.undoAction->isEnabled());
+    QVERIFY(s.window.undoAction->text().contains(QStringLiteral("Add 3 presets to Bank A")));
+    s.window.undoAction->trigger();
+    QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::A), 0);
+    QVERIFY(!s.window.undoAction->isEnabled());
+
+    s.window.redoAction->trigger();
+    QCOMPARE(nameAt(s.window, BankId::A, 2), QStringLiteral("Zither"));
+    QCOMPARE(library->model()->rowCount(), 8); // the Library is unchanged by any of this
+}
+
+void GuiTest::unusablePresetsCannotBePlacedOrDragged() {
+    Session s;
+    LibraryPanel* library = s.window.libraryPanel();
+    selectLibraryRows(library, {"Extra"});
+
+    QVERIFY(!s.window.addToBankAAction->isEnabled());
+    QVERIFY(!s.window.exportAction->isEnabled());
+    const QModelIndex index = library->proxy()->index(rowOf(library, "Extra"), 0);
+    QVERIFY(!index.flags().testFlag(Qt::ItemIsDragEnabled));
+    QVERIFY(library->proxy()->mimeData({index}) == nullptr);
+
+    // A wrong checksum is preserved as-is and is still usable.
+    selectLibraryRows(library, {"BadSum"});
+    QVERIFY(s.window.addToBankAAction->isEnabled());
+}
+
+void GuiTest::droppingLibraryPresetsPlacesThemAtTheSlot() {
+    Session s;
+    LibraryPanel* library = s.window.libraryPanel();
+    BankModel* bankD = s.window.bankPanel(BankId::D)->model();
+
+    const QModelIndexList dragged{library->proxy()->index(rowOf(library, "Organ"), 0),
+                                  library->proxy()->index(rowOf(library, "Choir"), 0)};
+    std::unique_ptr<QMimeData> mime(library->proxy()->mimeData(dragged));
+    QVERIFY(mime != nullptr);
+
+    QVERIFY(bankD->handleDrop(mime.get(), 30, false));
+    QCOMPARE(nameAt(s.window, BankId::D, 30), QStringLiteral("Organ"));
+    QCOMPARE(nameAt(s.window, BankId::D, 31), QStringLiteral("Choir"));
+
+    s.window.undoAction->trigger();
+    QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::D), 0);
+}
+
+void GuiTest::dropOnOccupiedSlotIsRefused() {
+    Session s;
+    LibraryPanel* library = s.window.libraryPanel();
+    BankModel* bankA = s.window.bankPanel(BankId::A)->model();
+    QSignalSpy messages(&s.window.controller(), &AppController::statusMessage);
+
+    std::unique_ptr<QMimeData> organ(
+        library->proxy()->mimeData({library->proxy()->index(rowOf(library, "Organ"), 0)}));
+    std::unique_ptr<QMimeData> lead(
+        library->proxy()->mimeData({library->proxy()->index(rowOf(library, "Lead"), 0)}));
+    QVERIFY(bankA->handleDrop(organ.get(), 5, false));
+
+    QVERIFY(!bankA->handleDrop(lead.get(), 5, false));
+    QCOMPARE(nameAt(s.window, BankId::A, 5), QStringLiteral("Organ"));
+    QCOMPARE(s.window.controller().undoStack().size(), std::size_t{1});
+    QVERIFY(messages.last().first().toString().contains(QStringLiteral("A006 is occupied")));
+    QVERIFY(messages.last().at(1).toBool()); // flagged as a warning
+}
+
+void GuiTest::draggingSlotsMovesOrCopies() {
+    Session s;
+    LibraryPanel* library = s.window.libraryPanel();
+    selectLibraryRows(library, {"Bass", "Choir"});
+    s.window.addToBankAAction->trigger(); // A001 Bass, A002 Choir
+
+    BankModel* bankA = s.window.bankPanel(BankId::A)->model();
+    BankModel* bankD = s.window.bankPanel(BankId::D)->model();
+
+    std::unique_ptr<QMimeData> both(bankA->mimeData({bankA->index(0), bankA->index(1)}));
+    QVERIFY(both != nullptr);
+    QVERIFY(bankA->mimeData({bankA->index(50)}) == nullptr); // an empty slot is not draggable
+
+    // Move across banks.
+    QVERIFY(bankD->handleDrop(both.get(), 10, false));
+    QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::A), 0);
+    QCOMPARE(nameAt(s.window, BankId::D, 10), QStringLiteral("Bass"));
+    QCOMPARE(nameAt(s.window, BankId::D, 11), QStringLiteral("Choir"));
+
+    // Ctrl-drag copies back; the originals stay.
+    std::unique_ptr<QMimeData> one(bankD->mimeData({bankD->index(11)}));
+    QVERIFY(bankA->handleDrop(one.get(), 3, true));
+    QCOMPARE(nameAt(s.window, BankId::A, 3), QStringLiteral("Choir"));
+    QCOMPARE(nameAt(s.window, BankId::D, 11), QStringLiteral("Choir"));
+
+    // A real drop event on the view goes through the same handler.
+    BankView* viewA = s.window.bankPanel(BankId::A)->view();
+    const QPoint target = viewA->visualRect(bankA->index(0)).center();
+    std::unique_ptr<QMimeData> bass(bankD->mimeData({bankD->index(10)}));
+    const DropOutcome drop = sendDrop(viewA->viewport(), target, bass.get());
+    QVERIFY(drop.accepted);
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+    QVERIFY(nameAt(s.window, BankId::D, 10).isEmpty());
+
+    // Three steps, three undos, back to the two presets in Bank A.
+    s.window.undoAction->trigger();
+    s.window.undoAction->trigger();
+    s.window.undoAction->trigger();
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+    QCOMPARE(nameAt(s.window, BankId::A, 1), QStringLiteral("Choir"));
+    QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::D), 0);
+}
+
+void GuiTest::cutMovesOnlyWhenPasted() {
+    Session s;
+    selectLibraryRows(s.window.libraryPanel(), {"Bass", "Choir"});
+    s.window.addToBankAAction->trigger();
+    BankPanel* bankA = s.window.bankPanel(BankId::A);
+
+    selectSlots(bankA, {0, 1});
+    QVERIFY(s.window.cutAction->isEnabled());
+    s.window.cutAction->trigger();
+
+    // Cut marks; nothing has moved or been removed.
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+    QVERIFY(bankA->model()->index(0).data(BankModel::CutRole).toBool());
+    QCOMPARE(s.window.controller().undoStack().size(), std::size_t{1});
+
+    selectSlots(bankA, {20});
+    QVERIFY(s.window.pasteAction->isEnabled());
+    s.window.pasteAction->trigger();
+    QVERIFY(nameAt(s.window, BankId::A, 0).isEmpty());
+    QCOMPARE(nameAt(s.window, BankId::A, 20), QStringLiteral("Bass"));
+    QCOMPARE(nameAt(s.window, BankId::A, 21), QStringLiteral("Choir"));
+    QVERIFY(!s.window.controller().canPaste()); // a cut pastes once
+
+    s.window.undoAction->trigger();
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+    QVERIFY(nameAt(s.window, BankId::A, 20).isEmpty());
+}
+
+void GuiTest::escapeCancelsACut() {
+    Session s;
+    selectLibraryRows(s.window.libraryPanel(), {"Bass"});
+    s.window.addToBankAAction->trigger();
+    BankPanel* bankA = s.window.bankPanel(BankId::A);
+    selectSlots(bankA, {0});
+    s.window.cutAction->trigger();
+    QVERIFY(s.window.controller().canPaste());
+
+    QTest::keyClick(bankA->view(), Qt::Key_Escape);
+    QVERIFY(!s.window.controller().canPaste());
+    QVERIFY(!bankA->model()->index(0).data(BankModel::CutRole).toBool());
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+}
+
+void GuiTest::copyPasteDuplicates() {
+    Session s;
+    selectLibraryRows(s.window.libraryPanel(), {"Lead"});
+    s.window.addToBankAAction->trigger();
+    BankPanel* bankA = s.window.bankPanel(BankId::A);
+    BankPanel* bankD = s.window.bankPanel(BankId::D);
+    s.window.setBankLayout(BankLayout::Dual);
+
+    selectSlots(bankA, {0});
+    s.window.copyAction->trigger();
+    selectSlots(bankD, {7});
+    s.window.pasteAction->trigger();
+    QCOMPARE(nameAt(s.window, BankId::D, 7), QStringLiteral("Lead"));
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Lead"));
+
+    // Pasting onto the now-occupied slot is refused; nothing is overwritten.
+    const std::size_t steps = s.window.controller().undoStack().size();
+    s.window.pasteAction->trigger();
+    QCOMPARE(s.window.controller().undoStack().size(), steps);
+
+    // Copy straight from the Library works the same way.
+    selectLibraryRows(s.window.libraryPanel(), {"Organ"});
+    s.window.copyAction->trigger();
+    selectSlots(bankD, {8});
+    s.window.pasteAction->trigger();
+    QCOMPARE(nameAt(s.window, BankId::D, 8), QStringLiteral("Organ"));
+}
+
+void GuiTest::deleteClearsSlotsAndUndoRestores() {
+    Session s;
+    selectLibraryRows(s.window.libraryPanel(), {"Bass", "Choir", "Lead"});
+    s.window.addToBankAAction->trigger();
+    BankPanel* bankA = s.window.bankPanel(BankId::A);
+
+    selectSlots(bankA, {0, 2});
+    QTest::keyClick(bankA->view(), Qt::Key_Delete);
+    QVERIFY(nameAt(s.window, BankId::A, 0).isEmpty());
+    QCOMPARE(nameAt(s.window, BankId::A, 1), QStringLiteral("Choir"));
+    QVERIFY(nameAt(s.window, BankId::A, 2).isEmpty());
+    // Clearing a slot removes nothing from the Library and no file.
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 8);
+    QVERIFY(std::filesystem::exists(s.corpus.dir.path() / "BANK.KAA"));
+
+    QTest::keyClick(&s.window, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+    QCOMPARE(nameAt(s.window, BankId::A, 2), QStringLiteral("Lead"));
+
+    QTest::keyClick(&s.window, Qt::Key_Y, Qt::ControlModifier);
+    QVERIFY(nameAt(s.window, BankId::A, 0).isEmpty());
+    QTest::keyClick(&s.window, Qt::Key_Z, Qt::ControlModifier);
+    QTest::keyClick(&s.window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    QVERIFY(nameAt(s.window, BankId::A, 0).isEmpty());
+}
+
+void GuiTest::swapNeedsExactlyTwoSlots() {
+    Session s;
+    selectLibraryRows(s.window.libraryPanel(), {"Bass", "Choir"});
+    s.window.addToBankAAction->trigger();
+    BankPanel* bankA = s.window.bankPanel(BankId::A);
+
+    selectSlots(bankA, {0});
+    QVERIFY(!s.window.swapAction->isEnabled());
+    selectSlots(bankA, {0, 1});
+    QVERIFY(s.window.swapAction->isEnabled());
+    s.window.swapAction->trigger();
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Choir"));
+    QCOMPARE(nameAt(s.window, BankId::A, 1), QStringLiteral("Bass"));
+}
+
+void GuiTest::inspectorShowsTheSelectedPreset() {
+    Session s;
+    const InspectorPanel* inspector = s.window.inspector();
+    selectLibraryRows(s.window.libraryPanel(), {"Bass"});
+
+    QVERIFY(inspector->value(QStringLiteral("Name")).contains(QStringLiteral("Bass")));
+    QVERIFY(inspector->value(QStringLiteral("Source file")).endsWith(QStringLiteral("BANK.KAA")));
+    QCOMPARE(inspector->value(QStringLiteral("Container")), QStringLiteral("KAA bank"));
+    QVERIFY(inspector->value(QStringLiteral("Source slot")).startsWith(QStringLiteral("042")));
+    QVERIFY(inspector->value(QStringLiteral("Sources")).contains(QStringLiteral("1 ADD + 1 PCM")));
+    QVERIFY(inspector->value(QStringLiteral("Wave kits")).contains(QStringLiteral("S1 ADD (512)")));
+    QCOMPARE(inspector->value(QStringLiteral("Size")), QStringLiteral("1060 bytes"));
+    QVERIFY(inspector->value(QStringLiteral("Checksum")).endsWith(QStringLiteral("match")));
+    QCOMPARE(inspector->value(QStringLiteral("Workspace slot")), QStringLiteral("not placed (Library)"));
+    // Derived from the format descriptor, not typed into the GUI.
+    QCOMPARE(inspector->value(QStringLiteral("Format support")),
+             QStringLiteral("KAA: reading GoldenTested, writing Unsupported"));
+
+    selectLibraryRows(s.window.libraryPanel(), {"BadSum"});
+    QVERIFY(inspector->value(QStringLiteral("Checksum")).endsWith(QStringLiteral("MISMATCH")));
+    QVERIFY(inspector->value(QStringLiteral("Source slot")).startsWith(QStringLiteral("none")));
+
+    s.window.addToBankAAction->trigger();
+    selectSlots(s.window.bankPanel(BankId::A), {0});
+    QCOMPARE(inspector->value(QStringLiteral("Workspace slot")), QStringLiteral("A001"));
+    selectSlots(s.window.bankPanel(BankId::A), {64});
+    QCOMPARE(inspector->value(QStringLiteral("Workspace slot")), QStringLiteral("A065"));
+    QCOMPARE(inspector->value(QStringLiteral("Name")), QStringLiteral("\u2014"));
+}
+
+void GuiTest::renameIsVisiblyUnavailable() {
+    Session s;
+    selectLibraryRows(s.window.libraryPanel(), {"Bass"});
+    s.window.addToBankAAction->trigger();
+    selectSlots(s.window.bankPanel(BankId::A), {0});
+    // KA1 writing is Unsupported, so rename stays off whatever is selected.
+    QVERIFY(!s.window.renameAction->isEnabled());
+    QVERIFY(s.window.renameAction->toolTip().contains(QStringLiteral("not verified")));
+}
+
+void GuiTest::bankLayoutFollowsWidthAndDensity() {
+    Session s(false);
+    s.window.resize(1500, 900);
+    QVERIFY(!s.window.dualBankShown());
+    QVERIFY(s.window.bankPanel(BankId::A)->isVisible());
+    QVERIFY(!s.window.bankPanel(BankId::D)->isVisible());
+
+    s.window.showBank(BankId::D);
+    QVERIFY(!s.window.bankPanel(BankId::A)->isVisible());
+    QVERIFY(s.window.bankPanel(BankId::D)->isVisible());
+
+    // From 1920 px both banks are shown side by side.
+    s.window.resize(MainWindow::kDualBankMinimumWidth, 1080);
+    QVERIFY(s.window.dualBankShown());
+    QVERIFY(s.window.bankPanel(BankId::A)->isVisible());
+    QVERIFY(s.window.bankPanel(BankId::D)->isVisible());
+
+    // Detailed cards force the single-bank layout even at that width.
+    s.window.setDensity(Density::Detailed);
+    QVERIFY(!s.window.dualBankShown());
+    s.window.setDensity(Density::Compact);
+    QVERIFY(s.window.dualBankShown());
+
+    // The user can override in both directions.
+    s.window.setBankLayout(BankLayout::Single);
+    QVERIFY(!s.window.dualBankShown());
+    s.window.resize(1500, 900);
+    s.window.setBankLayout(BankLayout::Dual);
+    QVERIFY(s.window.dualBankShown());
+}
+
+void GuiTest::controlWheelChangesDensityOnly() {
+    Session s;
+    selectLibraryRows(s.window.libraryPanel(), {"Bass"});
+    s.window.addToBankAAction->trigger();
+    BankView* view = s.window.bankPanel(BankId::A)->view();
+    QVERIFY(s.window.density() == Density::Normal);
+
+    const auto wheel = [&](int delta, Qt::KeyboardModifiers modifiers) {
+        const QPointF position(40, 40);
+        QWheelEvent event(position, view->viewport()->mapToGlobal(position), QPoint(), QPoint(0, delta),
+                          Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(view->viewport(), &event);
+    };
+
+    wheel(120, Qt::ControlModifier);
+    QVERIFY(s.window.density() == Density::Detailed);
+    wheel(120, Qt::ControlModifier); // clamps at the most detailed level
+    QVERIFY(s.window.density() == Density::Detailed);
+    wheel(-120, Qt::ControlModifier);
+    wheel(-120, Qt::ControlModifier);
+    QVERIFY(s.window.density() == Density::Compact);
+
+    wheel(-120, Qt::NoModifier); // plain wheel scrolls; density stays
+    QVERIFY(s.window.density() == Density::Compact);
+
+    // No wheel movement touched stored data.
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+    QCOMPARE(s.window.controller().undoStack().size(), std::size_t{1});
+}
+
+void GuiTest::capacityWarningAppearsOverBudget() {
+    Session s(false);
+    TempDir dir;
+    for (int i = 0; i < 25; ++i) {
+        const std::string name = "Big" + std::to_string(i);
+        dir.write(name + ".KA1", makeSingle(name, {{true}, {true}, {true}, {true}, {true}, {true}}));
+    }
+    s.window.controller().importBlocking({qpath(dir.path())});
+    BankPanel* bankA = s.window.bankPanel(BankId::A);
+    QVERIFY(bankA->capacityWarning()->isHidden());
+
+    s.window.libraryPanel()->view()->setFocus();
+    s.window.libraryPanel()->view()->selectAll();
+    s.window.addToBankAAction->trigger();
+
+    // 25 x 5434 bytes exceed 131072. Allowed, and flagged as a warning (Q3).
+    QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::A), 25);
+    QVERIFY(!bankA->capacityWarning()->isHidden());
+    QVERIFY(bankA->capacityWarning()->text().contains(QStringLiteral("not been verified")));
+
+    s.window.undoAction->trigger();
+    QVERIFY(bankA->capacityWarning()->isHidden());
+}
+
+void GuiTest::exportWritesExactBytesAndNeverOverwrites() {
+    Session s;
+    TempDir out;
+    const LibraryPanel* library = s.window.libraryPanel();
+    const PresetPtr pad = library->proxy()->presetAt(library->proxy()->index(rowOf(library, "WarmPad"), 0));
+    const QString target = qpath(out.path() / "WarmPad.KA1");
+
+    QVERIFY(s.window.controller().exportToFile(pad, target).ok());
+    QCOMPARE(k5000::test::readAll(out.path() / "WarmPad.KA1"), s.corpus.padPayload);
+
+    // A second export to the same name is refused and the file is unchanged.
+    const ExportResult second = s.window.controller().exportToFile(pad, target);
+    QVERIFY(second.outcome == ExportOutcome::TargetExists);
+    QCOMPARE(k5000::test::readAll(out.path() / "WarmPad.KA1"), s.corpus.padPayload);
+
+    // Batch export from bank slots uses the A001_ prefix.
+    selectLibraryRows(s.window.libraryPanel(), {"Bass", "Choir"});
+    s.window.addToBankAAction->trigger();
+    std::vector<ExportItem> items;
+    for (int slot = 0; slot < 2; ++slot) {
+        const PresetPtr& preset = s.window.controller().workspace().at({BankId::A, slot});
+        items.push_back({preset, suggestedFileName(*preset, SlotRef{BankId::A, slot})});
+    }
+    const auto results = s.window.controller().exportToDirectory(items, qpath(out.path()));
+    QVERIFY(results[0].ok() && results[1].ok());
+    QVERIFY(std::filesystem::exists(out.path() / "A001_Bass.KA1"));
+    QVERIFY(std::filesystem::exists(out.path() / "A002_Choir.KA1"));
+    // The sources were only read.
+    QCOMPARE(k5000::test::readAll(s.corpus.dir.path() / "WarmPad.KA1"), s.corpus.padPayload);
+}
+
+void GuiTest::screenshot() {
+    // Renders the window with content. With K5000_SCREENSHOT_DIR set, the
+    // images are saved for a human to look at; otherwise this only proves that
+    // painting every density works without a display.
+    Session s;
+    s.window.resize(1920, 1080);
+    LibraryPanel* library = s.window.libraryPanel();
+    selectLibraryRows(library, {"Organ", "Bass", "Zither", "WarmPad", "BadSum"});
+    s.window.addToBankAAction->trigger();
+    selectLibraryRows(library, {"Lead", "Choir"});
+    s.window.addToBankDAction->trigger();
+    selectSlots(s.window.bankPanel(BankId::A), {1});
+
+    const QByteArray directory = qgetenv("K5000_SCREENSHOT_DIR");
+    const QList<QPair<Density, QString>> shots{
+        {Density::Normal, QStringLiteral("singles-1920-normal.png")},
+        {Density::Compact, QStringLiteral("singles-1920-compact.png")},
+        {Density::Detailed, QStringLiteral("singles-1920-detailed.png")}};
+    for (const auto& shot : shots) {
+        s.window.setDensity(shot.first);
+        QCoreApplication::processEvents();
+        const QPixmap image = s.window.grab();
+        QVERIFY(!image.isNull());
+        QCOMPARE(image.width(), 1920);
+        if (!directory.isEmpty()) {
+            QVERIFY(image.save(QString::fromLocal8Bit(directory) + QLatin1Char('/') + shot.second));
+        }
+    }
+    s.window.setDensity(Density::Normal);
+    s.window.resize(1366, 768);
+    QCoreApplication::processEvents();
+    if (!directory.isEmpty()) {
+        QVERIFY(
+            s.window.grab().save(QString::fromLocal8Bit(directory) + QStringLiteral("/singles-1366.png")));
+    }
+}
+
+int main(int argc, char** argv) {
+    qputenv("QT_QPA_PLATFORM",
+            qgetenv("QT_QPA_PLATFORM").isEmpty() ? "offscreen" : qgetenv("QT_QPA_PLATFORM"));
+    QApplication application(argc, argv);
+    k5000::gui::theme::apply(application);
+    QLocale::setDefault(QLocale::c());
+    GuiTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "test_gui.moc"

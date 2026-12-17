@@ -4,44 +4,81 @@ Kept honest and current. An empty section is better than an optimistic one.
 
 ## What works
 
-Reading only, and only for two formats:
+A native desktop application (Qt 6 Widgets) for an **offline patch library**:
 
-- **KA1** — parse, classify sources, verify the checksum, determine the exact
-  patch length from the patch's own structure.
-- **KAA** — parse the bank, map pointers to file offsets, extract occupied slots
-  byte-for-byte.
+- **Import** — KA1 files, KAA banks and folders (recursively), from the menu,
+  by dropping them on the Library, or as command-line arguments. Read-only.
+  Every file gets its own line in the Import Report; one bad file never stops
+  a batch.
+- **Library** — name, source slot (bank presets only), source file, ADD/PCM
+  composition, size and validation status. Search by name or source file; sort
+  by any column. Sorting and searching change the list only.
+- **Inspector** — raw name bytes, per-source wave kit numbers, stored and
+  calculated checksum, every diagnostic, and the format's verification level.
+- **Bank A / Bank D workspace** — place presets from the Library, move, copy,
+  swap, clear, close gaps, sort slots by name; drag-and-drop and
+  Cut/Copy/Paste; Undo/Redo for all of it. An occupied slot is never
+  overwritten: such an operation is refused whole.
+- **Export as KA1** — to a new file, byte-identical to what was imported,
+  verified by reading it back before it gets its name. An existing file is
+  never overwritten.
 
-Everything else is `Unsupported`.
+Underneath, unchanged: the read-only **KA1** parser and **KAA** bank reader.
 
 ## What does not work yet
 
-**No writing of any kind.** There is no KA1 serializer, no KAA writer, no bank
+**No writing of any format.** There is no KA1 serializer, no KAA writer, no bank
 rebuilder. `isSupportedForWriting()` returns false for every format and a unit
-test asserts it. This is deliberate:
+test asserts it. "Export as KA1" is not an exception: it copies the imported
+payload byte for byte and cannot change one. This is deliberate:
 
 - **Rename is blocked** even though it looks trivial. Which common-data bytes
   are reserved is unknown, and the checksum would have to be recomputed over a
-  block that is only partly understood.
+  block that is only partly understood. The menu entry is present and disabled.
 - **Bank rebuilding is blocked.** Reading a bank is proven; the allocation rule,
   the meaning of the gaps in a fragmented bank, and whether the instrument
-  requires address-ordered patches are all unknown.
+  requires address-ordered patches are all unknown. **The Bank A/D workspace is
+  therefore an arrangement on screen: no KAA can be written from it.**
+
+**The workspace is not saved.** Closing the application discards the
+arrangement and the library list. Nothing on disk is lost - the source files
+are never touched - but the work of arranging is. Persistence is stage E2.
+
+**Presets cannot be removed from the Library** during a session, and a source
+file is recognised by its path, not its content: the same preset imported from
+two files appears twice (no deduplication, specification §21).
+
+**Some presets are listed but cannot be placed or exported.** Anything whose
+exact byte extent is not established - trailing bytes after the patch, an
+ambiguous ADD count, an unsupported wave kit number, or any slot of a bank whose
+base address is suspect - is shown for inspection only. A wrong stored checksum
+alone does *not* block a preset: it is preserved as found.
 
 **No SysEx.** Single SysEx is a hypothesis with no verified framing. Bank and
-Multi SysEx have not been examined.
+Multi SysEx have not been examined. No MIDI port is ever opened.
 
-**No Multi (KC1/KCA).** Sequenced after the Single/IMG core by decision Q1.
+**No Multi (KC1/KCA), no arpeggio data (KRA).** Such files are named in the
+Import Report as "not read by this version" and otherwise left alone.
 
-**No FAT12/IMG.** The format is publicly documented; nothing is implemented.
+**No FAT12/IMG, no Gotek workflow.** Nothing is implemented.
 
-**No GUI.** Qt 6.10.3 is installed and detected, but no GUI code exists yet, so
-`src/gui` and `src/app` are still skipped. See [`TOOLCHAIN.md`](TOOLCHAIN.md).
+**No banks E/F.** Only the A and D workspaces exist.
+
+**GUI gaps against `UI_SPEC.md`:** Multis, Disk Images, SysEx and Settings are
+visible but disabled; there is no navigation history (Mouse 4/5), no drag-out
+to the file manager, and a file dropped on a bank goes to the Library rather
+than straight into a slot.
 
 ## Structural limitations of Version 1
 
 Out of scope by design (specification §22): full synthesis/additive editor,
 automatic categorization, AI classification, cloud or online services, KRA
-graphical editing, ME-1 E/F support, automatic duplicate cleanup, direct MIDI
-communication, live audition, hardware discovery.
+graphical editing, automatic duplicate cleanup, live audition, hardware
+discovery.
+
+ME-1 banks E/F and the K5000 SysEx device protocol were on this list and were
+moved into Version 1 by [decision Q8](OPEN_QUESTIONS.md) (stages E2 and E4).
+Neither is implemented yet.
 
 No deduplication subsystem (§21). Physical deletion of source files is
 deliberately not implemented (§24); "remove from workspace" never touches the
@@ -53,6 +90,12 @@ Parsing for KA1 and KAA is `GoldenTested`, but the golden tests are
 **corpus-gated**: they run only where `K5000_REFERENCE_CORPUS` points at an
 extracted copy of the private corpus, and skip in public CI. A clean public
 checkout therefore proves less than a local run does.
+
+**Stage E1 was developed and tested without the corpus.** The library, the
+workspace, the exporter and the GUI are covered by synthetic fixtures only; the
+eight golden tests were skipped in every run made for it. The application has
+not yet been pointed at the real 963 KA1 / 76 KAA files, and it was built and
+run on Linux (GCC, Qt 6.10.3) - the MSVC build is exercised by CI, not by hand.
 
 **Nothing is `HardwareVerified`.** No file produced or read by this project has
 been loaded on a real K5000S. Until that happens, every claim here is about
@@ -80,10 +123,16 @@ Full detail in [`AUDIT_2026-09-12.md`](AUDIT_2026-09-12.md).
   because deleted bytes remain in place the slots could still parse and fail only
   on their checksums. No corpus bank does this. A bank where every readable slot
   fails is now reported as a suspect base rather than as many damaged patches.
-- **`k5000cli extract` has a TOCTOU gap.** Another process could create the
-  target file between the overwrite check and the rename, and
-  `std::filesystem::rename` replaces an existing file. Accepted for a diagnostic
-  tool; it must not be inherited by the GUI export path.
+- **`k5000cli extract` had a TOCTOU gap (F6) - closed on 2026-12-17.** Export
+  now creates its temporary file exclusively and promotes it with a rename that
+  refuses an existing target (`MoveFileExW` without replace on Windows,
+  `renameat2(RENAME_NOREPLACE)` or `link()` elsewhere). The CLI and the GUI share
+  that one path. Side effect: `extract` no longer writes a slot whose structure
+  is an unsupported variant; it reports it instead.
+- **A suspect base address is detected only when *every* readable slot fails
+  its checksum.** That is the signal the reader has. A shifted bank in which
+  some slot happened to checksum correctly would not be flagged; its presets
+  would be offered as usable. No corpus bank is shifted at all.
 - **Golden-test coverage depends on a short corpus path on Windows.** Files
   behind paths over `MAX_PATH` cannot be opened. This no longer passes in
   silence, but it does still reduce what a run proves — the suite tells you.

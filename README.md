@@ -8,15 +8,24 @@ manager for the **Kawai K5000S / K5000R**.
 > This is **not** a synthesizer parameter editor. Additive/harmonic editing is
 > explicitly out of scope — see [`docs/MASTER_SPECIFICATION.md`](docs/MASTER_SPECIFICATION.md) §22.
 
-**Status: reading KA1 and KAA.** The KA1 parser and KAA extraction are
-implemented, read-only, and `GoldenTested` against the private corpus. Writing is
-`Unsupported` for every format and stays that way until each rule behind it is
-verified. Subsystems are added one at a time in the order fixed by
-[decision Q1](docs/OPEN_QUESTIONS.md):
+**Status: a first usable offline patch library (stage E1).** The native Qt 6
+desktop application imports KA1 files, KAA banks and whole folders read-only,
+lists the presets with their provenance, searches and sorts them, arranges them
+in a Bank A / Bank D workspace with Undo/Redo, and exports any preset as a
+byte-identical KA1 to a new file.
+
+What it does **not** do yet: write or rebuild a KAA bank, rename a preset, read
+SysEx, Multi (KC1/KCA) or disk images, talk MIDI, or save the workspace. No
+serializer exists; writing is `Unsupported` for every format and stays that way
+until each rule behind it is verified. Nothing has been tested on a real K5000.
+See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
+
+Work proceeds in the stages fixed by [decision Q8](docs/OPEN_QUESTIONS.md),
+each in its own small pull request:
 
 ```
-KA1 → KAA → Bank A/D workspace → Single SysEx → FAT12 → IMG → Deep Extract
-→ KC1 → KCA → Multi workspace/references → integration → hardening
+E1 offline library (this)  →  E2 bank/preset formats, KC1/KCA, ME-1 banks
+→  E3 Gotek / FAT12 disk images  →  E4 K5000 SysEx protocol  →  E5 integration
 ```
 
 ## What it will do (Version 1)
@@ -30,7 +39,9 @@ KA1 → KAA → Bank A/D workspace → Single SysEx → FAT12 → IMG → Deep E
 | Disk images | 1.44 MB FAT12 `.IMG` create / open / edit / validate, Extract All, Deep Extract |
 | Gotek | Build a ready-to-use FlashFloppy image from the current workspace |
 
-Reserved for Version 1.5: direct MIDI transfer to the hardware and preset audition.
+The table is the target, not the current state. Direct MIDI/SysEx transfer was
+pulled into Version 1 as stage E4 by decision Q8; preset audition stays reserved
+for Version 1.5.
 
 ## Technology
 
@@ -50,6 +61,10 @@ cmake --build --preset windows-msvc-debug
 ctest --preset windows-msvc-debug
 ```
 
+The application is `build/windows-msvc-debug/bin/Debug/K5000Librarian.exe`.
+`ctest` also runs the GUI tests, on Qt's offscreen platform, so they need no
+display.
+
 Without a Qt 6 installation the GUI target is skipped automatically; core, CLI and
 tests still build:
 
@@ -57,13 +72,17 @@ tests still build:
 cmake --preset core-only
 ```
 
+CI builds the application with MSVC in Debug and Release and attaches a portable
+test folder (`K5000Librarian-windows-x64-test-build`) to each run. That folder is
+a reviewer convenience, not a release.
+
 ## Repository layout
 
 ```
-src/core/            canonical data model, command/undo system, diagnostics
-src/formats/         ka1/ kaa/ kc1/ kca/ sysex/ — parsers and serializers
-src/disk/fat12/      FAT12 / 1.44 MB IMG implementation
-src/library/         library index, scanning, import/export orchestration
+src/core/            diagnostics, verification levels, generic undo/redo stack
+src/formats/         ka1/ kaa/ (read-only parsers); kc1/ kca/ sysex/ not started
+src/disk/fat12/      FAT12 / 1.44 MB IMG implementation (not started)
+src/library/         preset library, import, Bank A/D workspace, safe KA1 export
 src/gui/             Qt 6 Widgets UI (no binary parsing code lives here)
 src/cli/             k5000cli — diagnostic/test executable on the same core
 src/app/             desktop application entry point
@@ -86,6 +105,7 @@ docs/                specification and working documentation
 | [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md) | Coverage per format and operation |
 | [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) | Honest limitations |
 | [`docs/AUDIT_2026-09-12.md`](docs/AUDIT_2026-09-12.md) | Audit of the KA1/KAA subsystem |
+| [`docs/STATUS_2026-12-17_E0.md`](docs/STATUS_2026-12-17_E0.md) | Stage E0: revision audit, reference sources, work packages |
 | [`docs/HARDWARE_ACCEPTANCE.md`](docs/HARDWARE_ACCEPTANCE.md) | Real K5000S / Gotek test log |
 | [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md) | Dependencies and attribution |
 

@@ -1,0 +1,315 @@
+#include "AppController.h"
+
+#include "Convert.h"
+
+#include <QElapsedTimer>
+#include <QThread>
+
+#include <algorithm>
+
+namespace k5000::gui {
+
+using namespace k5000::library;
+
+namespace {
+
+std::vector<std::filesystem::path> toPaths(const QStringList& paths) {
+    std::vector<std::filesystem::path> out;
+    out.reserve(static_cast<std::size_t>(paths.size()));
+    for (const QString& path : paths) {
+        if (!path.isEmpty()) {
+            out.push_back(toPath(path));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+AppController::AppController(QObject* parent) : QObject(parent) {
+    qRegisterMetaType<k5000::gui::ImportSummary>();
+    workspace_.setChangedCallback([this] { Q_EMIT workspaceChanged(); });
+    stack_.setChangedCallback([this] { Q_EMIT undoStateChanged(); });
+}
+
+AppController::~AppController() {
+    if (thread_ != nullptr) {
+        cancel_.store(true);
+        thread_->wait();
+        delete thread_;
+        thread_ = nullptr;
+    }
+    workspace_.setChangedCallback({});
+    stack_.setChangedCallback({});
+}
+
+ImportOptions AppController::importOptions() const {
+    ImportOptions options;
+    options.recursive = true;
+    options.knownSources = library_.knownSources();
+    return options;
+}
+
+void AppController::startImport(const QStringList& paths) {
+    if (importRunning()) {
+        Q_EMIT statusMessage(tr("An import is already running."), true);
+        return;
+    }
+    const auto inputs = toPaths(paths);
+    if (inputs.empty()) {
+        return;
+    }
+
+    cancel_.store(false);
+    const ImportOptions options = importOptions();
+
+    thread_ = QThread::create([this, inputs, options] {
+        QElapsedTimer sinceReport;
+        sinceReport.start();
+        // Parsing touches no shared state. The result crosses to the GUI
+        // thread through a queued call; only that thread touches the library.
+        auto result = std::make_shared<ImportResult>(
+            importPaths(inputs, options, [this, &sinceReport](const ImportProgress& progress) {
+                if (progress.done == progress.total || sinceReport.elapsed() >= 40) {
+                    sinceReport.restart();
+                    const int done = static_cast<int>(progress.done);
+                    const int total = static_cast<int>(progress.total);
+                    const QString file = toQString(progress.current.filename());
+                    QMetaObject::invokeMethod(
+                        this, [this, done, total, file] { Q_EMIT importProgress(done, total, file); },
+                        Qt::QueuedConnection);
+                }
+                return !cancel_.load();
+            }));
+        QMetaObject::invokeMethod(
+            this,
+            [this, result] {
+                if (thread_ != nullptr) {
+                    thread_->wait();
+                    delete thread_;
+                    thread_ = nullptr;
+                }
+                finishImport(std::move(*result));
+            },
+            Qt::QueuedConnection);
+    });
+    // Announced once importRunning() is true, so listeners that refresh their
+    // state on this signal see the import as running.
+    Q_EMIT importStarted();
+    thread_->start();
+}
+
+ImportSummary AppController::importBlocking(const QStringList& paths) {
+    const auto inputs = toPaths(paths);
+    if (inputs.empty() || importRunning()) {
+        return {};
+    }
+    Q_EMIT importStarted();
+    return finishImport(importPaths(inputs, importOptions()));
+}
+
+void AppController::cancelImport() {
+    cancel_.store(true);
+}
+
+ImportSummary AppController::finishImport(ImportResult result) {
+    ImportSummary summary;
+    summary.filesSeen = static_cast<int>(result.files.size());
+    summary.problems = static_cast<int>(result.problemCount());
+    summary.ignoredFiles = static_cast<int>(result.ignoredFiles);
+    summary.cancelled = result.cancelled;
+    summary.presetsAdded = static_cast<int>(result.presets.size());
+
+    lastReport_ = std::move(result.files);
+
+    if (!result.presets.empty()) {
+        const int first = static_cast<int>(library_.size());
+        const auto added = library_.add(std::move(result.presets));
+        summary.presetsUsable = static_cast<int>(
+            std::count_if(added.begin(), added.end(), [](const PresetPtr& p) { return p->usable(); }));
+        Q_EMIT presetsAdded(first, first + static_cast<int>(added.size()) - 1);
+    }
+
+    QString text = summary.cancelled ? tr("Import cancelled: ") : tr("Import finished: ");
+    text += tr("%n preset(s) added", nullptr, summary.presetsAdded);
+    if (summary.problems > 0) {
+        text += tr(", %n file(s) with problems - see Import Report", nullptr, summary.problems);
+    }
+    Q_EMIT statusMessage(text, summary.problems > 0);
+    Q_EMIT importFinished(summary);
+    return summary;
+}
+
+bool AppController::applyPlan(const Plan& plan) {
+    if (!plan.ok) {
+        Q_EMIT statusMessage(toQString(plan.message), true);
+        return false;
+    }
+    if (!workspace_.apply(plan, stack_)) {
+        Q_EMIT statusMessage(tr("Nothing was changed."), true);
+        return false;
+    }
+    QString text = toQString(plan.text) + QLatin1Char('.');
+    if (!plan.message.empty()) {
+        text += QLatin1Char(' ') + toQString(plan.message);
+    }
+    Q_EMIT statusMessage(text, !plan.message.empty());
+    return true;
+}
+
+bool AppController::addToBank(const std::vector<PresetPtr>& presets, BankId bank) {
+    return applyPlan(workspace_.planFill(presets, SlotRef{bank, 0}));
+}
+
+bool AppController::placeAt(const std::vector<PresetPtr>& presets, SlotRef start) {
+    return applyPlan(workspace_.planPlace(presets, start));
+}
+
+bool AppController::moveSlots(const std::vector<SlotRef>& sources, SlotRef target) {
+    return applyPlan(workspace_.planMove(sources, target));
+}
+
+bool AppController::copySlotsTo(const std::vector<SlotRef>& sources, SlotRef target) {
+    std::vector<SlotRef> ordered = sources;
+    std::sort(ordered.begin(), ordered.end());
+    ordered.erase(std::unique(ordered.begin(), ordered.end()), ordered.end());
+    std::vector<PresetPtr> presets;
+    for (const SlotRef& ref : ordered) {
+        if (const PresetPtr& preset = workspace_.at(ref)) {
+            presets.push_back(preset);
+        }
+    }
+    return placeAt(presets, target);
+}
+
+bool AppController::swapSlots(SlotRef a, SlotRef b) {
+    return applyPlan(workspace_.planSwap(a, b));
+}
+
+bool AppController::clearSlots(const std::vector<SlotRef>& slots) {
+    return applyPlan(workspace_.planClear(slots));
+}
+
+bool AppController::sortBankByName(BankId bank) {
+    return applyPlan(workspace_.planSortByName(bank));
+}
+
+bool AppController::compactBank(BankId bank) {
+    return applyPlan(workspace_.planCompact(bank));
+}
+
+void AppController::undo() {
+    if (stack_.canUndo()) {
+        const QString text = toQString(stack_.undoText());
+        stack_.undo();
+        Q_EMIT statusMessage(tr("Undone: %1.").arg(text), false);
+    }
+}
+
+void AppController::redo() {
+    if (stack_.canRedo()) {
+        const QString text = toQString(stack_.redoText());
+        stack_.redo();
+        Q_EMIT statusMessage(tr("Redone: %1.").arg(text), false);
+    }
+}
+
+void AppController::cutSlots(const std::vector<SlotRef>& slots) {
+    cutSlots_.clear();
+    copied_.clear();
+    for (const SlotRef& ref : slots) {
+        if (workspace_.occupied(ref)) {
+            cutSlots_.push_back(ref);
+        }
+    }
+    clipboardIsCut_ = !cutSlots_.empty();
+    Q_EMIT clipboardChanged();
+    if (clipboardIsCut_) {
+        Q_EMIT statusMessage(tr("%n preset(s) marked for moving. They stay where they are until pasted.",
+                                nullptr, static_cast<int>(cutSlots_.size())),
+                             false);
+    }
+}
+
+void AppController::copySlots(const std::vector<SlotRef>& slots) {
+    std::vector<SlotRef> ordered = slots;
+    std::sort(ordered.begin(), ordered.end());
+    std::vector<PresetPtr> presets;
+    for (const SlotRef& ref : ordered) {
+        if (const PresetPtr& preset = workspace_.at(ref)) {
+            presets.push_back(preset);
+        }
+    }
+    copyPresets(presets);
+}
+
+void AppController::copyPresets(const std::vector<PresetPtr>& presets) {
+    cutSlots_.clear();
+    clipboardIsCut_ = false;
+    copied_ = presets;
+    Q_EMIT clipboardChanged();
+    if (!copied_.empty()) {
+        Q_EMIT statusMessage(tr("%n preset(s) copied.", nullptr, static_cast<int>(copied_.size())), false);
+    }
+}
+
+bool AppController::paste(SlotRef target) {
+    if (clipboardIsCut_) {
+        const bool moved = moveSlots(cutSlots_, target);
+        if (moved) {
+            clearClipboard();
+        }
+        return moved;
+    }
+    if (copied_.empty()) {
+        return false;
+    }
+    return placeAt(copied_, target);
+}
+
+void AppController::clearClipboard() {
+    const bool had = canPaste();
+    cutSlots_.clear();
+    copied_.clear();
+    clipboardIsCut_ = false;
+    if (had) {
+        Q_EMIT clipboardChanged();
+    }
+}
+
+bool AppController::canPaste() const noexcept {
+    return clipboardIsCut_ ? !cutSlots_.empty() : !copied_.empty();
+}
+
+bool AppController::isCut(SlotRef slot) const noexcept {
+    return clipboardIsCut_ && std::find(cutSlots_.begin(), cutSlots_.end(), slot) != cutSlots_.end();
+}
+
+ExportResult AppController::exportToFile(const PresetPtr& preset, const QString& file) {
+    if (!preset) {
+        return {};
+    }
+    ExportResult result = exportKa1(*preset, toPath(file));
+    Q_EMIT statusMessage(
+        result.ok()
+            ? tr("Exported %1 (%2).").arg(toQString(result.target.filename()), toQString(result.message))
+            : tr("Not exported: %1.").arg(toQString(result.message)),
+        !result.ok());
+    return result;
+}
+
+std::vector<ExportResult> AppController::exportToDirectory(const std::vector<ExportItem>& items,
+                                                           const QString& directory) {
+    std::vector<ExportResult> results = exportBatch(items, toPath(directory));
+    const int written = static_cast<int>(
+        std::count_if(results.begin(), results.end(), [](const ExportResult& r) { return r.ok(); }));
+    const int refused = static_cast<int>(results.size()) - written;
+    QString text = tr("%n file(s) exported", nullptr, written);
+    if (refused > 0) {
+        text += tr(", %n not exported", nullptr, refused);
+    }
+    Q_EMIT statusMessage(text + QLatin1Char('.'), refused > 0);
+    return results;
+}
+
+} // namespace k5000::gui

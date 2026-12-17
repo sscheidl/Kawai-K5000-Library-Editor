@@ -7,7 +7,7 @@ recorded here with its purpose and license.
 
 | Component | Version | License | Purpose |
 | --- | --- | --- | --- |
-| Qt 6 (Widgets) | >= 6.5 | LGPLv3 / commercial | Desktop GUI |
+| Qt 6 (Core, Gui, Widgets) | >= 6.5 | LGPLv3 / commercial | Desktop GUI |
 
 Qt is used under the LGPL. The application links Qt dynamically and ships the Qt
 DLLs produced by `windeployqt`; Qt sources are not modified.
@@ -19,6 +19,8 @@ DLLs produced by `windeployqt`; Qt sources are not modified.
 | CMake | >= 3.24 | BSD-3-Clause | Build system |
 | MSVC Build Tools 2022 | 17.14 | Microsoft | Compiler toolchain |
 | Catch2 | v3.7.1 (pinned) | BSL-1.0 | Test framework (OPEN_QUESTIONS Q6). Fetched via CMake `FetchContent`, or used from a local install. Test-only — not linked into the shipped application. |
+| Qt Test | same as Qt | LGPLv3 / commercial | GUI tests on the offscreen platform. Part of the Qt installation, not a separate download. Test-only. |
+| `jurplel/install-qt-action` | v4 | MIT | CI only: installs Qt on the build runners. |
 
 ## Documentation sources
 

@@ -54,6 +54,8 @@ endif()
 if(K5000_BUILD_GUI)
     find_package(Qt6 6.5 COMPONENTS Widgets QUIET)
     if(Qt6_FOUND)
+        # Qt Test is part of Qt and only needed for the offscreen GUI tests.
+        find_package(Qt6 6.5 COMPONENTS Test QUIET)
         set(CMAKE_AUTOMOC ON)
         set(CMAKE_AUTORCC ON)
         set(CMAKE_AUTOUIC ON)

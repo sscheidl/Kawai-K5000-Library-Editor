@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  QT_VERSION: '6.10.3'
+  AQT_VERSION: '==3.3.*'
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -72,6 +76,100 @@ jobs:
       - name: Test
         run: ctest --test-dir build/core-only -C Debug --output-on-failure
 
+  # The desktop application and its offscreen GUI tests, in both
+  # configurations. Qt comes from the official online repository; the version
+  # matches docs/TOOLCHAIN.md.
+  windows-gui:
+    name: Windows x64 (MSVC, Qt, ${{ matrix.config }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: win64_msvc2022_64
+          aqtversion: ${{ env.AQT_VERSION }}
+          cache: true
+
+      - name: Configure (core + CLI + GUI + tests)
+        run: cmake -S . -B build/gui -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR"
+
+      - name: The GUI was actually configured
+        shell: bash
+        run: test -f build/gui/src/gui/k5000_gui.vcxproj && test -f build/gui/tests/gui/k5000_gui_tests.vcxproj
+
+      - name: Build
+        run: cmake --build build/gui --config ${{ matrix.config }}
+
+      # Core tests plus the GUI suite on Qt's offscreen platform. Golden tests
+      # skip: there is no private corpus in CI.
+      - name: Test
+        run: ctest --test-dir build/gui -C ${{ matrix.config }} --output-on-failure
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+      # A portable folder for manual testing. This is a CI artifact for
+      # reviewers, not a release.
+      - name: Assemble portable test build
+        if: matrix.config == 'Release'
+        shell: bash
+        run: |
+          mkdir dist
+          cp build/gui/bin/Release/K5000Librarian.exe build/gui/bin/Release/k5000cli.exe dist/
+          windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw dist/K5000Librarian.exe
+          cp LICENSE docs/THIRD_PARTY_NOTICES.md docs/KNOWN_LIMITATIONS.md dist/
+
+      - name: Upload portable test build
+        if: matrix.config == 'Release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: K5000Librarian-windows-x64-test-build
+          path: dist
+          retention-days: 14
+
+  # Same sources on GCC. This is the only job that exercises the POSIX half of
+  # the no-overwrite export path.
+  linux-gui:
+    name: Linux (GCC, Qt, offscreen)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System libraries Qt needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgl1-mesa-dev libxkbcommon-dev libegl1 libfontconfig1 libdbus-1-3
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: linux_gcc_64
+          aqtversion: ${{ env.AQT_VERSION }}
+          cache: true
+
+      - name: Configure
+        run: cmake -S . -B build/gui -G Ninja -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR"
+
+      - name: The GUI was actually configured
+        run: grep -q "k5000_gui_tests" build/gui/build.ninja
+
+      - name: Build
+        run: cmake --build build/gui
+
+      - name: Test
+        run: ctest --test-dir build/gui --output-on-failure
+        env:
+          QT_QPA_PLATFORM: offscreen
+
   format:
     name: clang-format
     runs-on: ubuntu-latest
@@ -82,6 +180,7 @@ jobs:
       - name: Check formatting
         run: |
           shopt -s globstar nullglob
+          clang-format --version
           files=(src/**/*.cpp src/**/*.h src/**/*.hpp tests/**/*.cpp tests/**/*.h)
           if [ ${#files[@]} -eq 0 ]; then
             echo "No C++ sources yet - nothing to check."

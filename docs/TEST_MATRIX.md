@@ -8,16 +8,16 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Capability | Implemented | Automated test | Golden/reference test | Hardware test | Remaining risk |
 | --- | --- | --- | --- | --- | --- |
-| KA1 import | yes | yes | yes | — | Read-only. Most common-data bytes remain unidentified |
-| KA1 export | — | — | — | — | No serializer. Checksum rule is now known, reserved bytes are not — rename stays blocked |
+| KA1 import | yes | yes | yes | — | Read-only. Most common-data bytes remain unidentified. Library/GUI import path tested on synthetic fixtures only |
+| KA1 export | partial | yes | — | — | Byte-exact copy of an imported payload to a new file, read back and reparsed. **Not a serializer**: no modified preset can be written, rename stays blocked |
 | KAA import | yes | yes | yes | — | Base = smallest non-zero pointer, validated by checksum on 4072 patches; gap contents unknown |
 | KAA export | — | — | — | — | No writer. Allocation rule and address-ordering requirement unconfirmed |
-| KAA → KA1 mass export | yes | yes | yes | — | Byte-exact extraction; 2210 payloads reproduce a standalone KA1 exactly |
+| KAA → KA1 mass export | yes | yes | yes | — | Byte-exact extraction; 2210 payloads reproduce a standalone KA1 exactly. GUI batch export uses the same exporter |
 | KAA → SYX mass export | — | — | — | — | SysEx framing unknown |
-| KA1/SYX mass import | — | — | — | — | — |
-| Bank A editing | — | — | — | n/a | — |
-| Bank D editing | — | — | — | n/a | — |
-| Bank capacity validation | partial | yes | — | — | Limits modelled and reported; no export gate exists yet (Q3) |
+| KA1/SYX mass import | partial | yes | — | — | KA1 and KAA: files, folders (recursive), per-file report, cancel. SYX not read |
+| Bank A editing | partial | yes | n/a | n/a | Place, move, copy, swap, clear, compact, sort; no rename, no KAA written from it, not persisted |
+| Bank D editing | partial | yes | n/a | n/a | Same code path as Bank A |
+| Bank capacity validation | partial | yes | — | — | Slot and byte budget shown per workspace bank; over budget warns (Q3). No export gate, because no bank is exported |
 | KC1 | — | — | — | — | See OPEN_QUESTIONS Q1 |
 | KCA | — | — | — | — | See OPEN_QUESTIONS Q1 |
 | KCA mass export | — | — | — | — | See OPEN_QUESTIONS Q1 |
@@ -25,13 +25,13 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | Single SysEx | — | — | — | — | Unverified |
 | Bank SysEx | — | — | — | — | May be dropped from V1 |
 | Multi SysEx | — | — | — | — | May be dropped from V1 |
-| Windows Explorer drag-in | — | — | n/a | n/a | — |
-| Internal drag-and-drop | — | — | n/a | n/a | — |
+| Windows Explorer drag-in | partial | yes | n/a | n/a | Files and folders onto the Library (and onto a bank, which imports to the Library). Tested with synthetic drop events, not with Explorer itself |
+| Internal drag-and-drop | yes | yes | n/a | n/a | Library → slot, slot → slot, across banks; Ctrl copies. Tested through the drop handler and synthetic drop events, not a real mouse drag |
 | Drag-out to Explorer | — | — | n/a | n/a | SHOULD, not blocking |
-| Keyboard shortcuts | — | — | n/a | n/a | — |
-| Mouse-wheel behaviour | — | — | n/a | n/a | — |
+| Keyboard shortcuts | partial | partial | n/a | n/a | Ctrl+O/Shift+O/E/F/Z/Y/Shift+Z/X/C/V, Delete, Esc. F2 present and disabled; Ctrl+S not yet. Undo/Redo/Delete/Esc tested as key events, the rest through their actions |
+| Mouse-wheel behaviour | yes | yes | n/a | n/a | Ctrl+Wheel changes card density only |
 | Mouse Back/Forward | — | — | n/a | n/a | — |
-| Undo/Redo | — | — | n/a | n/a | — |
+| Undo/Redo | yes | yes | n/a | n/a | One command type for every workspace change; same path for menu, keys and drops |
 | FAT12 reading | — | — | — | n/a | — |
 | FAT12 writing | — | — | — | — | Independent tool cross-check required |
 | IMG opening | — | — | — | n/a | — |
@@ -40,11 +40,22 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | IMG Extract All | — | — | — | n/a | — |
 | IMG Deep Extract | — | — | — | n/a | — |
 | Workspace persistence | — | — | n/a | n/a | — |
-| Source-file safety | yes | yes | yes | n/a | Size and mtime of every corpus file re-checked after a full parse run |
+| Source-file safety | yes | yes | yes | n/a | Size and mtime of every corpus file re-checked after a full parse run. Import, workspace and export tests re-read the synthetic sources and find them unchanged |
 | Hardware KA1 validation | n/a | n/a | n/a | — | — |
 | Hardware KAA validation | n/a | n/a | n/a | — | — |
 | Hardware KCA validation | n/a | n/a | n/a | — | — |
 | Gotek IMG validation | n/a | n/a | n/a | — | — |
+
+## What the automated tests are
+
+| Suite | Where | Runs in public CI | Count |
+| --- | --- | --- | --- |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 82 |
+| Golden (Catch2, private corpus) | `tests/golden` | **no - all 8 skip** | 8 |
+| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 26 cases in one CTest entry |
+
+The eight skipped golden tests are listed by name at the end of every `ctest`
+run. A green public run says nothing about the corpus.
 
 ## Reference corpus
 
