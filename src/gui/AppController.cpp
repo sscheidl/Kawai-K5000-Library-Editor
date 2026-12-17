@@ -38,7 +38,21 @@ AppController::AppController(QObject* parent) : QObject(parent) {
         Q_EMIT undoStateChanged();
         Q_EMIT projectStateChanged();
     });
-    library_.setObserver([this] { Q_EMIT libraryAboutToReset(); }, [this] { Q_EMIT libraryReset(); });
+    library_.setObserver(
+        [this] { Q_EMIT libraryAboutToReset(); },
+        [this] {
+            // A copied preset that has left the Library - by a
+            // removal, its redo, or a new project - must not be
+            // pasted back into a bank.
+            const auto before = copied_.size();
+            copied_.erase(std::remove_if(copied_.begin(), copied_.end(),
+                                         [this](const PresetPtr& p) { return library_.find(p->id) != p; }),
+                          copied_.end());
+            Q_EMIT libraryReset();
+            if (copied_.size() != before) {
+                Q_EMIT clipboardChanged();
+            }
+        });
 }
 
 AppController::~AppController() {
@@ -175,6 +189,14 @@ bool AppController::addToBank(const std::vector<PresetPtr>& presets, BankId bank
 }
 
 bool AppController::placeAt(const std::vector<PresetPtr>& presets, SlotRef start) {
+    // Everything placed in a bank must be in the Library, or a save could not
+    // record it.
+    for (const PresetPtr& preset : presets) {
+        if (!preset || library_.find(preset->id) != preset) {
+            Q_EMIT statusMessage(tr("Nothing was placed: a preset is no longer in the Library."), true);
+            return false;
+        }
+    }
     return applyPlan(workspace_.planPlace(presets, start));
 }
 

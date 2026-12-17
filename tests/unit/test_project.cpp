@@ -383,3 +383,126 @@ TEST_CASE("the library observer brackets every removal, restore and clear", "[li
     CHECK(s.library.size() == 0);
     CHECK(s.library.knownSources().empty());
 }
+
+// --- Regressions from the independent review of PR 5 ------------------------
+
+TEST_CASE("a save refuses while a bank slot holds a preset that left the Library", "[project][safety]") {
+    // Review P1: the bank could hold a preset the Library no longer had, and
+    // the save then dropped that slot without a word.
+    Session s;
+    s.place("Lead", BankId::A, 0);
+    const PresetPtr lead = s.named("Lead");
+    s.library.remove({lead->id}); // bypasses planRemoval, as a redo used to
+    REQUIRE(s.workspace.at({BankId::A, 0}) == lead);
+
+    const auto file = s.dir.path() / "orphan.k5kproj";
+    const SaveResult result = saveProject(file, s.library, s.workspace, {});
+    CHECK_FALSE(result.ok);
+    CHECK(result.message.find("A001") != std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(file));
+}
+
+TEST_CASE("a project file must end in .k5kproj exactly", "[project][safety]") {
+    // Review P1: "Pad.KA1 " and "Pad.KA1." passed the extension check, and
+    // Windows strips the trailing space or dot - the save would have replaced
+    // Pad.KA1.
+    Session s;
+    for (const char* name :
+         {"Pad.KA1 ", "Pad.KA1.", "notes.txt", "noextension", "x.k5kproj.", "x.k5kproj "}) {
+        const SaveResult result = saveProject(s.dir.path() / "presets" / name, s.library, s.workspace, {});
+        CHECK_FALSE(result.ok);
+        CHECK_FALSE(std::filesystem::exists(s.dir.path() / "presets" / name));
+    }
+    CHECK(saveProject(s.dir.path() / "UPPER.K5KPROJ", s.library, s.workspace, {}).ok);
+}
+
+TEST_CASE("a project is not saved over a preset source even with the project extension",
+          "[project][safety]") {
+    // The extension rule alone would have hidden the source check (review P3).
+    Session s;
+    const auto disguised = s.dir.write("presets/Disguised.k5kproj", makeSingle("Disg", {{false}}));
+    const auto before = readAll(disguised);
+    Preset preset;
+    preset.sourceFile = disguised;
+    preset.payloadSha256 = toHex(sha256(before));
+    s.library.add({preset});
+
+    const SaveResult result = saveProject(disguised, s.library, s.workspace, {});
+    CHECK_FALSE(result.ok);
+    CHECK(result.message.find("preset source") != std::string::npos);
+    CHECK(readAll(disguised) == before);
+}
+
+TEST_CASE("a placeholder keeps its relative reference through a save elsewhere", "[project]") {
+    // Review P2: a placeholder's relative path was rebuilt from its stale
+    // absolute path, so the reference broke for good after one save.
+    TempDir first;
+    const auto leadBytes = makeSingle("Lead", {{false}});
+    first.write("proj/presets/Lead.KA1", leadBytes);
+    first.write("proj/presets/Pad.KA1", makeSingle("Pad", {{false}}));
+    Library library;
+    library.add(importPaths({first.path() / "proj/presets"}).presets);
+    Workspace workspace;
+    CommandStack stack;
+    REQUIRE(workspace.apply(workspace.planPlace({library.presets()[0]}, {BankId::A, 0}), stack));
+    REQUIRE(saveProject(first.path() / "proj/p.k5kproj", library, workspace, {}).ok);
+
+    // Move the whole folder, with Lead.KA1 temporarily absent.
+    TempDir second;
+    std::filesystem::copy(first.path() / "proj", second.path() / "proj",
+                          std::filesystem::copy_options::recursive);
+    std::filesystem::remove(second.path() / "proj/presets/Lead.KA1");
+    std::filesystem::remove_all(first.path() / "proj");
+
+    LoadedProject loaded = loadProject(second.path() / "proj/p.k5kproj");
+    REQUIRE(loaded.ok);
+    REQUIRE(loaded.missing == 1);
+    Library reopened;
+    const auto stored = reopened.add(std::move(loaded.presets));
+    Workspace arranged;
+    std::vector<std::pair<SlotRef, PresetPtr>> contents;
+    for (const auto& [ref, index] : loaded.slots) {
+        contents.emplace_back(ref, stored[index]);
+    }
+    arranged.reset(contents);
+    // Save into a subfolder: the relative path must be re-derived, not broken.
+    std::filesystem::create_directory(second.path() / "proj/saves");
+    REQUIRE(saveProject(second.path() / "proj/saves/q.k5kproj", reopened, arranged, {}).ok);
+
+    second.write("proj/presets/Lead.KA1", leadBytes); // the file is back
+    const LoadedProject again = loadProject(second.path() / "proj/saves/q.k5kproj");
+    REQUIRE(again.ok);
+    CHECK(again.missing == 0);
+    CHECK(again.present == 2);
+    CHECK(nameAt(again, BankId::A, 0) == "Lead");
+}
+
+TEST_CASE("an absolute path from another system is kept, not resolved here", "[project]") {
+    // Review P2: "C:/..." read on Linux (or "/home/..." on Windows) was made
+    // absolute against the working directory and rewritten.
+#if defined(_WIN32)
+    const std::string foreign = "/home/someone/presets/Lead.KA1";
+#else
+    const std::string foreign = "C:/Users/someone/presets/Lead.KA1";
+#endif
+    const std::string text =
+        std::string("{\"format\":\"k5000-librarian-project\",\"version\":1,\"library\":[{") +
+        "\"source\":\"" + foreign + "\",\"container\":\"KA1\",\"slot\":null,\"sha256\":\"" +
+        std::string(64, '0') +
+        "\",\"name\":\"Lead    \",\"size\":168}],\"banks\":{\"A\":[{\"slot\":0,\"preset\":0}],"
+        "\"D\":[]}}";
+    TempDir dir;
+    writeText(dir.path() / "foreign.k5kproj", text);
+    LoadedProject loaded = loadProject(dir.path() / "foreign.k5kproj");
+    REQUIRE(loaded.ok);
+    CHECK(loaded.missing == 1);
+
+    Library library;
+    const auto stored = library.add(std::move(loaded.presets));
+    Workspace workspace;
+    workspace.reset({{SlotRef{BankId::A, 0}, stored[0]}});
+    REQUIRE(saveProject(dir.path() / "again.k5kproj", library, workspace, {}).ok);
+    const ParsedProject reparsed = parseProject(readText(dir.path() / "again.k5kproj"));
+    REQUIRE(reparsed.ok);
+    CHECK(reparsed.data.entries.front().source.generic_string() == foreign);
+}

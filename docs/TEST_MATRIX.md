@@ -50,9 +50,9 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 102 |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 107 |
 | Golden (Catch2, private corpus) | `tests/golden` | **no - all 8 skip** | 8 |
-| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 33 cases in one CTest entry |
+| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 37 cases in one CTest entry |
 
 The eight skipped golden tests are listed by name at the end of every `ctest`
 run. A green public run says nothing about the corpus.

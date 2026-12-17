@@ -172,6 +172,8 @@ private Q_SLOTS:
     void aProjectThatCannotBeReadLeavesTheSessionAlone();
     void deleteInTheLibraryRemovesFromTheListOnly();
     void aProjectIsNotSavedOverAPresetFile();
+    void aCopyCannotOutliveItsLibraryEntry();
+    void cancellingCloseKeepsAnImportRunning();
     void screenshot();
 };
 
@@ -1060,6 +1062,50 @@ void GuiTest::aProjectIsNotSavedOverAPresetFile() {
     QCOMPARE(k5000::test::readAll(lead), before);
     QVERIFY(s.window.controller().projectPath().isEmpty());
     QVERIFY(s.window.controller().isModified());
+}
+
+void GuiTest::aCopyCannotOutliveItsLibraryEntry() {
+    // Review P1: remove -> undo -> copy -> redo -> paste put a preset in a bank
+    // that the Library no longer had, and the next save silently lost it.
+    Session s;
+    LibraryPanel* library = s.window.libraryPanel();
+    selectLibraryRows(library, {"Lead"});
+    s.window.clearAction->trigger(); // remove from the Library
+    s.window.undoAction->trigger();
+    selectLibraryRows(library, {"Lead"});
+    s.window.copyAction->trigger();
+    QVERIFY(s.window.controller().canPaste());
+    s.window.redoAction->trigger(); // Lead leaves the Library again
+    QVERIFY(!s.window.controller().canPaste());
+
+    QVERIFY(!s.window.controller().paste({BankId::A, 0}));
+    QVERIFY(nameAt(s.window, BankId::A, 0).isEmpty());
+    // And placing a preset the Library does not hold is refused as such.
+    const PresetPtr lead = std::make_shared<const Preset>(*s.window.controller().library().presets().front());
+    QVERIFY(!s.window.controller().placeAt({lead}, {BankId::A, 1}));
+}
+
+void GuiTest::cancellingCloseKeepsAnImportRunning() {
+    // Review P3: the import was cancelled before the user was asked, so
+    // answering Cancel kept the window but lost the import.
+    Session s(false);
+    ScriptedPrompts prompts;
+    prompts.attach(s.window);
+    s.window.controller().importBlocking({qpath(s.corpus.dir.path() / "Lead.KA1")}); // something unsaved
+    QSignalSpy finished(&s.window.controller(), &AppController::importFinished);
+    s.window.controller().startImport(s.corpus.inputs());
+    prompts.unsavedAnswers = {UnsavedChoice::Cancel};
+    QVERIFY(!s.window.close());
+    QVERIFY(finished.wait(10000));
+    const auto summary = finished.first().first().value<ImportSummary>();
+    QVERIFY(!summary.cancelled);
+    QCOMPARE(summary.presetsAdded, 7); // everything except Lead, which was already there
+
+    // Opening or starting anew during an import says why it cannot.
+    s.window.controller().startImport({qpath(s.corpus.dir.path())});
+    QVERIFY(!s.window.openProjectFile(qpath(s.corpus.dir.path() / "none.k5kproj")));
+    QVERIFY(prompts.reportSummary.contains(QStringLiteral("import")));
+    QVERIFY(finished.wait(10000));
 }
 
 void GuiTest::screenshot() {

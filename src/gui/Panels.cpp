@@ -370,8 +370,10 @@ void InspectorPanel::showPreset(const PresetPtr& preset, std::optional<SlotRef> 
         lines << tr("The source file, or this slot in it, was not found when the project was opened. The "
                     "preset stays in the project as a placeholder. Restore the file and reopen the project.");
     } else if (preset->sourceState == SourceState::Changed) {
-        lines << tr("The source file no longer holds the bytes this project recorded. Nothing was swapped in "
-                    "silently: import the file again to use what it holds now.");
+        lines << tr(
+            "The source file no longer holds the bytes this project recorded. Nothing was swapped in "
+            "silently. To use what the file holds now, import it again - for a bank file, first remove "
+            "its other entries from the Library.");
     }
     if (preset->containerSuspect) {
         lines << tr(

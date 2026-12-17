@@ -125,9 +125,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         const QString suggested = controller_.projectPath().isEmpty()
                                       ? tr("Untitled%1").arg(QString::fromLatin1(library::kProjectExtension))
                                       : controller_.projectPath();
-        return QFileDialog::getSaveFileName(
+        // The dialog adds the extension itself, before it asks whether to
+        // replace an existing file - so the confirmation covers the real name.
+        QFileDialog dialog(
             this, tr("Save Project As"), suggested,
             tr("K5000 Librarian projects (*%1)").arg(QString::fromLatin1(library::kProjectExtension)));
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setDefaultSuffix(QString::fromLatin1(library::kProjectExtension).mid(1));
+        return dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty()
+                   ? dialog.selectedFiles().first()
+                   : QString();
     };
     openProblemsReport = [this](const QString& summary, const QStringList& problems) {
         QMessageBox box(problems.isEmpty() ? QMessageBox::Critical : QMessageBox::Warning, tr("Open Project"),
@@ -801,6 +808,10 @@ bool MainWindow::saveProjectInteractive(bool askForName) {
 }
 
 bool MainWindow::newProject() {
+    if (controller_.importRunning()) {
+        statusBar()->showMessage(tr("\u26a0 Wait for the import to finish first."));
+        return false;
+    }
     if (!maybeSave()) {
         return false;
     }
@@ -808,6 +819,10 @@ bool MainWindow::newProject() {
 }
 
 bool MainWindow::openProjectFile(const QString& path) {
+    if (controller_.importRunning()) {
+        openProblemsReport(tr("Wait for the import to finish before opening a project."), {});
+        return false;
+    }
     if (!maybeSave()) {
         return false;
     }
@@ -875,14 +890,15 @@ void MainWindow::rebuildRecentMenu() {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    // Ask first: if the user cancels, the running import must go on.
+    if (!maybeSave()) {
+        event->ignore();
+        return;
+    }
     if (controller_.importRunning()) {
         controller_.cancelImport();
     }
-    if (maybeSave()) {
-        event->accept();
-    } else {
-        event->ignore();
-    }
+    event->accept();
 }
 
 void MainWindow::clearSelection() {

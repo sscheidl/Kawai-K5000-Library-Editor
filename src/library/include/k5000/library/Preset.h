@@ -55,6 +55,11 @@ struct Preset {
 
     SourceState sourceState = SourceState::Present;
 
+    /// Placeholders only: where the project's relative path pointed when it
+    /// was opened. Kept so that saving the project again preserves that
+    /// reference instead of rebuilding it from a stale absolute path.
+    std::filesystem::path alternateSource;
+
     /// SHA-256 of `single.rawPayload`, lowercase hex. For a placeholder, the
     /// digest the project recorded - the bytes it is waiting for.
     std::string payloadSha256;

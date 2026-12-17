@@ -53,6 +53,11 @@ arrangement. Consequences, all deliberate (decided for stage E2a):
   silently.
 - A project moved **together with** its preset folder still finds them through
   the relative path.
+- A project file must be named `*.k5kproj`; any other name is refused, and so
+  is a preset's own source file.
+- Absolute paths written on another system (a `C:/...` path read on Linux, or
+  the reverse) are kept as written but not used; such presets are found only
+  through the relative path.
 - There is no "relink" yet. To repair a placeholder, put the file back and
   reopen the project, or import the file again and arrange the new entry.
   Re-importing is refused while any preset of that file is still present in the

@@ -182,8 +182,9 @@ QVariant LibraryModel::data(const QModelIndex& index, int role) const {
         if (preset->sourceState == SourceState::Missing) {
             tip += tr("\nThe source could not be found when the project was opened. Placeholder only.");
         } else if (preset->sourceState == SourceState::Changed) {
-            tip += tr("\nThe source no longer holds the bytes the project recorded. Placeholder only - "
-                      "import the file again to use what it holds now.");
+            tip += tr("\nThe source no longer holds the bytes the project recorded. Placeholder only. To use "
+                      "what the file holds now, import it again - for a bank file, first remove its other "
+                      "entries from the Library.");
         } else if (!preset->usable()) {
             tip += tr("\nListed for inspection only: cannot be placed in a bank or exported.");
         }

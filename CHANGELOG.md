@@ -24,6 +24,26 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - nlohmann/json 3.11.3 as a pinned, hash-checked dependency for the project
   format.
 
+### Fixed (independent review of the E2a pull request)
+
+- **A save could silently drop a bank slot** (P1). After Remove from Library,
+  Undo, Copy and Redo, Paste put a preset into a bank that the Library no
+  longer held, and the save wrote the project without that slot. Copied
+  presets now leave the clipboard with their Library entry, placing a preset
+  that is not in the Library is refused, and a save refuses outright while any
+  slot holds such a preset.
+- **On Windows a project could replace a preset file** (P1). A name such as
+  `Pad.KA1 ` or `Pad.KA1.` passed the extension check and Windows strips the
+  trailing space or dot. A project must now end in exactly `.k5kproj`, and a
+  target that is the same file as a preset source is refused.
+- **Placeholders lost their relative reference on save** (P2), and absolute
+  paths from another operating system were rewritten against the working
+  directory (P2). Both are now written back as read.
+- Closing the window cancelled a running import before asking about unsaved
+  changes; opening a project during an import gave an empty reason; the save
+  dialog confirmed an overwrite before the extension was added; the advice to
+  re-import a changed bank file was wrong (P3).
+
 ### Changed
 
 - `Ctrl+O` opens a project, as specification §13 says. Import moved to `Ctrl+I`

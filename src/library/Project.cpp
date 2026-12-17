@@ -93,15 +93,29 @@ ProjectData describeProject(const Library& library, const Workspace& workspace, 
     std::map<const Preset*, std::size_t> index;
     for (const PresetPtr& preset : library.presets()) {
         ProjectEntry entry;
-        std::error_code absError;
-        entry.source = fs::absolute(preset->sourceFile, absError).lexically_normal();
-        if (absError) {
+        if (preset->sourceState == SourceState::Present) {
+            std::error_code absError;
+            entry.source = fs::absolute(preset->sourceFile, absError).lexically_normal();
+            if (absError) {
+                entry.source = preset->sourceFile;
+            }
+            std::error_code relError;
+            fs::path relative = fs::relative(entry.source, folder, relError);
+            if (!relError && !relative.empty()) {
+                entry.relative = relative;
+            }
+        } else {
+            // A placeholder's reference is written back as it was read. Its
+            // absolute path may come from another machine or OS, so it is not
+            // made absolute here; the relative one is re-derived from where it
+            // pointed, so a Save As to another folder keeps it valid.
             entry.source = preset->sourceFile;
-        }
-        std::error_code relError;
-        fs::path relative = fs::relative(entry.source, folder, relError);
-        if (!relError && !relative.empty()) {
-            entry.relative = relative;
+            if (!preset->alternateSource.empty()) {
+                fs::path relative = preset->alternateSource.lexically_relative(folder);
+                if (!relative.empty()) {
+                    entry.relative = relative;
+                }
+            }
         }
         entry.container = preset->container;
         entry.slot = preset->sourceSlot;
@@ -122,6 +136,8 @@ ProjectData describeProject(const Library& library, const Workspace& workspace, 
             const auto it = index.find(preset.get());
             if (it != index.end()) {
                 data.slots.emplace_back(ref, it->second);
+            } else {
+                data.orphanSlots.push_back(ref);
             }
         }
     }
@@ -319,14 +335,20 @@ ParsedProject parseProject(std::string_view text) {
 SaveResult saveProject(const fs::path& target, const Library& library, const Workspace& workspace,
                        const ViewSettings& view) {
     SaveResult result;
-    if (isK5000Extension(target)) {
-        result.message = "a project cannot be saved under a K5000 file extension - choose a " +
-                         std::string(kProjectExtension) + " name";
+    if (lowerExtension(target) != kProjectExtension) {
+        result.message = isK5000Extension(target)
+                             ? "a project cannot be saved under a K5000 file extension - choose a " +
+                                   std::string(kProjectExtension) + " name"
+                             : "a project file name must end in " + std::string(kProjectExtension);
         return result;
     }
     const fs::path normalizedTarget = normalizedSource(target);
+    std::error_code existsError;
+    const bool targetExists = fs::exists(target, existsError);
     for (const PresetPtr& preset : library.presets()) {
-        if (normalizedSource(preset->sourceFile) == normalizedTarget) {
+        std::error_code sameError;
+        if (normalizedSource(preset->sourceFile) == normalizedTarget ||
+            (targetExists && fs::equivalent(preset->sourceFile, target, sameError) && !sameError)) {
             result.message = "that file is a preset source of this project - it was not overwritten";
             return result;
         }
@@ -343,6 +365,16 @@ SaveResult saveProject(const fs::path& target, const Library& library, const Wor
     }
 
     const ProjectData data = describeProject(library, workspace, view, target);
+    if (!data.orphanSlots.empty()) {
+        std::string slots;
+        for (const SlotRef& ref : data.orphanSlots) {
+            slots += (slots.empty() ? "" : ", ") + ref.label();
+        }
+        result.message = "slot(s) " + slots +
+                         " hold a preset that is no longer in the Library, so the project could not record "
+                         "them - nothing was saved";
+        return result;
+    }
     const std::string text = serializeProject(data);
     const std::vector<std::uint8_t> bytes(text.begin(), text.end());
 
@@ -423,11 +455,18 @@ LoadedProject loadProject(const fs::path& path) {
     };
 
     for (const ProjectEntry& entry : parsed.data.entries) {
-        std::vector<fs::path> candidates{entry.source};
+        // An absolute path from another system (C:/... read on Linux, or the
+        // reverse) is not absolute here. It is not resolved against the
+        // working directory - only the relative path can find such a file.
+        std::vector<fs::path> candidates;
+        if (entry.source.is_absolute()) {
+            candidates.push_back(entry.source);
+        }
+        fs::path alternate;
         if (!entry.relative.empty()) {
-            const fs::path relative = (folder / entry.relative).lexically_normal();
-            if (normalizedSource(relative) != normalizedSource(entry.source)) {
-                candidates.push_back(relative);
+            alternate = (folder / entry.relative).lexically_normal();
+            if (candidates.empty() || normalizedSource(alternate) != normalizedSource(entry.source)) {
+                candidates.push_back(alternate);
             }
         }
 
@@ -463,6 +502,7 @@ LoadedProject loadProject(const fs::path& path) {
         // A placeholder: the reference, and nothing that pretends to be bytes.
         Preset placeholder;
         placeholder.sourceFile = entry.source;
+        placeholder.alternateSource = alternate;
         placeholder.container = entry.container;
         placeholder.sourceSlot = entry.slot;
         placeholder.payloadSha256 = entry.sha256;

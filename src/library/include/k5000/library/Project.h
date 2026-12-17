@@ -55,6 +55,10 @@ struct ProjectData {
     /// Bank contents: slot -> index into `entries`.
     std::vector<std::pair<SlotRef, std::size_t>> slots;
     ViewSettings view;
+    /// Not written: workspace slots holding a preset that is not in the
+    /// Library. A save refuses while there are any, because the file could not
+    /// record them and the arrangement would be lost without a word.
+    std::vector<SlotRef> orphanSlots;
 };
 
 /// Build the project description of the current session. `projectFile` is
@@ -80,9 +84,11 @@ struct SaveResult {
     std::string message;
 };
 
-/// Save to `target`, replacing an existing project file there. Refused when
-/// `target` has a K5000 file extension or is the source file of any preset:
-/// a project must never be written over a preset file.
+/// Save to `target`, replacing an existing project file there. Refused unless
+/// `target` ends in exactly ".k5kproj" (case-insensitive), and refused when it
+/// is the source file of any preset: a project is never written over a preset
+/// file. The strict extension also defeats names such as "Pad.KA1 " or
+/// "Pad.KA1." that Windows would silently shorten to "Pad.KA1".
 [[nodiscard]] SaveResult saveProject(const std::filesystem::path& target, const Library& library,
                                      const Workspace& workspace, const ViewSettings& view);
 
