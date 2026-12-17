@@ -79,6 +79,14 @@ public:
     [[nodiscard]] bool canPaste() const noexcept;
     [[nodiscard]] bool isCut(library::SlotRef slot) const noexcept;
 
+    // --- drag-and-drop ----------------------------------------------------
+    /// Identifies this instance in internal drag payloads. Ids and slot
+    /// addresses from another running instance refer to a different library.
+    [[nodiscard]] quint64 instanceToken() const noexcept { return instanceToken_; }
+    /// Tells the user that a drop was refused because its payload was not
+    /// produced here or is damaged.
+    void reportForeignDrop();
+
     // --- export -----------------------------------------------------------
     [[nodiscard]] library::ExportResult exportToFile(const library::PresetPtr& preset, const QString& file);
     [[nodiscard]] std::vector<library::ExportResult>
@@ -107,8 +115,15 @@ private:
     std::atomic<bool> cancel_{false};
     std::vector<library::FileReport> lastReport_;
 
+    void dropStaleCut();
+
+    quint64 instanceToken_ = 0;
+
     bool clipboardIsCut_ = false;
     std::vector<library::SlotRef> cutSlots_;
+    /// What each cut slot held when it was cut, in step with cutSlots_. A cut
+    /// refers to those presets, not to whatever sits in the slots later.
+    std::vector<library::PresetPtr> cutPresets_;
     std::vector<library::PresetPtr> copied_;
 };
 

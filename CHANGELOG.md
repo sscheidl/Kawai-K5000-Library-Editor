@@ -41,6 +41,17 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   bank's derived base address is wrong, each slot alone looks like a preset with
   a wrong checksum. Those presets are now listed for inspection only.
 
+- **Four defects found by the Codex review of the E1 pull request** (all P2),
+  each with a regression test:
+  - An import could not be cancelled while folders were still being scanned,
+    and closing the window waited for the whole walk. The scan now asks too.
+  - A truncated drag payload was applied up to the point of damage. Decoding is
+    now all or nothing.
+  - A cut remembered slot numbers, not presets: after a sort, paste moved the
+    wrong preset. A cut is now withdrawn as soon as one of its slots changes.
+  - Drag data from a second running instance was read as ids and slots of this
+    one. Payloads carry an instance token and are refused elsewhere.
+
 ### Decided
 
 - **Q8** The owner's work order moves the K5000 SysEx protocol and ME-1 banks

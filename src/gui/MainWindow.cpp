@@ -283,7 +283,13 @@ void MainWindow::connectViews() {
     });
     connect(&controller_, &AppController::importProgress, this,
             [this](int done, int total, const QString& file) {
-                progress_->setRange(0, std::max(total, 1));
+                if (total == 0) {
+                    // Still scanning folders: the file count is not known yet.
+                    progress_->setRange(0, 0);
+                    statusBar()->showMessage(tr("Scanning folders..."));
+                    return;
+                }
+                progress_->setRange(0, total);
                 progress_->setValue(done);
                 if (!file.isEmpty()) {
                     statusBar()->showMessage(tr("Reading %1 (%2 of %3)").arg(file).arg(done + 1).arg(total));

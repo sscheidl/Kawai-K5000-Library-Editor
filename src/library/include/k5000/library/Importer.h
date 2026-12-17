@@ -56,11 +56,13 @@ struct ImportOptions {
 
 struct ImportProgress {
     std::size_t done = 0;
-    std::size_t total = 0;
+    std::size_t total = 0; ///< 0 while directories are still being scanned
     std::filesystem::path current;
 };
 
-/// Return false to cancel. Called before each file, from the importing thread.
+/// Return false to cancel. Called from the importing thread: repeatedly while
+/// directories are being scanned (with `total == 0`, the count not being known
+/// yet), then before each file.
 using ProgressCallback = std::function<bool(const ImportProgress&)>;
 
 struct ImportResult {

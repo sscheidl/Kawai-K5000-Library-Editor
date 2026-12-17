@@ -10,6 +10,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QDataStream>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
@@ -150,6 +151,8 @@ private Q_SLOTS:
     void draggingSlotsMovesOrCopies();
     void cutMovesOnlyWhenPasted();
     void escapeCancelsACut();
+    void aCutIsWithdrawnWhenItsSlotsChange();
+    void damagedOrForeignDragDataIsRefusedWhole();
     void copyPasteDuplicates();
     void deleteClearsSlotsAndUndoRestores();
     void swapNeedsExactlyTwoSlots();
@@ -475,6 +478,110 @@ void GuiTest::escapeCancelsACut() {
     QVERIFY(!s.window.controller().canPaste());
     QVERIFY(!bankA->model()->index(0).data(BankModel::CutRole).toBool());
     QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+}
+
+void GuiTest::aCutIsWithdrawnWhenItsSlotsChange() {
+    // Regression (review of PR 4): a cut remembered slot addresses only, so
+    // after a sort the paste moved whatever had landed in the cut slot.
+    Session s;
+    LibraryPanel* library = s.window.libraryPanel();
+    library->view()->sortByColumn(LibraryModel::NameColumn, Qt::DescendingOrder);
+    selectLibraryRows(library, {"Zither", "Bass"});
+    s.window.addToBankAAction->trigger(); // A001 Zither, A002 Bass
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Zither"));
+    BankPanel* bankA = s.window.bankPanel(BankId::A);
+    BankPanel* bankD = s.window.bankPanel(BankId::D);
+    s.window.setBankLayout(BankLayout::Dual);
+
+    selectSlots(bankA, {0});
+    s.window.cutAction->trigger();                            // Zither is marked
+    QVERIFY(s.window.controller().sortBankByName(BankId::A)); // A001 Bass, A002 Zither
+
+    // The mark is gone rather than now pointing at Bass.
+    QVERIFY(!s.window.controller().canPaste());
+    QVERIFY(!bankA->model()->index(0).data(BankModel::CutRole).toBool());
+    selectSlots(bankD, {0});
+    QVERIFY(!s.window.pasteAction->isEnabled());
+    QVERIFY(!s.window.controller().paste({BankId::D, 0}));
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+    QCOMPARE(nameAt(s.window, BankId::A, 1), QStringLiteral("Zither"));
+    QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::D), 0);
+
+    // Undoing the sort does not bring a withdrawn mark back.
+    s.window.undoAction->trigger();
+    QVERIFY(!s.window.controller().canPaste());
+
+    // An untouched cut still pastes the preset that was cut.
+    selectSlots(bankA, {0});
+    s.window.cutAction->trigger();
+    QVERIFY(s.window.controller().paste({BankId::D, 0}));
+    QCOMPARE(nameAt(s.window, BankId::D, 0), QStringLiteral("Zither"));
+}
+
+void GuiTest::damagedOrForeignDragDataIsRefusedWhole() {
+    // Regression (review of PR 4): a truncated payload was applied up to the
+    // point of damage, and a payload from another instance was read as ids and
+    // slots of this one.
+    Session s;
+    selectLibraryRows(s.window.libraryPanel(), {"Bass", "Choir"});
+    s.window.addToBankAAction->trigger(); // A001 Bass, A002 Choir
+    BankModel* bankA = s.window.bankPanel(BankId::A)->model();
+    AppController& controller = s.window.controller();
+    const quint64 token = controller.instanceToken();
+    const std::size_t steps = controller.undoStack().size();
+    QSignalSpy messages(&controller, &AppController::statusMessage);
+
+    const auto dropSlots = [&](const QByteArray& payload) {
+        QMimeData mime;
+        mime.setData(QString::fromLatin1(kSlotMime), payload);
+        return bankA->handleDrop(&mime, 10, false);
+    };
+    const auto dropPresets = [&](const QByteArray& payload) {
+        QMimeData mime;
+        mime.setData(QString::fromLatin1(kPresetMime), payload);
+        return bankA->handleDrop(&mime, 10, false);
+    };
+    const std::vector<SlotRef> both{{BankId::A, 0}, {BankId::A, 1}};
+    const QByteArray good = encodeSlots(both, token);
+
+    QByteArray truncated = good;
+    truncated.chop(1);
+    QVERIFY(!dropSlots(truncated));                 // not "move the first one anyway"
+    QVERIFY(!dropSlots(good + QByteArray(1, 'x'))); // trailing bytes
+    QVERIFY(!dropSlots(QByteArray()));
+    QVERIFY(!dropSlots(encodeSlots(both, token + 1)));                           // another instance
+    QVERIFY(!dropSlots(encodeSlots({{BankId::A, 0}, {BankId::A, 500}}, token))); // one invalid entry
+    QVERIFY(decodeSlots(encodeSlots({}, token), token).empty());
+
+    const std::vector<PresetPtr> presets{controller.library().presets()[0],
+                                         controller.library().presets()[1]};
+    QByteArray shortIds = encodePresetIds(presets, token);
+    shortIds.chop(1);
+    QVERIFY(!dropPresets(shortIds));
+    QVERIFY(!dropPresets(encodePresetIds(presets, token + 1)));
+    // An id this library does not have invalidates the whole payload.
+    QByteArray unknownId;
+    {
+        QDataStream stream(&unknownId, QIODevice::WriteOnly);
+        stream << token << quint32{2} << quint64{presets[0]->id} << quint64{9999};
+    }
+    QVERIFY(!dropPresets(unknownId));
+
+    // Nothing moved, nothing was placed, nothing entered the undo history.
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+    QCOMPARE(nameAt(s.window, BankId::A, 1), QStringLiteral("Choir"));
+    QVERIFY(nameAt(s.window, BankId::A, 10).isEmpty());
+    QCOMPARE(controller.undoStack().size(), steps);
+    QVERIFY(messages.count() >= 1);
+    QVERIFY(messages.last().at(1).toBool());
+
+    // The intact payloads still work.
+    QVERIFY(dropSlots(good));
+    QCOMPARE(nameAt(s.window, BankId::A, 10), QStringLiteral("Bass"));
+    QCOMPARE(nameAt(s.window, BankId::A, 11), QStringLiteral("Choir"));
+    controller.undo(); // free A011/A012 again
+    QVERIFY(dropPresets(encodePresetIds(presets, token)));
+    QCOMPARE(controller.workspace().occupiedCount(BankId::A), 4);
 }
 
 void GuiTest::copyPasteDuplicates() {

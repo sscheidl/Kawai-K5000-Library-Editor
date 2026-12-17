@@ -15,62 +15,75 @@ namespace k5000::gui {
 
 using namespace k5000::library;
 
-QByteArray encodePresetIds(const std::vector<PresetPtr>& presets) {
+namespace {
+
+/// Reads the header shared by both payloads. False unless the payload was
+/// produced by this instance and announces a plausible number of entries.
+bool readHeader(QDataStream& stream, quint64 instance, quint32 limit, quint32& count) {
+    quint64 origin = 0;
+    stream >> origin >> count;
+    return stream.status() == QDataStream::Ok && origin == instance && count >= 1 && count <= limit;
+}
+
+} // namespace
+
+QByteArray encodePresetIds(const std::vector<PresetPtr>& presets, quint64 instance) {
     QByteArray bytes;
     QDataStream stream(&bytes, QIODevice::WriteOnly);
-    stream << static_cast<quint32>(presets.size());
+    stream << instance << static_cast<quint32>(presets.size());
     for (const PresetPtr& preset : presets) {
         stream << static_cast<quint64>(preset->id);
     }
     return bytes;
 }
 
-std::vector<PresetPtr> decodePresetIds(const QByteArray& data, const Library& library) {
+std::vector<PresetPtr> decodePresetIds(const QByteArray& data, const Library& library, quint64 instance) {
     std::vector<PresetPtr> presets;
     QDataStream stream(data);
     quint32 count = 0;
-    stream >> count;
-    for (quint32 i = 0; i < count && stream.status() == QDataStream::Ok; ++i) {
+    if (!readHeader(stream, instance, static_cast<quint32>(library.size()), count)) {
+        return {};
+    }
+    for (quint32 i = 0; i < count; ++i) {
         quint64 id = 0;
         stream >> id;
-        if (stream.status() != QDataStream::Ok) {
-            break;
+        PresetPtr preset = stream.status() == QDataStream::Ok ? library.find(id) : nullptr;
+        if (!preset) {
+            return {};
         }
-        if (PresetPtr preset = library.find(id)) {
-            presets.push_back(std::move(preset));
-        }
+        presets.push_back(std::move(preset));
     }
-    return presets;
+    return stream.atEnd() ? presets : std::vector<PresetPtr>{};
 }
 
-QByteArray encodeSlots(const std::vector<SlotRef>& slots) {
+QByteArray encodeSlots(const std::vector<SlotRef>& slots, quint64 instance) {
     QByteArray bytes;
     QDataStream stream(&bytes, QIODevice::WriteOnly);
-    stream << static_cast<quint32>(slots.size());
+    stream << instance << static_cast<quint32>(slots.size());
     for (const SlotRef& ref : slots) {
         stream << static_cast<quint8>(ref.bank) << static_cast<qint32>(ref.slot);
     }
     return bytes;
 }
 
-std::vector<SlotRef> decodeSlots(const QByteArray& data) {
+std::vector<SlotRef> decodeSlots(const QByteArray& data, quint64 instance) {
     std::vector<SlotRef> slots;
     QDataStream stream(data);
     quint32 count = 0;
-    stream >> count;
-    for (quint32 i = 0; i < count && stream.status() == QDataStream::Ok; ++i) {
+    if (!readHeader(stream, instance, static_cast<quint32>(kBankCount * kSlotsPerBank), count)) {
+        return {};
+    }
+    for (quint32 i = 0; i < count; ++i) {
         quint8 bank = 0;
         qint32 slot = 0;
         stream >> bank >> slot;
-        if (stream.status() != QDataStream::Ok) {
-            break;
-        }
         const SlotRef ref{bank == 0 ? BankId::A : BankId::D, slot};
-        if (bank <= 1 && ref.valid()) {
-            slots.push_back(ref);
+        if (stream.status() != QDataStream::Ok || bank > 1 || !ref.valid()) {
+            return {};
         }
+        slots.push_back(ref);
     }
-    return slots;
+    return stream.atEnd() ? slots : std::vector<SlotRef>{};
 }
 
 QString statusText(const Preset& preset) {
@@ -245,7 +258,7 @@ QMimeData* LibraryModel::mimeData(const QModelIndexList& indexes) const {
         return nullptr;
     }
     auto* mime = new QMimeData;
-    mime->setData(QString::fromLatin1(kPresetMime), encodePresetIds(presets));
+    mime->setData(QString::fromLatin1(kPresetMime), encodePresetIds(presets, controller_.instanceToken()));
     return mime;
 }
 
@@ -411,7 +424,7 @@ QMimeData* BankModel::mimeData(const QModelIndexList& indexes) const {
         return nullptr;
     }
     auto* mime = new QMimeData;
-    mime->setData(QString::fromLatin1(kSlotMime), encodeSlots(slots));
+    mime->setData(QString::fromLatin1(kSlotMime), encodeSlots(slots, controller_.instanceToken()));
     return mime;
 }
 
@@ -441,12 +454,22 @@ bool BankModel::handleDrop(const QMimeData* data, int row, bool copy) {
         return false;
     }
     if (data->hasFormat(QString::fromLatin1(kSlotMime))) {
-        const auto slots = decodeSlots(data->data(QString::fromLatin1(kSlotMime)));
+        const auto slots =
+            decodeSlots(data->data(QString::fromLatin1(kSlotMime)), controller_.instanceToken());
+        if (slots.empty()) {
+            controller_.reportForeignDrop();
+            return false;
+        }
         return copy ? controller_.copySlotsTo(slots, target) : controller_.moveSlots(slots, target);
     }
     if (data->hasFormat(QString::fromLatin1(kPresetMime))) {
-        return controller_.placeAt(
-            decodePresetIds(data->data(QString::fromLatin1(kPresetMime)), controller_.library()), target);
+        const auto presets = decodePresetIds(data->data(QString::fromLatin1(kPresetMime)),
+                                             controller_.library(), controller_.instanceToken());
+        if (presets.empty()) {
+            controller_.reportForeignDrop();
+            return false;
+        }
+        return controller_.placeAt(presets, target);
     }
     return false;
 }

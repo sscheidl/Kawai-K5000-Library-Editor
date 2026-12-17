@@ -16,10 +16,16 @@ namespace k5000::gui {
 inline constexpr char kPresetMime[] = "application/x-k5000-preset-ids";
 inline constexpr char kSlotMime[] = "application/x-k5000-slots";
 
-QByteArray encodePresetIds(const std::vector<library::PresetPtr>& presets);
-std::vector<library::PresetPtr> decodePresetIds(const QByteArray& data, const library::Library& library);
-QByteArray encodeSlots(const std::vector<library::SlotRef>& slots);
-std::vector<library::SlotRef> decodeSlots(const QByteArray& data);
+// Internal drag payloads. Preset ids and slot addresses only mean something
+// inside the application instance that produced them, so every payload starts
+// with that instance's token and is rejected anywhere else. Decoding is all or
+// nothing: a payload that is truncated, has trailing bytes, names an unknown
+// preset or an invalid slot yields an empty result, never a usable prefix.
+QByteArray encodePresetIds(const std::vector<library::PresetPtr>& presets, quint64 instance);
+std::vector<library::PresetPtr> decodePresetIds(const QByteArray& data, const library::Library& library,
+                                                quint64 instance);
+QByteArray encodeSlots(const std::vector<library::SlotRef>& slots, quint64 instance);
+std::vector<library::SlotRef> decodeSlots(const QByteArray& data, quint64 instance);
 
 /// Text and tooltip for a validation state, shared by every view.
 QString statusText(const library::Preset& preset);

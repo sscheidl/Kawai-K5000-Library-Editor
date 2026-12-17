@@ -3,6 +3,7 @@
 #include "Convert.h"
 
 #include <QElapsedTimer>
+#include <QRandomGenerator>
 #include <QThread>
 
 #include <algorithm>
@@ -28,7 +29,11 @@ std::vector<std::filesystem::path> toPaths(const QStringList& paths) {
 
 AppController::AppController(QObject* parent) : QObject(parent) {
     qRegisterMetaType<k5000::gui::ImportSummary>();
-    workspace_.setChangedCallback([this] { Q_EMIT workspaceChanged(); });
+    instanceToken_ = QRandomGenerator::system()->generate64();
+    workspace_.setChangedCallback([this] {
+        dropStaleCut();
+        Q_EMIT workspaceChanged();
+    });
     stack_.setChangedCallback([this] { Q_EMIT undoStateChanged(); });
 }
 
@@ -74,7 +79,8 @@ void AppController::startImport(const QStringList& paths) {
                     sinceReport.restart();
                     const int done = static_cast<int>(progress.done);
                     const int total = static_cast<int>(progress.total);
-                    const QString file = toQString(progress.current.filename());
+                    // total == 0: still scanning directories, no file is being read.
+                    const QString file = total == 0 ? QString() : toQString(progress.current.filename());
                     QMetaObject::invokeMethod(
                         this, [this, done, total, file] { Q_EMIT importProgress(done, total, file); },
                         Qt::QueuedConnection);
@@ -214,12 +220,39 @@ void AppController::redo() {
     }
 }
 
+void AppController::reportForeignDrop() {
+    Q_EMIT statusMessage(tr("Nothing was dropped: the dragged items do not belong to this window's library. "
+                            "Presets cannot be dragged between two running instances."),
+                         true);
+}
+
+void AppController::dropStaleCut() {
+    // A cut marks particular presets. Once any marked slot holds something
+    // else - after a sort, a move, an undo - pasting would move the wrong
+    // preset, so the mark is withdrawn instead. Nothing is lost: a cut never
+    // removed anything.
+    if (!clipboardIsCut_) {
+        return;
+    }
+    for (std::size_t i = 0; i < cutSlots_.size(); ++i) {
+        if (workspace_.at(cutSlots_[i]) != cutPresets_[i]) {
+            cutSlots_.clear();
+            cutPresets_.clear();
+            clipboardIsCut_ = false;
+            Q_EMIT clipboardChanged();
+            return;
+        }
+    }
+}
+
 void AppController::cutSlots(const std::vector<SlotRef>& slots) {
     cutSlots_.clear();
+    cutPresets_.clear();
     copied_.clear();
     for (const SlotRef& ref : slots) {
         if (workspace_.occupied(ref)) {
             cutSlots_.push_back(ref);
+            cutPresets_.push_back(workspace_.at(ref));
         }
     }
     clipboardIsCut_ = !cutSlots_.empty();
@@ -245,6 +278,7 @@ void AppController::copySlots(const std::vector<SlotRef>& slots) {
 
 void AppController::copyPresets(const std::vector<PresetPtr>& presets) {
     cutSlots_.clear();
+    cutPresets_.clear();
     clipboardIsCut_ = false;
     copied_ = presets;
     Q_EMIT clipboardChanged();
@@ -255,7 +289,10 @@ void AppController::copyPresets(const std::vector<PresetPtr>& presets) {
 
 bool AppController::paste(SlotRef target) {
     if (clipboardIsCut_) {
-        const bool moved = moveSlots(cutSlots_, target);
+        // The move changes the cut slots, which withdraws the mark through
+        // dropStaleCut(); work on a copy of the list.
+        const std::vector<SlotRef> sources = cutSlots_;
+        const bool moved = moveSlots(sources, target);
         if (moved) {
             clearClipboard();
         }
@@ -270,6 +307,7 @@ bool AppController::paste(SlotRef target) {
 void AppController::clearClipboard() {
     const bool had = canPaste();
     cutSlots_.clear();
+    cutPresets_.clear();
     copied_.clear();
     clipboardIsCut_ = false;
     if (had) {

@@ -285,6 +285,30 @@ TEST_CASE("an import can be cancelled between files", "[import]") {
     CHECK(lastTotal == 5);
 }
 
+TEST_CASE("an import can be cancelled while directories are still being scanned", "[import]") {
+    // Regression (review of PR 4): the scan took no cancel signal, so a large
+    // tree had to be walked to the end, and a folder with no K5000 file in it
+    // reported cancelled == false whatever the callback said.
+    TempDir dir;
+    for (int i = 0; i < 100; ++i) {
+        dir.write("notes" + std::to_string(i) + ".txt", {'x'});
+    }
+    dir.write("Real.KA1", makeSingle("Real", {{false}}));
+
+    int calls = 0;
+    const ImportResult result = importPaths({dir.path()}, {}, [&](const ImportProgress& progress) {
+        ++calls;
+        CHECK(progress.total == 0); // only ever asked during the scan
+        return false;
+    });
+
+    CHECK(result.cancelled);
+    CHECK(result.presets.empty());
+    CHECK(result.files.empty());
+    CHECK(calls == 1); // cancelled at the first question, before walking on
+    CHECK(result.ignoredFiles < 100);
+}
+
 TEST_CASE("the library assigns stable ids and finds presets by id", "[library]") {
     TempDir dir;
     dir.write("A.KA1", makeSingle("A", {{false}}));

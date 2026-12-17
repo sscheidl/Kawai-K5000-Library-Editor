@@ -193,10 +193,23 @@ struct Candidate {
     bool fromDirectory = false;
 };
 
-void collectDirectory(const fs::path& directory, bool recursive, std::vector<Candidate>& candidates,
-                      ImportResult& result) {
+/// Returns false when the scan was cancelled. Nothing found in a cancelled
+/// scan is imported.
+bool collectDirectory(const fs::path& directory, bool recursive, std::vector<Candidate>& candidates,
+                      ImportResult& result, const ProgressCallback& progress) {
     std::vector<fs::path> found;
     std::error_code ec;
+    std::size_t visited = 0;
+    bool cancelled = false;
+
+    // A large or slow tree can take longer to walk than to parse, so the scan
+    // itself asks whether to go on. `total` is 0 here: it is not known yet.
+    const auto keepGoing = [&](const fs::path& current) {
+        if (progress && (visited++ % 32) == 0 && !progress(ImportProgress{0, 0, current})) {
+            cancelled = true;
+        }
+        return !cancelled;
+    };
 
     const auto consider = [&](const fs::directory_entry& entry) {
         std::error_code entryEc;
@@ -214,17 +227,21 @@ void collectDirectory(const fs::path& directory, bool recursive, std::vector<Can
     if (recursive) {
         fs::recursive_directory_iterator it(directory, fs::directory_options::skip_permission_denied, ec);
         const fs::recursive_directory_iterator end;
-        while (!ec && it != end) {
+        while (!ec && it != end && keepGoing(it->path())) {
             consider(*it);
             it.increment(ec);
         }
     } else {
         fs::directory_iterator it(directory, fs::directory_options::skip_permission_denied, ec);
         const fs::directory_iterator end;
-        while (!ec && it != end) {
+        while (!ec && it != end && keepGoing(it->path())) {
             consider(*it);
             it.increment(ec);
         }
+    }
+
+    if (cancelled) {
+        return false;
     }
 
     if (ec) {
@@ -242,6 +259,7 @@ void collectDirectory(const fs::path& directory, bool recursive, std::vector<Can
     for (fs::path& path : found) {
         candidates.push_back(Candidate{std::move(path), true});
     }
+    return true;
 }
 
 } // namespace
@@ -328,7 +346,11 @@ ImportResult importPaths(const std::vector<fs::path>& inputs, const ImportOption
             report.message = "the path does not exist or cannot be accessed";
             result.files.push_back(std::move(report));
         } else if (fs::is_directory(status)) {
-            collectDirectory(input, options.recursive, candidates, result);
+            if (!collectDirectory(input, options.recursive, candidates, result, progress)) {
+                // Cancelled while still looking for files: import none of them.
+                result.cancelled = true;
+                return result;
+            }
         } else {
             candidates.push_back(Candidate{input, false});
         }
