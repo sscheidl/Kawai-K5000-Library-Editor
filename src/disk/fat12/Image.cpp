@@ -1,7 +1,6 @@
 #include "k5000/fat12/Image.h"
 
 #include <algorithm>
-#include <map>
 #include <set>
 
 namespace k5000::fat12 {
@@ -78,43 +77,100 @@ std::string displayName(const std::array<std::uint8_t, 11>& raw, bool& valid) {
     return ext.empty() ? base : base + "." + ext;
 }
 
+/// Cross-link diagnostics kept per file; beyond this, one summary line.
+constexpr std::size_t kMaxCrossLinkReports = 8;
+
 struct Reader {
+    Reader(std::span<const std::uint8_t> imageBytes, std::span<const std::uint8_t> firstFat,
+           std::span<const std::uint8_t> secondFat, Image& target)
+        : bytes(imageBytes), fat1(firstFat), fat2(secondFat), image(target) {}
+
     std::span<const std::uint8_t> bytes;
     std::span<const std::uint8_t> fat1;
     std::span<const std::uint8_t> fat2;
     Image& image;
-    DiagnosticSink& sink;
-    /// cluster -> index into image.files of the first file that claimed it
-    std::map<std::uint16_t, std::size_t> owner;
-    std::set<std::uint16_t> visitedDirectoryClusters;
+
+    static constexpr std::size_t kNoOwner = static_cast<std::size_t>(-1);
+    /// cluster -> index into image.files of the file whose chain reached it
+    /// first. Every cluster is claimed at most once, so walking all chains
+    /// costs at most one step per cluster plus one per directory entry - no
+    /// crafted image can make the reader do more than that.
+    std::vector<std::size_t> owner = std::vector<std::size_t>(kLastCluster + 1, kNoOwner);
+    std::vector<std::size_t> crossLinkReports; ///< per file, how many cross-links were reported
+    std::set<std::pair<std::size_t, std::size_t>> reportedPairs;
     std::size_t longNameEntries = 0;
 
-    /// Follow a chain in one FAT copy. Stops at the end marker or at the first
-    /// problem, which is reported into `file`.
-    std::vector<std::uint16_t> chain(std::span<const std::uint8_t> fat, std::uint16_t start, FileEntry* file,
-                                     bool report) {
-        std::vector<std::uint16_t> clusters;
-        std::set<std::uint16_t> seen;
-        std::uint16_t current = start;
-        const auto problem = [&](DiagnosticCode code, std::optional<std::int64_t> actual) {
-            if (report && file != nullptr) {
-                const Diagnostic d = makeDiagnostic(code, ValidationState::Malformed, file->entryOffset,
-                                                    std::nullopt, actual, file->path);
-                file->diagnostics.push_back(d);
-                file->state = worst(file->state, d.severity);
+    void mark(std::size_t index, const Diagnostic& d) {
+        FileEntry& file = image.files[index];
+        file.diagnostics.push_back(d);
+        file.state = worst(file.state, d.severity);
+    }
+
+    void markCrossLink(std::size_t a, std::size_t b, std::uint16_t cluster) {
+        if (!reportedPairs.insert({std::min(a, b), std::max(a, b)}).second) {
+            return;
+        }
+        for (const auto& [self, other] : {std::pair{a, b}, std::pair{b, a}}) {
+            crossLinkReports.resize(image.files.size(), 0);
+            std::size_t& count = crossLinkReports[self];
+            ++count;
+            if (count <= kMaxCrossLinkReports) {
+                mark(self, makeDiagnostic(DiagnosticCode::ImageClusterCrossLinked, ValidationState::Malformed,
+                                          clusterOffset(cluster), std::nullopt, cluster,
+                                          image.files[self].path + " and " + image.files[other].path));
+            } else if (count == kMaxCrossLinkReports + 1) {
+                mark(self,
+                     makeDiagnostic(DiagnosticCode::ImageClusterCrossLinked, ValidationState::Malformed,
+                                    std::nullopt, std::nullopt, std::nullopt,
+                                    image.files[self].path + " shares clusters with further files as well"));
             }
+        }
+    }
+
+    /// Follow the file's chain in FAT 1, claiming each cluster. Stops at the
+    /// end marker, at the first problem, or at a cluster another file already
+    /// owns (a cross-link: both are marked, and the rest of that chain is
+    /// someone else's). Clusters along the walked path are compared with FAT 2.
+    void resolveChain(std::size_t index) {
+        FileEntry& file = image.files[index];
+        if (file.startCluster == 0) {
+            // An empty file owns no cluster. A directory must own at least one.
+            if (file.directory || file.size != 0) {
+                mark(index, makeDiagnostic(file.directory ? DiagnosticCode::ImageDirectoryEntryInvalid
+                                                          : DiagnosticCode::ImageClusterChainTooShort,
+                                           ValidationState::Malformed, file.entryOffset,
+                                           static_cast<std::int64_t>(file.size), 0, file.path));
+            }
+            return;
+        }
+
+        const auto problem = [&](DiagnosticCode code, std::uint16_t at) {
+            mark(index, makeDiagnostic(code, ValidationState::Malformed, file.entryOffset, std::nullopt, at,
+                                       image.files[index].path));
         };
+        std::vector<std::uint16_t> clusters;
+        bool copiesDiffer = false;
+        std::uint16_t current = file.startCluster;
         while (true) {
             if (!isValidCluster(current)) {
                 problem(DiagnosticCode::ImageClusterOutOfRange, current);
                 break;
             }
-            if (!seen.insert(current).second) {
+            const std::size_t holder = owner[current];
+            if (holder == index) {
                 problem(DiagnosticCode::ImageClusterChainLoop, current);
                 break;
             }
+            if (holder != kNoOwner) {
+                markCrossLink(index, holder, current);
+                break;
+            }
+            owner[current] = index;
             clusters.push_back(current);
-            const std::uint16_t next = fatEntry(fat, current);
+            const std::uint16_t next = fatEntry(fat1, current);
+            if (next != fatEntry(fat2, current)) {
+                copiesDiffer = true;
+            }
             if (next >= kFatEndMin) {
                 break;
             }
@@ -128,92 +184,50 @@ struct Reader {
             }
             current = next;
         }
-        return clusters;
-    }
 
-    void claim(std::size_t index) {
-        FileEntry& file = image.files[index];
-        for (const std::uint16_t cluster : file.clusters) {
-            const auto [it, fresh] = owner.emplace(cluster, index);
-            if (!fresh) {
-                FileEntry& other = image.files[it->second];
-                const auto mark = [&](FileEntry& f, const std::string& with) {
-                    const Diagnostic d = makeDiagnostic(DiagnosticCode::ImageClusterCrossLinked,
-                                                        ValidationState::Malformed, clusterOffset(cluster),
-                                                        std::nullopt, cluster, f.path + " and " + with);
-                    f.diagnostics.push_back(d);
-                    f.state = worst(f.state, d.severity);
-                };
-                mark(file, other.path);
-                mark(other, file.path);
-            }
-        }
-    }
-
-    void resolveChain(std::size_t index) {
-        FileEntry& file = image.files[index];
-        if (file.startCluster == 0) {
-            // An empty file owns no cluster. A directory must own at least one.
-            if (file.directory || file.size != 0) {
-                const Diagnostic d =
-                    makeDiagnostic(file.directory ? DiagnosticCode::ImageDirectoryEntryInvalid
-                                                  : DiagnosticCode::ImageClusterChainTooShort,
-                                   ValidationState::Malformed, file.entryOffset,
-                                   static_cast<std::int64_t>(file.size), 0, file.path);
-                file.diagnostics.push_back(d);
-                file.state = worst(file.state, d.severity);
-            }
-            return;
-        }
-        file.clusters = chain(fat1, file.startCluster, &file, true);
-        if (!image.fatCopiesMatch) {
+        FileEntry& stored = image.files[index];
+        stored.clusters = std::move(clusters);
+        if (copiesDiffer) {
             // Two copies that disagree about this chain leave no way to tell
             // which bytes belong to the file.
-            const auto other = chain(fat2, file.startCluster, nullptr, false);
-            if (other != file.clusters) {
-                const Diagnostic d = makeDiagnostic(DiagnosticCode::ImageFatCopiesDiffer,
-                                                    ValidationState::StructurallyAmbiguous, file.entryOffset,
-                                                    std::nullopt, std::nullopt, file.path);
-                file.diagnostics.push_back(d);
-                file.state = worst(file.state, d.severity);
-            }
+            mark(index,
+                 makeDiagnostic(DiagnosticCode::ImageFatCopiesDiffer, ValidationState::StructurallyAmbiguous,
+                                stored.entryOffset, std::nullopt, std::nullopt, stored.path));
         }
-        for (std::size_t i = 1; i < file.clusters.size(); ++i) {
-            if (file.clusters[i] != file.clusters[i - 1] + 1) {
-                file.fragmented = true;
+        for (std::size_t i = 1; i < stored.clusters.size(); ++i) {
+            if (stored.clusters[i] != stored.clusters[i - 1] + 1) {
+                stored.fragmented = true;
                 break;
             }
         }
-        if (!file.directory && file.state == ValidationState::Valid) {
+        if (!stored.directory && stored.state == ValidationState::Valid) {
             const std::size_t needed =
-                (static_cast<std::size_t>(file.size) + kClusterSize - 1) / kClusterSize;
-            if (file.clusters.size() < needed) {
-                const Diagnostic d =
-                    makeDiagnostic(DiagnosticCode::ImageClusterChainTooShort, ValidationState::Truncated,
-                                   file.entryOffset, static_cast<std::int64_t>(needed),
-                                   static_cast<std::int64_t>(file.clusters.size()), file.path);
-                file.diagnostics.push_back(d);
-                file.state = worst(file.state, d.severity);
-            } else if (file.clusters.size() > needed) {
-                const Diagnostic d = makeDiagnostic(
-                    DiagnosticCode::ImageClusterChainTooLong, ValidationState::UnsupportedVariant,
-                    file.entryOffset, static_cast<std::int64_t>(needed),
-                    static_cast<std::int64_t>(file.clusters.size()), file.path);
-                file.diagnostics.push_back(d);
-                file.state = worst(file.state, d.severity);
+                (static_cast<std::size_t>(stored.size) + kClusterSize - 1) / kClusterSize;
+            if (stored.clusters.size() < needed) {
+                mark(index,
+                     makeDiagnostic(DiagnosticCode::ImageClusterChainTooShort, ValidationState::Truncated,
+                                    stored.entryOffset, static_cast<std::int64_t>(needed),
+                                    static_cast<std::int64_t>(stored.clusters.size()), stored.path));
+            } else if (stored.clusters.size() > needed) {
+                mark(index, makeDiagnostic(DiagnosticCode::ImageClusterChainTooLong,
+                                           ValidationState::UnsupportedVariant, stored.entryOffset,
+                                           static_cast<std::int64_t>(needed),
+                                           static_cast<std::int64_t>(stored.clusters.size()), stored.path));
             }
         }
     }
 
-    /// Read the 32-byte entries in `region` (a directory's bytes, found at
-    /// `regionOffset` in the image).
-    void readDirectory(std::span<const std::uint8_t> region, std::size_t regionOffset,
-                       const std::string& prefix, int depth, bool root) {
+    /// Read the 32-byte entries in `region` (one directory cluster, or the
+    /// whole root), found at `regionOffset` in the image. Returns true when it
+    /// met the end marker: no entry follows it, in this cluster or any later
+    /// cluster of the same directory.
+    bool readEntries(std::span<const std::uint8_t> region, std::size_t regionOffset,
+                     const std::string& prefix, int depth, bool root, std::size_t parent) {
         for (std::size_t at = 0; at + kDirEntrySize <= region.size(); at += kDirEntrySize) {
             const auto entry = region.subspan(at, kDirEntrySize);
             const std::uint8_t first = entry[0];
             if (first == 0x00) {
-                return; // end of directory
+                return true; // end of directory
             }
             if (first == 0xE5) {
                 continue; // deleted
@@ -253,46 +267,64 @@ struct Reader {
             file.startCluster = le16(entry, 26);
             file.size = le32(entry, 28);
             file.entryOffset = regionOffset + at;
-            if (!nameValid) {
-                const Diagnostic d =
-                    makeDiagnostic(DiagnosticCode::ImageDirectoryEntryInvalid,
-                                   ValidationState::UnsupportedVariant, file.entryOffset, std::nullopt,
-                                   std::nullopt, file.path + ": name is not a valid 8.3 name");
-                file.diagnostics.push_back(d);
-                file.state = worst(file.state, d.severity);
-            }
-            if (le16(entry, 20) != 0) {
-                const Diagnostic d = makeDiagnostic(
-                    DiagnosticCode::ImageDirectoryEntryInvalid, ValidationState::Malformed, file.entryOffset,
-                    0, le16(entry, 20), file.path + ": high cluster word set on a FAT12 volume");
-                file.diagnostics.push_back(d);
-                file.state = worst(file.state, d.severity);
-            }
-
+            file.parent = parent;
             const std::size_t index = image.files.size();
             image.files.push_back(std::move(file));
-            resolveChain(index);
-            claim(index);
 
-            FileEntry& stored = image.files[index];
+            if (!nameValid) {
+                mark(index, makeDiagnostic(DiagnosticCode::ImageDirectoryEntryInvalid,
+                                           ValidationState::UnsupportedVariant,
+                                           image.files[index].entryOffset, std::nullopt, std::nullopt,
+                                           image.files[index].path + ": name is not a valid 8.3 name"));
+            }
+            if (le16(entry, 20) != 0) {
+                mark(index,
+                     makeDiagnostic(DiagnosticCode::ImageDirectoryEntryInvalid, ValidationState::Malformed,
+                                    image.files[index].entryOffset, 0, le16(entry, 20),
+                                    image.files[index].path + ": high cluster word set on a FAT12 volume"));
+            }
+            resolveChain(index);
+
+            const FileEntry& stored = image.files[index];
             if (stored.directory && stored.state == ValidationState::Valid && !stored.clusters.empty()) {
-                if (depth >= kMaxDirectoryDepth ||
-                    std::any_of(stored.clusters.begin(), stored.clusters.end(),
-                                [this](std::uint16_t c) { return visitedDirectoryClusters.count(c) != 0; })) {
-                    const Diagnostic d =
-                        makeDiagnostic(DiagnosticCode::ImageDirectoryTooDeep, ValidationState::Malformed,
-                                       stored.entryOffset, std::nullopt, std::nullopt, stored.path);
-                    stored.diagnostics.push_back(d);
-                    stored.state = worst(stored.state, d.severity);
+                if (depth >= kMaxDirectoryDepth) {
+                    mark(index,
+                         makeDiagnostic(DiagnosticCode::ImageDirectoryTooDeep, ValidationState::Malformed,
+                                        stored.entryOffset, kMaxDirectoryDepth, depth + 1, stored.path));
                     continue;
                 }
+                // A directory cluster reached again would already be owned, so
+                // it is reported as a cross-link above; no loop can get here.
                 const std::vector<std::uint16_t> clusters = stored.clusters; // `stored` may move below
                 const std::string childPrefix = stored.path + "/";
-                visitedDirectoryClusters.insert(clusters.begin(), clusters.end());
                 for (const std::uint16_t cluster : clusters) {
-                    readDirectory(bytes.subspan(clusterOffset(cluster), kClusterSize), clusterOffset(cluster),
-                                  childPrefix, depth + 1, false);
+                    if (readEntries(bytes.subspan(clusterOffset(cluster), kClusterSize),
+                                    clusterOffset(cluster), childPrefix, depth + 1, false, index)) {
+                        break;
+                    }
                 }
+            }
+        }
+        return false;
+    }
+
+    /// A directory found faulty - possibly only after its contents were read,
+    /// when a later entry claimed one of its clusters - makes everything read
+    /// from it a guess. Parents precede their children in `files`.
+    void distrustChildrenOfFaultyDirectories() {
+        for (std::size_t i = 0; i < image.files.size(); ++i) {
+            FileEntry& file = image.files[i];
+            if (file.parent == kNoParent) {
+                continue;
+            }
+            const FileEntry& parent = image.files[file.parent];
+            if (parent.state != ValidationState::Valid) {
+                const Diagnostic d =
+                    makeDiagnostic(DiagnosticCode::ImageDirectoryEntryInvalid,
+                                   ValidationState::StructurallyAmbiguous, file.entryOffset, std::nullopt,
+                                   std::nullopt, file.path + ": the directory it was read from is damaged");
+                file.diagnostics.push_back(d);
+                file.state = worst(file.state, d.severity);
             }
         }
     }
@@ -399,8 +431,10 @@ ParseResult parse(std::span<const std::uint8_t> bytes) {
     }
 
     // --- directories -----------------------------------------------------------
-    Reader reader{bytes, fat1, fat2, image, sink, {}, {}, 0};
-    reader.readDirectory(bytes.subspan(kRootOffset, kRootEntries * kDirEntrySize), kRootOffset, "", 0, true);
+    Reader reader(bytes, fat1, fat2, image);
+    reader.readEntries(bytes.subspan(kRootOffset, kRootEntries * kDirEntrySize), kRootOffset, "", 0, true,
+                       kNoParent);
+    reader.distrustChildrenOfFaultyDirectories();
     result.usable = true;
 
     if (reader.longNameEntries != 0) {
@@ -416,7 +450,7 @@ ParseResult parse(std::span<const std::uint8_t> bytes) {
             ++image.freeClusters;
         } else if (value == kFatBad) {
             ++image.badClusters;
-        } else if (reader.owner.count(cluster) == 0) {
+        } else if (reader.owner[cluster] == Reader::kNoOwner) {
             ++image.lostClusters;
         }
     }

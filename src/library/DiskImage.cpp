@@ -47,9 +47,19 @@ OpenedImage openImage(const fs::path& path) {
         opened.bytes.clear();
         return opened;
     }
-    fat12::ParseResult parsed = fat12::parse(opened.bytes);
-    opened.image = std::move(parsed.image);
-    opened.usable = parsed.usable;
+    try {
+        fat12::ParseResult parsed = fat12::parse(opened.bytes);
+        opened.image = std::move(parsed.image);
+        opened.usable = parsed.usable;
+    } catch (const std::exception&) {
+        // The reader's work is bounded by the image size, so this should not
+        // happen; if it does (out of memory), the image is refused, not the
+        // application brought down.
+        opened.image = {};
+        opened.usable = false;
+        opened.message = "the image could not be processed";
+        return opened;
+    }
     if (!opened.usable) {
         opened.message = opened.image.diagnostics.empty() ? std::string("not a readable 1.44 MB FAT12 image")
                                                           : opened.image.diagnostics.front().message();
@@ -96,8 +106,18 @@ std::vector<ExportResult> extractImageFiles(const OpenedImage& opened,
                                             const std::vector<const fat12::FileEntry*>& files,
                                             const fs::path& directory, bool keepFolders) {
     std::vector<ExportResult> results;
+    std::error_code dirError;
+    const bool destinationExists = fs::is_directory(directory, dirError) && !dirError;
     for (const fat12::FileEntry* file : files) {
         if (file == nullptr || file->directory) {
+            continue;
+        }
+        if (!destinationExists) {
+            // The destination is the caller's choice; only the image's own
+            // folders are created below it.
+            results.push_back(result(ExportOutcome::DirectoryMissing,
+                                     directory / sanitizeFileName(file->name),
+                                     "the destination directory does not exist"));
             continue;
         }
         // Each path component is an 8.3 name made safe; none can climb out of
@@ -123,9 +143,23 @@ std::vector<ExportResult> extractImageFiles(const OpenedImage& opened,
             results.push_back(result(ExportOutcome::NotExportable, target, firstProblem(*file)));
             continue;
         }
+        // Create missing folders, and take back the ones created here if the
+        // file is not written after all, so a refusal leaves nothing behind.
+        std::vector<fs::path> created;
         std::error_code ec;
+        for (fs::path folder = target.parent_path();
+             !folder.empty() && folder != directory && !fs::exists(folder, ec);
+             folder = folder.parent_path()) {
+            created.push_back(folder);
+        }
         fs::create_directories(target.parent_path(), ec);
-        results.push_back(writeNewFileExactly(*data, target));
+        ExportResult written = writeNewFileExactly(*data, target);
+        if (!written.ok()) {
+            for (const fs::path& folder : created) { // deepest first
+                fs::remove(folder, ec);              // only removes it if empty
+            }
+        }
+        results.push_back(std::move(written));
     }
     return results;
 }

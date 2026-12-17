@@ -453,7 +453,9 @@ corpus images.
 | Missing `0x55AA` boot signature: reported, reading continues | some formatters omit it; the BPB already identifies the layout |
 | FAT copies compared entry by entry over clusters 2..2848; a file whose chain differs between them is `StructurallyAmbiguous` and not extracted | project rule: no guessing which copy is right |
 | A file is extracted only when its chain is loop-free, in range, owned by it alone, free of free/bad clusters, and exactly as long as its size needs | project rule (§5): never repair |
-| Long-file-name entries ignored (8.3 names are used); deleted entries skipped; subdirectories followed to depth 8 with loop protection | FAT specification |
+| Long-file-name entries ignored (8.3 names are used); deleted entries skipped; a `0x00` entry ends a directory across all its clusters; subdirectories followed to depth 8 | FAT specification |
+| Every cluster is claimed by the first chain that reaches it; a chain stops at a cluster another file owns (cross-link, both marked). Work is bounded by the image size whatever its contents | project rule; tested with a crafted worst-case image |
+| Files read from a directory that is itself faulty - even if that is found only later - are `StructurallyAmbiguous` | project rule: no guessing |
 
 Cross-check: a unit test builds an image with **mtools** (`mformat`, `mcopy`,
 `mdel`, `mmd`) - including a file fragmented by a deletion and a

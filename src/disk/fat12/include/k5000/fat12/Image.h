@@ -45,6 +45,8 @@ inline constexpr std::uint16_t kLastCluster =
     static_cast<std::uint16_t>(kFirstCluster + (kTotalSectors - 33) - 1);
 inline constexpr std::uint8_t kMediaDescriptor = 0xF0;
 
+inline constexpr std::size_t kNoParent = static_cast<std::size_t>(-1);
+
 /// Maximum depth of subdirectories that is followed.
 inline constexpr int kMaxDirectoryDepth = 8;
 
@@ -67,6 +69,9 @@ struct FileEntry {
     std::uint16_t rawTime = 0;
     std::uint16_t rawDate = 0;
     std::size_t entryOffset = 0; ///< where the 32-byte directory entry sits in the image
+    /// Index in Image::files of the directory this entry was read from;
+    /// kNoParent for the root directory.
+    std::size_t parent = static_cast<std::size_t>(-1);
 
     std::vector<std::uint16_t> clusters; ///< the chain, as far as it could be followed
     bool fragmented = false;             ///< the chain is not one contiguous run

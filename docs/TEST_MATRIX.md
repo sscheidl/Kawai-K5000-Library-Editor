@@ -50,7 +50,7 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 123 |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 128 |
 | Golden (Catch2, private corpus) | `tests/golden` | **no - all 8 skip** | 8 |
 | GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 39 cases in one CTest entry |
 

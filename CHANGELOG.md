@@ -21,6 +21,22 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Cross-check against mtools (an independent FAT implementation) in the unit
   tests; Linux CI installs it.
 
+### Fixed (independent review of the E3a pull request)
+
+- **A crafted 1.44 MB image could exhaust memory and crash the application**
+  (P0). A directory covering every cluster, filled with entries that all start
+  at cluster 2, made the reader follow 45,552 full chains and log one
+  diagnostic per shared cluster. Clusters are now claimed as chains are
+  walked, a chain stops at a cluster another file owns, cross-links are
+  reported once per pair and capped per file: the work is bounded by the
+  image size. Opening also refuses, rather than crashes, if anything throws.
+- **Files read from a directory later found cross-linked stayed extractable**
+  (P2). They are now marked ambiguous.
+- **An end-of-directory marker stopped only the current cluster** of a
+  multi-cluster directory (P2); stale entries after it were listed.
+- Untested depth limit and a dead loop guard; wrong menu name in a hint;
+  empty folders could be left after a refused write (P3).
+
 ### Added — stage E2a, projects
 
 - **Save and open the session** as a project file (`.k5kproj`): the Library

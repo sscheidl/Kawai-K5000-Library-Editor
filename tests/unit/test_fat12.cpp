@@ -279,11 +279,15 @@ TEST_CASE("subdirectories are read, and a directory loop is caught", "[fat12]") 
     setFat(b, 2, 0xFFF);
     // Cluster 2 = the directory body.
     const std::size_t dir = clusterOffset(2);
-    const auto dot = k5000::test::rawName(".");
+    // "." and ".." are written literally: rawName() would split them at the dot.
+    std::array<std::uint8_t, 11> dot{};
+    dot.fill(' ');
+    dot[0] = '.';
     std::copy(dot.begin(), dot.end(), b.begin() + static_cast<std::ptrdiff_t>(dir));
     b[dir + 11] = 0x10;
     b[dir + 26] = 2;
-    const auto dotdot = k5000::test::rawName("..");
+    std::array<std::uint8_t, 11> dotdot = dot;
+    dotdot[1] = '.';
     std::copy(dotdot.begin(), dotdot.end(), b.begin() + static_cast<std::ptrdiff_t>(dir + 32));
     b[dir + 32 + 11] = 0x10;
     const auto inner = k5000::test::rawName("INNER.KA1");
@@ -463,4 +467,158 @@ TEST_CASE("opening refuses files that cannot be a floppy image", "[fat12][errors
     CHECK_FALSE(tooBig.usable);
     CHECK(tooBig.bytes.empty()); // not even read
     CHECK_FALSE(openImage(dir.path() / "absent.img").usable);
+}
+
+// --- Regressions from the independent review of PR 6 ------------------------
+
+namespace {
+
+void writeEntry(std::vector<std::uint8_t>& b, std::size_t at, const std::string& name,
+                std::uint8_t attributes, std::uint16_t start, std::uint32_t size) {
+    const auto raw = k5000::test::rawName(name);
+    std::copy(raw.begin(), raw.end(), b.begin() + static_cast<std::ptrdiff_t>(at));
+    b[at + 11] = attributes;
+    b[at + 26] = static_cast<std::uint8_t>(start & 0xFF);
+    b[at + 27] = static_cast<std::uint8_t>(start >> 8);
+    for (int i = 0; i < 4; ++i) {
+        b[at + 28 + static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(size >> (8 * i));
+    }
+}
+
+/// An empty image with a fresh root, so entries can be placed by hand.
+std::vector<std::uint8_t> emptyImage() {
+    return makeImage({}, "").bytes;
+}
+
+} // namespace
+
+TEST_CASE("a crafted image cannot make the reader do more than one step per cluster", "[fat12][review]") {
+    // Review P0: one directory spanning every cluster, filled with 45,552
+    // entries that all start at cluster 2. The old reader followed the full
+    // chain for each and logged one diagnostic per shared cluster: hundreds of
+    // millions of entries, out of memory.
+    std::vector<std::uint8_t> b = emptyImage();
+    writeEntry(b, kRootOffset, "D", 0x10, 2, 0);
+    for (std::uint16_t c = kFirstCluster; c <= kLastCluster; ++c) {
+        setFat(b, c, c == kLastCluster ? 0xFFF : static_cast<std::uint16_t>(c + 1));
+        for (std::size_t e = 0; e < kClusterSize / kDirEntrySize; ++e) {
+            writeEntry(b, clusterOffset(c) + e * kDirEntrySize, "F" + std::to_string(e) + ".KA1", 0x20, 2,
+                       512);
+        }
+    }
+
+    const ParseResult parsed = parse(b);
+    REQUIRE(parsed.usable);
+    const Image& image = parsed.image;
+    CHECK(image.files.size() == 1 + 2847 * 16);
+    std::size_t diagnostics = image.diagnostics.size();
+    for (const FileEntry& f : image.files) {
+        diagnostics += f.diagnostics.size();
+        CHECK_FALSE(f.extractable());
+    }
+    // Bounded by the number of entries, not entries x chain length.
+    CHECK(diagnostics < 4 * image.files.size());
+    CHECK(image.files.front().diagnostics.size() <= 9); // D: capped cross-link reports
+}
+
+TEST_CASE("files read from a directory found cross-linked later are not offered", "[fat12][review]") {
+    // Review P2: D's clusters turned out to be file G's data too, but D/F1 had
+    // already been read and stayed extractable.
+    std::vector<std::uint8_t> b = emptyImage();
+    writeEntry(b, kRootOffset, "D", 0x10, 10, 0);
+    writeEntry(b, kRootOffset + 32, "G.KA1", 0x20, 10, 512);
+    setFat(b, 10, 0xFFF);
+    writeEntry(b, clusterOffset(10), "F1.KA1", 0x20, 11, 100);
+    setFat(b, 11, 0xFFF);
+
+    const ParseResult parsed = parse(b);
+    REQUIRE(parsed.usable);
+    CHECK_FALSE(find(parsed.image, "D")->extractable());
+    CHECK_FALSE(find(parsed.image, "G.KA1")->extractable());
+    const FileEntry* f1 = find(parsed.image, "D/F1.KA1");
+    REQUIRE(f1 != nullptr);
+    CHECK(f1->state == ValidationState::StructurallyAmbiguous);
+    CHECK_FALSE(f1->extractable());
+}
+
+TEST_CASE("the end marker ends a directory across all of its clusters", "[fat12][review]") {
+    // Review P2: a 0x00 entry stopped only the current cluster of a
+    // multi-cluster directory; stale entries in the next one were listed.
+    std::vector<std::uint8_t> b = emptyImage();
+    writeEntry(b, kRootOffset, "D", 0x10, 10, 0);
+    setFat(b, 10, 11);
+    setFat(b, 11, 0xFFF);
+    writeEntry(b, clusterOffset(10), "LIVE.KA1", 0x20, 20, 10);
+    setFat(b, 20, 0xFFF);
+    b[clusterOffset(10) + 32] = 0x00; // end marker after LIVE
+    writeEntry(b, clusterOffset(11), "STALE.KA1", 0x20, 21, 10);
+    setFat(b, 21, 0xFFF);
+
+    const ParseResult parsed = parse(b);
+    REQUIRE(parsed.usable);
+    CHECK(find(parsed.image, "D/LIVE.KA1") != nullptr);
+    CHECK(find(parsed.image, "D/STALE.KA1") == nullptr);
+}
+
+TEST_CASE("directories nested deeper than the limit are reported, not followed", "[fat12][review]") {
+    // Review P3: the depth limit was untested.
+    std::vector<std::uint8_t> b = emptyImage();
+    const int levels = kMaxDirectoryDepth + 2;
+    writeEntry(b, kRootOffset, "D0", 0x10, 10, 0);
+    for (int i = 0; i < levels; ++i) {
+        const auto cluster = static_cast<std::uint16_t>(10 + i);
+        setFat(b, cluster, 0xFFF);
+        if (i + 1 < levels) {
+            writeEntry(b, clusterOffset(cluster), "D" + std::to_string(i + 1), 0x10,
+                       static_cast<std::uint16_t>(cluster + 1), 0);
+        } else {
+            writeEntry(b, clusterOffset(cluster), "DEEP.KA1", 0x20, 100, 10);
+            setFat(b, 100, 0xFFF);
+        }
+    }
+
+    const ParseResult parsed = parse(b);
+    REQUIRE(parsed.usable);
+    std::size_t tooDeep = 0;
+    for (const FileEntry& f : parsed.image.files) {
+        tooDeep += hasCode(f, DiagnosticCode::ImageDirectoryTooDeep) ? 1 : 0;
+        CHECK(f.path.find("DEEP.KA1") == std::string::npos); // never reached
+    }
+    CHECK(tooDeep == 1);
+}
+
+TEST_CASE("extraction needs an existing destination and creates only the image's folders",
+          "[fat12][review]") {
+    // Review P3: folders were created before a write that could be refused.
+    // (The clean-up after a failed write needs a failing disk to test; what
+    // is tested here is that nothing is created outside a refusal's reach.)
+    using namespace k5000::library;
+    TempDir dir;
+    std::vector<std::uint8_t> b = emptyImage();
+    writeEntry(b, kRootOffset, "SUB", 0x10, 10, 0);
+    setFat(b, 10, 0xFFF);
+    writeEntry(b, clusterOffset(10), "A.KA1", 0x20, 11, 10);
+    setFat(b, 11, 0xFFF);
+    {
+        std::ofstream out(dir.path() / "X.IMG", std::ios::binary);
+        out.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
+    }
+    const OpenedImage opened = openImage(dir.path() / "X.IMG");
+    REQUIRE(opened.usable);
+    std::filesystem::create_directory(dir.path() / "out");
+    // Make the write fail: a directory already sits where the file would go.
+    std::filesystem::create_directories(dir.path() / "blocked/SUB/A.KA1");
+    std::filesystem::create_directory(dir.path() / "fresh");
+
+    const auto refused = extractAllImageFiles(opened, dir.path() / "blocked");
+    CHECK_FALSE(refused.front().ok());
+    const auto fine = extractAllImageFiles(opened, dir.path() / "fresh");
+    CHECK(fine.front().ok());
+
+    // Now a refusal inside a folder that this extraction had to create.
+    std::filesystem::create_directory(dir.path() / "nowhere");
+    const auto results =
+        extractImageFiles(opened, {&opened.image.files.back()}, dir.path() / "nowhere/missing", true);
+    CHECK(results.front().outcome == ExportOutcome::DirectoryMissing);
+    CHECK_FALSE(std::filesystem::exists(dir.path() / "nowhere/missing/SUB"));
 }

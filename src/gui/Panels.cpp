@@ -460,7 +460,7 @@ void DiskImagePanel::refresh() {
     const OpenedImage* opened = controller_.diskImage();
     if (opened == nullptr) {
         title_->setText(tr("Disk Image"));
-        summary_->setText(tr("No image open. Use File \u2192 Open Disk Image (1.44 MB FAT12 .IMG)."));
+        summary_->setText(tr("No image open. Use Disk \u2192 Open Disk Image (1.44 MB FAT12 .IMG)."));
         return;
     }
     const fat12::Image& image = opened->image;

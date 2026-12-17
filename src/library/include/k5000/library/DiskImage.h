@@ -35,7 +35,7 @@ struct OpenedImage {
 [[nodiscard]] ExportResult writeNewFileExactly(const std::vector<std::uint8_t>& bytes,
                                                const std::filesystem::path& target);
 
-/// Copy files out of the image into `directory`. With `keepFolders`, files in
+/// Copy files out of the image into `directory`, which must exist. With `keepFolders`, files in
 /// subdirectories of the image land in matching subfolders; otherwise all go
 /// into `directory`. Names are the 8.3 names, made safe for Windows. Each file
 /// gets its own result; directories in `files` are skipped.
