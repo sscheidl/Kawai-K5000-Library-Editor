@@ -407,11 +407,20 @@ TEST_CASE("a project file must end in .k5kproj exactly", "[project][safety]") {
     // Windows strips the trailing space or dot - the save would have replaced
     // Pad.KA1.
     Session s;
+    const auto pad = s.dir.path() / "presets/Pad.KA1";
+    const auto padBefore = readAll(pad);
+    const auto countFiles = [&s] {
+        return std::distance(std::filesystem::directory_iterator(s.dir.path() / "presets"), {});
+    };
+    const auto filesBefore = countFiles();
     for (const char* name :
          {"Pad.KA1 ", "Pad.KA1.", "notes.txt", "noextension", "x.k5kproj.", "x.k5kproj "}) {
         const SaveResult result = saveProject(s.dir.path() / "presets" / name, s.library, s.workspace, {});
         CHECK_FALSE(result.ok);
-        CHECK_FALSE(std::filesystem::exists(s.dir.path() / "presets" / name));
+        // Not exists(name): on Windows "Pad.KA1 " IS Pad.KA1, which is the
+        // whole point. What matters is that nothing was written or replaced.
+        CHECK(readAll(pad) == padBefore);
+        CHECK(countFiles() == filesBefore);
     }
     CHECK(saveProject(s.dir.path() / "UPPER.K5KPROJ", s.library, s.workspace, {}).ok);
 }
