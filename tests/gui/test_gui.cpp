@@ -740,8 +740,10 @@ void GuiTest::screenshot() {
 }
 
 int main(int argc, char** argv) {
-    qputenv("QT_QPA_PLATFORM",
-            qgetenv("QT_QPA_PLATFORM").isEmpty() ? "offscreen" : qgetenv("QT_QPA_PLATFORM"));
+    // No display is needed or wanted, unless the caller chose a platform.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
+    }
     QApplication application(argc, argv);
     k5000::gui::theme::apply(application);
     QLocale::setDefault(QLocale::c());
