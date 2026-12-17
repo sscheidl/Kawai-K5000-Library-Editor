@@ -5,6 +5,7 @@
 
 #include "k5000/ka1/Parser.h"
 #include "k5000/kaa/Bank.h"
+#include "k5000/library/Exporter.h"
 
 #include <filesystem>
 #include <fstream>
@@ -148,57 +149,24 @@ int commandExtract(const std::filesystem::path& path, const std::vector<std::uin
     int skipped = 0;
 
     for (const auto& patch : extraction.patches) {
+        k5000::library::Preset preset;
+        preset.single = patch.single;
+        preset.sourceFile = path;
+        preset.container = k5000::library::ContainerKind::KaaBank;
+        preset.sourceSlot = patch.slot;
+        preset.structureKnown = true;
+
         char prefix[8];
         std::snprintf(prefix, sizeof(prefix), "A%03d_", patch.slot + 1);
         const auto target = outDir / (prefix + sanitize(patch.single.trimmedName()) + ".KA1");
 
-        // Known gap, accepted for a diagnostic tool: another process could
-        // create `target` between this check and the rename below, and
-        // std::filesystem::rename replaces an existing file. Closing that race
-        // needs an exclusive-create rename, which is platform-specific.
-        if (std::filesystem::exists(target)) {
-            std::cerr << "  refusing to overwrite " << target.filename().string() << '\n';
-            ++skipped;
-            continue;
-        }
-
-        // Atomic-ish: write a temporary, then rename into place.
-        const auto temporary = target.string() + ".partial";
-        {
-            std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-            const auto& payload = patch.payload();
-            out.write(reinterpret_cast<const char*>(payload.data()),
-                      static_cast<std::streamsize>(payload.size()));
-            // close() before the check, not after: the write is buffered, so a
-            // full disk or a failing device surfaces on the flush. Letting the
-            // destructor close it would swallow that and rename a truncated
-            // file into place as a finished patch.
-            out.close();
-            if (!out) {
-                std::cerr << "  write failed for " << target.filename().string() << '\n';
-                std::filesystem::remove(temporary, ec);
-                ++skipped;
-                continue;
-            }
-        }
-
-        // The bytes on disk must be the bytes we were handed. Extraction is the
-        // one place this tool creates a file that a user will later treat as an
-        // original, so it is worth the reread (specification section 5).
-        {
-            bool readBack = false;
-            const auto onDisk = readFile(temporary, readBack);
-            if (!readBack || onDisk != patch.payload()) {
-                std::cerr << "  verification failed for " << target.filename().string() << '\n';
-                std::filesystem::remove(temporary, ec);
-                ++skipped;
-                continue;
-            }
-        }
-        std::filesystem::rename(temporary, target, ec);
-        if (ec) {
-            std::cerr << "  rename failed for " << target.filename().string() << '\n';
-            std::filesystem::remove(temporary, ec);
+        // The library exporter creates the file exclusively, verifies it by
+        // reading it back, and promotes it with a no-replace rename, so an
+        // existing file is never replaced - not even one that appears while
+        // this runs (audit finding F6).
+        const auto exported = k5000::library::exportKa1(preset, target);
+        if (!exported.ok()) {
+            std::cerr << "  " << target.filename().string() << ": " << exported.message << '\n';
             ++skipped;
             continue;
         }

@@ -1,4 +1,5 @@
 add_library(k5000_core STATIC
+    CommandStack.cpp
     Diagnostics.cpp)
 add_library(k5000::core ALIAS k5000_core)
 
