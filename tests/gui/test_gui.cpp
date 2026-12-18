@@ -184,6 +184,7 @@ private Q_SLOTS:
     void cancellingCloseKeepsAnImportRunning();
     void diskImageOpensReadOnlyAndExtracts();
     void aDamagedImageIsShownAndKeepsThePreviousOne();
+    void deepExtractImportsTheImagesPresetsFromExtractedFiles();
     void aNewImageIsBuiltEditedAndSavedAsANewFile();
     void aDamagedImageIsReadOnly();
     void unsavedImageEditsAreOfferedBeforeTheyAreLost();
@@ -1318,6 +1319,46 @@ void GuiTest::diskImageOpensReadOnlyAndExtracts() {
     s.window.closeImageAction->trigger();
     QCOMPARE(panel->table()->rowCount(), 0);
     QVERIFY(!s.window.extractAllAction->isEnabled());
+}
+
+void GuiTest::deepExtractImportsTheImagesPresetsFromExtractedFiles() {
+    Session s(false);
+    TempDir dir;
+    const auto bank =
+        makeBank({{0, makeSingle("Organ", {{false}}), 0, {}}, {5, makeSingle("Bell", {{true}}), 0, {}}});
+    const auto single = makeSingle("Solo", {{false}});
+    const auto other = k5000::test::patternBytes(300, 7);
+    const auto built = k5000::test::makeImage(
+        {{"BANKA.KAA", bank.bytes, {}}, {"SOLO.KA1", single, {}}, {"README.TXT", other, {}}});
+    const auto img = dir.write("DISK.IMG", built.bytes);
+    const auto imageBefore = k5000::test::readAll(img);
+
+    QVERIFY(!s.window.deepExtractAction->isEnabled());
+    QVERIFY(s.window.controller().openDiskImage(qpath(img)));
+    QVERIFY(s.window.deepExtractAction->isEnabled());
+
+    TempDir out;
+    s.window.extractDirectoryPrompt = [&out] { return qpath(out.path()); };
+    s.window.extractionReport = [](const QString&, const QStringList&) {};
+    QSignalSpy finished(&s.window.controller(), &AppController::importFinished);
+    s.window.deepExtractAction->trigger();
+    QVERIFY(finished.wait(5000));
+
+    // Every file was copied out; only the K5000 files were imported.
+    QCOMPARE(k5000::test::readAll(out.path() / "BANKA.KAA"), bank.bytes);
+    QCOMPARE(k5000::test::readAll(out.path() / "SOLO.KA1"), single);
+    QVERIFY(std::filesystem::exists(out.path() / "README.TXT"));
+    const LibraryPanel* library = s.window.libraryPanel();
+    QCOMPARE(library->model()->rowCount(), 3);
+    for (const char* name : {"Organ", "Bell", "Solo"}) {
+        const int row = rowOf(library, QString::fromLatin1(name));
+        QVERIFY2(row >= 0, name);
+        const PresetPtr preset = library->proxy()->presetAt(library->proxy()->index(row, 0));
+        // The Library refers to the extracted file, not into the image.
+        QCOMPARE(qpath(preset->sourceFile.parent_path()), qpath(out.path()));
+    }
+    // The image itself was only read.
+    QCOMPARE(k5000::test::readAll(img), imageBefore);
 }
 
 void GuiTest::aDamagedImageIsShownAndKeepsThePreviousOne() {

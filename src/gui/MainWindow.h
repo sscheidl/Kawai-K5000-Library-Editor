@@ -74,6 +74,7 @@ public:
     QAction* removeFromImageAction = nullptr;
     QAction* saveImageAsAction = nullptr;
     QAction* enableImageWritingAction = nullptr;
+    QAction* deepExtractAction = nullptr;
     QAction* enablePresetRenamingAction = nullptr;
     QAction* newProjectAction = nullptr;
     QAction* openProjectAction = nullptr;

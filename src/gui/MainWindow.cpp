@@ -421,6 +421,29 @@ void MainWindow::createActions() {
             extractImageFilesTo(directory, true);
         }
     });
+    // Deep Extract: the image's K5000 singles and banks are copied out as
+    // files first and then imported from there, so every Library entry - and
+    // every project reference to it - points at a real file, not into an image.
+    deepExtractAction = make(tr("Extract All into the &Library..."), {}, [this] {
+        const QString directory = extractDirectoryPrompt();
+        if (directory.isEmpty()) {
+            return;
+        }
+        QStringList importable;
+        for (const library::ExportResult& result : extractImageFilesTo(directory, true)) {
+            const QString suffix = toQString(result.target.extension()).toLower();
+            if (result.ok() && (suffix == QStringLiteral(".ka1") || suffix == QStringLiteral(".kaa"))) {
+                importable << toQString(result.target);
+            }
+        }
+        if (importable.isEmpty()) {
+            statusBar()->showMessage(tr("No K5000 single or bank was extracted, so nothing was imported."));
+            return;
+        }
+        controller_.startImport(importable);
+    });
+    deepExtractAction->setToolTip(tr("Copies every file out of the image into a folder and imports the K5000 "
+                                     "singles and banks from there."));
 
     findAction = make(tr("&Find in Library"), QKeySequence::Find, [this] {
         library_->searchField()->setFocus(Qt::ShortcutFocusReason);
@@ -477,6 +500,7 @@ void MainWindow::createMenus() {
     disk->addSeparator();
     disk->addAction(extractSelectedAction);
     disk->addAction(extractAllAction);
+    disk->addAction(deepExtractAction);
 
     QMenu* bank = menuBar()->addMenu(tr("&Bank"));
     bank->addAction(addToBankAAction);
@@ -740,6 +764,7 @@ void MainWindow::updateActions() {
     const bool imageOpen = controller_.diskImage() != nullptr;
     closeImageAction->setEnabled(imageOpen);
     extractAllAction->setEnabled(imageOpen);
+    deepExtractAction->setEnabled(imageOpen && !controller_.importRunning());
     extractSelectedAction->setEnabled(imageOpen && destination_ == Destination::DiskImages &&
                                       !diskPanel_->selectedFiles().empty());
     const bool editable = imageOpen && controller_.imageEditable();
