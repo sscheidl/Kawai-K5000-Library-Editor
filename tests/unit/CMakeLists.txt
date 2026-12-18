@@ -4,6 +4,7 @@ add_executable(k5000_unit_tests
     test_fat12.cpp
     test_fat12_writer.cpp
     test_ka1_parser.cpp
+    test_ka1_writer.cpp
     test_kaa_bank.cpp
     test_library_import.cpp
     test_project.cpp

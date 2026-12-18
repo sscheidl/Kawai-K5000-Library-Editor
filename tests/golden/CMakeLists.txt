@@ -2,6 +2,7 @@ add_executable(k5000_golden_tests
     test_corpus.cpp
     test_image_corpus.cpp
     test_library_corpus.cpp
+    test_rename_corpus.cpp
     ../unit/Fixtures.cpp
     ../unit/TempDir.cpp)
 

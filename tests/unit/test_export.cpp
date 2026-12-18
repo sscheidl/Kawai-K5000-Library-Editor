@@ -172,3 +172,101 @@ TEST_CASE("a batch reports each item and never lets two items overwrite each oth
     CHECK(readAll(dir.path() / "Same.KA1") == presets[0]->single.rawPayload);
     CHECK(entryCount(dir.path()) == 1);
 }
+
+// --- renamed copies (stage E2b, Experimental) ---------------------------------
+
+TEST_CASE("a renamed copy differs from the source only in name and checksum", "[export][rename]") {
+    TempDir dir;
+    const auto original = makeSingle("Before", {{true}, {false}});
+    const auto source = dir.write("in/Before.KA1", original);
+    std::filesystem::create_directory(dir.path() / "out");
+
+    ImportResult imported = importPaths({source});
+    REQUIRE(imported.presets.size() == 1);
+    const Preset& preset = imported.presets.front();
+
+    const auto target = dir.path() / "out" / "After.KA1";
+    const ExportResult result = exportRenamedKa1(preset, "After", target);
+    REQUIRE(result.ok());
+    CHECK(readAll(target) == makeSingle("After", {{true}, {false}}));
+    CHECK(readAll(source) == original); // the source is never touched
+    CHECK(preset.single.rawPayload == original);
+    CHECK(entryCount(dir.path() / "out") == 1);
+
+    // The copy imports as a healthy preset with the new name.
+    ImportResult again = importPaths({target});
+    REQUIRE(again.presets.size() == 1);
+    CHECK(again.presets.front().single.validationState == ValidationState::Valid);
+    CHECK(again.presets.front().single.trimmedName() == "After");
+}
+
+TEST_CASE("a bank slot can be exported as a renamed KA1", "[export][rename]") {
+    TempDir dir;
+    const auto slotPatch = makeSingle("InBank", {{true}, {true}});
+    const auto bank = makeBank({{3, slotPatch, 0, {}}});
+    const auto bankFile = dir.write("in/BANK.KAA", bank.bytes);
+
+    ImportResult imported = importPaths({bankFile});
+    REQUIRE(imported.presets.size() == 1);
+    const auto target = dir.path() / "Loose.KA1";
+    REQUIRE(exportRenamedKa1(imported.presets.front(), "Loose", target).ok());
+    CHECK(readAll(target) == makeSingle("Loose", {{true}, {true}}));
+}
+
+TEST_CASE("a renamed copy is refused for a damaged preset, a bad name or an existing file",
+          "[export][rename]") {
+    TempDir dir;
+    const auto target = dir.path() / "Out.KA1";
+
+    SECTION("checksum mismatch is not repaired by renaming") {
+        auto payload = makeSingle("BadSum", {{false}});
+        payload[0] ^= 0x01;
+        const Preset preset = presetFrom(payload);
+        REQUIRE(preset.usable()); // a plain export would copy it verbatim
+        const ExportResult result = exportRenamedKa1(preset, "Fixed", target);
+        CHECK(result.outcome == ExportOutcome::NotExportable);
+        CHECK(result.message.find("ChecksumMismatch") != std::string::npos);
+    }
+    SECTION("unknown extent") {
+        auto payload = makeSingle("Extra", {{false}});
+        payload.push_back(0x00);
+        CHECK(exportRenamedKa1(presetFrom(payload), "Fixed", target).outcome == ExportOutcome::NotExportable);
+    }
+    SECTION("a missing source") {
+        Preset preset = presetFrom(makeSingle("Gone", {{false}}));
+        preset.sourceState = SourceState::Missing;
+        CHECK(exportRenamedKa1(preset, "Fixed", target).outcome == ExportOutcome::NotExportable);
+    }
+    SECTION("names that cannot be stored") {
+        const Preset preset = presetFrom(makeSingle("Fine", {{false}}));
+        for (const std::string_view name : {"", "    ", "NineChars", "Tab\t"}) {
+            const ExportResult result = exportRenamedKa1(preset, name, target);
+            CHECK(result.outcome == ExportOutcome::InvalidName);
+            CHECK_FALSE(result.message.empty());
+        }
+    }
+    SECTION("an existing file") {
+        const std::vector<std::uint8_t> precious{'k', 'e', 'e', 'p'};
+        dir.write("Out.KA1", precious);
+        CHECK(exportRenamedKa1(presetFrom(makeSingle("Fine", {{false}})), "New", target).outcome ==
+              ExportOutcome::TargetExists);
+        CHECK(readAll(target) == precious);
+        CHECK(entryCount(dir.path()) == 1);
+        return;
+    }
+    CHECK_FALSE(std::filesystem::exists(target));
+    CHECK(entryCount(dir.path()) == 0);
+}
+
+TEST_CASE("a renamed copy must be saved as .KA1, so it can be imported again", "[export][rename]") {
+    TempDir dir;
+    const Preset preset = presetFrom(makeSingle("Ext", {{false}}));
+    for (const char* name : {"NoExtension", "Copy.txt", "Copy.KAA", "Copy.KA1.bak"}) {
+        const ExportResult result = exportRenamedKa1(preset, "New", dir.path() / name);
+        CHECK(result.outcome == ExportOutcome::NotExportable);
+        CHECK(result.message.find(".KA1") != std::string::npos);
+    }
+    CHECK(entryCount(dir.path()) == 0);
+    CHECK(exportRenamedKa1(preset, "New", dir.path() / "lower.ka1").ok());
+    CHECK(exportRenamedKa1(preset, "New", dir.path() / "Mixed.Ka1").ok());
+}

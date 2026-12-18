@@ -27,14 +27,26 @@ Underneath, unchanged: the read-only **KA1** parser and **KAA** bank reader.
 
 ## What does not work yet
 
-**No writing of any format.** There is no KA1 serializer, no KAA writer, no bank
-rebuilder. `isSupportedForWriting()` returns false for every format and a unit
-test asserts it. "Export as KA1" is not an exception: it copies the imported
-payload byte for byte and cannot change one. This is deliberate:
+**No format is written by default.** `isSupportedForWriting()` returns false
+for every format and a unit test asserts it. "Export as KA1" copies the imported
+payload byte for byte and cannot change one. The only writers are
+`Experimental` and off until the user enables them for the session: disk
+images (stage E3b) and renaming a KA1 (stage E2b).
 
-- **Rename is blocked** even though it looks trivial. Which common-data bytes
-  are reserved is unknown, and the checksum would have to be recomputed over a
-  block that is only partly understood. The menu entry is present and disabled.
+- **Renaming changes the name and nothing else** (stage E2b). It writes a new
+  KA1 in which only the 8 name bytes and the patch checksum differ; every
+  unidentified byte is copied. It rests on two facts verified against the
+  corpus - where the name is, and what the checksum covers - not on knowing
+  what the other bytes mean. What is *not* known: whether some byte elsewhere
+  is meant to change with the name (the corpus test reports how often the
+  corpus itself holds a preset under two names with nothing else changed), and
+  whether a K5000 accepts characters it would not offer for entry on its own
+  panel. Names are limited to printable ASCII; the `0x7F` glyph is read but
+  never written, so a name containing it is replaced as a whole.
+- **Renaming makes a copy, never an edit in place.** A project refers to files,
+  so a renamed preset needs a file of its own: it is written as a new KA1 and
+  added to the Library. The workspace slot keeps the original until the copy is
+  placed there.
 - **Bank rebuilding is blocked.** Reading a bank is proven; the allocation rule,
   the meaning of the gaps in a fragmented bank, and whether the instrument
   requires address-ordered patches are all unknown. **The Bank A/D workspace is

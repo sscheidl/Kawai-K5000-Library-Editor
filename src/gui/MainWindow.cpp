@@ -2,6 +2,7 @@
 
 #include "Convert.h"
 #include "k5000/ka1/Parser.h"
+#include "k5000/ka1/Writer.h"
 #include "k5000/kaa/Bank.h"
 
 #include <QActionGroup>
@@ -26,6 +27,8 @@
 #include <QStatusBar>
 #include <QTableWidget>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace k5000::gui {
 
@@ -162,6 +165,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         box.exec();
     };
     connect(&controller_, &AppController::diskImageChanged, this, &MainWindow::updateActions);
+    connect(&controller_, &AppController::presetRenamingChanged, this, &MainWindow::updateActions);
     connect(diskPanel_, &DiskImagePanel::filesDropped, this, [this](const QStringList& paths) {
         if (controller_.imageEditable()) {
             addFilesToImage(paths);
@@ -184,6 +188,22 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         const QString name =
             QInputDialog::getText(this, tr("8.3 Name"), reason, QLineEdit::Normal, suggestion, &ok);
         return ok ? name.trimmed() : QString();
+    };
+    presetNamePrompt = [this](const QString& current, const QString& prompt) -> std::optional<QString> {
+        bool ok = false;
+        const QString name =
+            QInputDialog::getText(this, tr("Rename as New KA1"), prompt, QLineEdit::Normal, current, &ok);
+        return ok ? std::optional<QString>(name) : std::nullopt;
+    };
+    renamedCopyPrompt = [this](const QString& suggestion) {
+        QFileDialog dialog(this, tr("Save Renamed Copy (a new file)"), {}, tr("K5000 single (*.KA1)"));
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setDefaultSuffix(QStringLiteral("KA1"));
+        dialog.selectFile(suggestion);
+        dialog.setOption(QFileDialog::DontConfirmOverwrite, true); // an existing file is refused anyway
+        return dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty()
+                   ? dialog.selectedFiles().first()
+                   : QString();
     };
     saveImageAsPrompt = [this] {
         QFileDialog dialog(this, tr("Save Image As (a new file; existing files are never replaced)"), {},
@@ -306,12 +326,18 @@ void MainWindow::createActions() {
     clearAction = make(tr("C&lear Slots"), QKeySequence::Delete, [this] { deleteSelection(); });
     swapAction = make(tr("S&wap the Two Selected Slots"), {}, [this] { swapSelection(); });
 
-    // Present, visible and disabled: renaming needs a KA1 writer, and writing
-    // is Unsupported until the reserved bytes of the common block are known.
-    renameAction = make(tr("Re&name..."), QKeySequence(Qt::Key_F2), [] {});
-    renameAction->setEnabled(false);
-    renameAction->setToolTip(tr("Renaming is not available: it would require writing a modified KA1, and KA1 "
-                                "writing is not verified yet."));
+    // Renaming writes a NEW KA1 with the new name (stage E2b); the preset, its
+    // source file and the workspace are left as they are. Writing KA1 is
+    // Experimental, so the action stays off until the user enables it.
+    renameAction = make(tr("Re&name as New KA1..."), QKeySequence(Qt::Key_F2), [this] { renameSelection(); });
+    enablePresetRenamingAction = make(tr("Enable E&xperimental Preset Renaming"), {}, [this] {
+        // For this session only, like image writing (decision Q4).
+        controller_.setPresetRenamingEnabled(enablePresetRenamingAction->isChecked());
+    });
+    enablePresetRenamingAction->setCheckable(true);
+    enablePresetRenamingAction->setToolTip(
+        tr("Renaming changes only the 8-character name and the checksum and writes a new KA1. It is checked "
+           "on test patches but not yet on the reference corpus or a K5000."));
 
     addToBankAAction = make(tr("Add to Bank &A"), {}, [this] { addSelectionToBank(BankId::A); });
     addToBankDAction = make(tr("Add to Bank &D"), {}, [this] { addSelectionToBank(BankId::D); });
@@ -430,6 +456,7 @@ void MainWindow::createMenus() {
     edit->addAction(clearAction);
     edit->addAction(swapAction);
     edit->addAction(renameAction);
+    edit->addAction(enablePresetRenamingAction);
     edit->addSeparator();
     edit->addAction(findAction);
     edit->setToolTipsVisible(true);
@@ -685,6 +712,21 @@ void MainWindow::updateActions() {
     }
     swapAction->setEnabled(panel != nullptr && selectedSlots == 2);
     exportAction->setEnabled(occupiedSelected > 0 || usableInLibrary);
+    const bool renamingOn = controller_.presetRenamingEnabled();
+    const PresetPtr renameCandidate = singleSelectedPreset();
+    renameAction->setEnabled(renamingOn && AppController::renamable(renameCandidate));
+    if (!renamingOn) {
+        renameAction->setToolTip(tr("Renaming writes a modified KA1, which is experimental: turn it on with "
+                                    "Edit \u2192 Enable Experimental Preset Renaming."));
+    } else if (renameCandidate && !AppController::renamable(renameCandidate)) {
+        renameAction->setToolTip(
+            tr("Only a preset that reads as Valid can be renamed; a damaged one is never "
+               "re-checksummed."));
+    } else {
+        renameAction->setToolTip(tr("Write a copy with a new name to a new KA1 file and add it to the "
+                                    "library. The original is not changed."));
+    }
+    enablePresetRenamingAction->setChecked(renamingOn);
     addToBankAAction->setEnabled(usableInLibrary);
     addToBankDAction->setEnabled(usableInLibrary);
 
@@ -748,6 +790,7 @@ void MainWindow::showContextMenu(QWidget* view, const QPoint& position) {
         menu.addSeparator();
         menu.addAction(copyAction);
         menu.addAction(exportAction);
+        menu.addAction(renameAction);
         menu.addSeparator();
         menu.addAction(clearAction);
     } else {
@@ -785,6 +828,64 @@ void MainWindow::importFolder() {
 void MainWindow::showImportReport() {
     ImportReportDialog dialog(controller_.lastImportReport(), lastSummary_, this);
     dialog.exec();
+}
+
+PresetPtr MainWindow::singleSelectedPreset(std::optional<SlotRef>* slot) const {
+    if (const BankPanel* panel = activeBankPanel()) {
+        const auto refs = panel->view()->selectedSlots();
+        if (refs.size() != 1) {
+            return nullptr;
+        }
+        if (slot != nullptr) {
+            *slot = refs.front();
+        }
+        return controller_.workspace().at(refs.front());
+    }
+    if (activePane_ != Pane::Library) {
+        return nullptr;
+    }
+    const auto presets = library_->selectedPresets();
+    return presets.size() == 1 ? presets.front() : nullptr;
+}
+
+void MainWindow::renameSelection() {
+    std::optional<SlotRef> slot;
+    const PresetPtr preset = singleSelectedPreset(&slot);
+    if (!controller_.presetRenamingEnabled() || !AppController::renamable(preset)) {
+        return;
+    }
+    const QString current = toQString(preset->single.trimmedName());
+    QString prompt = tr("New name for \"%1\" (up to 8 characters, plain ASCII). A new KA1 file is written; "
+                        "the original stays as it is.")
+                         .arg(current);
+    const auto& raw = preset->single.rawName;
+    QString name = current;
+    if (std::any_of(raw.begin(), raw.end(), [](std::uint8_t b) { return b < 0x20 || b > 0x7E; })) {
+        prompt += tr("\n\nThe current name holds a K5000 display character shown here as \"?\". It cannot be "
+                     "written back; the new name replaces it.");
+        // Not pre-filled: accepting it would store a literal "?" in its place.
+        name.clear();
+    }
+    for (;;) {
+        const std::optional<QString> answer = presetNamePrompt(name, prompt);
+        if (!answer) {
+            return;
+        }
+        name = *answer;
+        std::string why;
+        if (ka1::encodeName(name.toStdString(), &why)) {
+            break;
+        }
+        prompt = tr("That name cannot be stored: %1.\n\nNew name for \"%2\":").arg(toQString(why), current);
+    }
+
+    Preset renamed;
+    renamed.single.name = name.toStdString();
+    const QString file = renamedCopyPrompt(toQString(suggestedFileName(renamed, slot)));
+    if (file.isEmpty()) {
+        return;
+    }
+    (void)controller_.exportRenamedCopy(preset, name, file);
 }
 
 void MainWindow::exportSelection() {
@@ -1215,19 +1316,21 @@ void MainWindow::showFormatSupport() {
     // Generated from the format descriptors, the same source `k5000cli
     // formats` prints (decision Q4). Nothing here is hand-written status.
     QString text =
-        tr("<p>Verification levels per format. Write paths below <b>GoldenTested</b> are disabled.</p>"
+        tr("<p>Verification levels per format. Write paths below <b>GoldenTested</b> are off unless you turn "
+           "them on for the session.</p>"
            "<table cellpadding='4'><tr><th align='left'>Format</th><th align='left'>Reading</th>"
            "<th align='left'>Writing</th><th align='left'>Conversion</th></tr>");
-    for (const FormatSupport* support : {&ka1::support(), &kaa::support()}) {
+    for (const FormatSupport* support : {&ka1::support(), &kaa::support(), &fat12::support()}) {
         text += QStringLiteral("<tr><td>%1</td><td>%2</td><td>%3</td><td>%4</td></tr>")
                     .arg(toQString(support->format), toQString(k5000::toString(support->parsing)),
                          toQString(k5000::toString(support->writing)),
                          toQString(k5000::toString(support->conversion)));
     }
     text +=
-        tr("</table><p>Exporting a KA1 is a byte-exact copy of the imported payload, not a writer: no preset "
-           "is renamed, repaired or re-checksummed.</p><p>SysEx, Multi (KC1/KCA), disk images and MIDI are "
-           "not part of this version. Nothing has been verified on a real K5000 yet.</p>");
+        tr("</table><p>Exporting a KA1 is a byte-exact copy of the imported payload. Renaming (Edit menu) "
+           "writes a new KA1 in which only the name and the checksum differ; a damaged preset is never "
+           "renamed, repaired or re-checksummed.</p><p>SysEx, Multi (KC1/KCA) and MIDI are not part of this "
+           "version yet. Nothing has been verified on a real K5000 yet.</p>");
     QMessageBox::information(this, tr("Format Support"), text);
 }
 

@@ -9,7 +9,8 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | Capability | Implemented | Automated test | Golden/reference test | Hardware test | Remaining risk |
 | --- | --- | --- | --- | --- | --- |
 | KA1 import | yes | yes | yes | — | Read-only. Most common-data bytes remain unidentified. Library import path run over the whole corpus (2026-12-17); the GUI on top of it only on synthetic fixtures |
-| KA1 export | partial | yes | yes | — | All 5007 usable corpus presets exported, read back byte-identical and re-imported with the same hashes and states. Byte-exact copy of an imported payload to a new file, read back and reparsed. **Not a serializer**: no modified preset can be written, rename stays blocked |
+| KA1 export | partial | yes | yes | — | All 5007 usable corpus presets exported, read back byte-identical and re-imported with the same hashes and states. Byte-exact copy of an imported payload to a new file, read back and reparsed. **Not a serializer**; renaming is the separate row below |
+| KA1 rename (E2b) | yes, `Experimental` | yes | prepared, not yet run | — | Name-only writer: name and checksum change, nothing else. Unit-tested on synthetic patches (every printable character in every position, random unidentified bytes, every refusal); five corpus tests written, run here only on a synthetic corpus. Unknown whether the K5000 expects any other byte to change with the name |
 | KAA import | yes | yes | yes | — | Base = smallest non-zero pointer, validated by checksum on 4072 patches; gap contents unknown |
 | KAA export | — | — | — | — | No writer. Allocation rule and address-ordering requirement unconfirmed |
 | KAA → KA1 mass export | yes | yes | yes | — | Byte-exact extraction; 2210 payloads reproduce a standalone KA1 exactly. GUI batch export uses the same exporter |
@@ -50,9 +51,9 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 145 |
-| Golden (Catch2, private corpus) | `tests/golden` | **no - all 21 skip** | 21 (8 parser, 8 library, 5 disk image) |
-| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 42 cases in one CTest entry |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 161 |
+| Golden (Catch2, private corpus) | `tests/golden` | **no - all 26 skip** | 26 (8 parser, 8 library, 5 disk image, 5 KA1 rename) |
+| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 45 cases in one CTest entry |
 
 The skipped golden tests are listed by name at the end of every `ctest`
 run. A green public run says nothing about the corpus.

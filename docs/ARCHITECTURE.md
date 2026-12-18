@@ -107,6 +107,20 @@ close, checking each → read back and compare with the payload → parse again 
 compare → rename with a call that refuses an existing target. A failure at any
 step removes the temporary file and reports why.
 
+## Renaming a preset (stage E2b)
+
+`ka1::rename` in `src/formats/ka1/Writer.cpp` is the only code that changes a
+patch's bytes. It requires a payload that parses as `Valid` on its own, writes
+the encoded name, stores `computeChecksum` of the result, and before returning
+compares every byte with the input (only `0x00` and `0x28..0x2F` may differ)
+and parses the result again. `library::exportRenamedKa1` puts that payload
+through the same write path as `exportKa1` (exclusive temporary file, read
+back, reparse, no-replace rename). The controller adds the new file to the
+Library through the importer, so the copy is a preset like any other, backed
+by a file a project can refer to; the import report of the last real import is
+left alone. The controller refuses unless the user switched on experimental
+renaming for the session (decision Q4).
+
 ## Projects (stage E2a)
 
 `library::saveProject` / `loadProject` in `src/library/Project.cpp`. The file is

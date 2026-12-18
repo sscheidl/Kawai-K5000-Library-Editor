@@ -52,3 +52,15 @@ USB stick's contents kept first:
   without problems and the saved file extracts.
 
 Until these rows exist, image writing stays `Experimental`.
+
+Renamed singles from stage E2b add these checks:
+
+- a KA1 renamed with this application (a short name, and a full 8-character
+  name with punctuation) loads on the K5000S, shows the new name, and sounds
+  the same as the original;
+- the same preset placed in a bank, saved by the K5000S, reopened here: the
+  name reads back and the patch checksum is valid;
+- a name that the K5000's own panel cannot enter (for example `{`, `~` or
+  lower case, if the panel lacks them): how the display shows it.
+
+Until these rows exist, KA1 writing stays `Experimental`.

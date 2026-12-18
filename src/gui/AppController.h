@@ -153,6 +153,20 @@ public:
     [[nodiscard]] std::vector<library::ExportResult>
     exportToDirectory(const std::vector<library::ExportItem>& items, const QString& directory);
 
+    // --- preset renaming (stage E2b) ---------------------------------------
+    /// Writing a renamed KA1 is Experimental (decision Q4): off until the user
+    /// turns it on, for this session only.
+    [[nodiscard]] bool presetRenamingEnabled() const noexcept { return presetRenamingEnabled_; }
+    void setPresetRenamingEnabled(bool enabled);
+    /// Whether `preset` can be renamed at all: it must read as Valid, its
+    /// source must be present, and its bytes must be trustworthy.
+    [[nodiscard]] static bool renamable(const library::PresetPtr& preset);
+    /// Write a renamed copy of `preset` to the NEW file `file` and add that file
+    /// to the library. The preset, its source file and the workspace are not
+    /// changed: projects refer to files, and the copy is a file of its own.
+    library::ExportResult exportRenamedCopy(const library::PresetPtr& preset, const QString& newName,
+                                            const QString& file);
+
 Q_SIGNALS:
     void presetsAdded(int first, int last);
     void workspaceChanged();
@@ -168,6 +182,7 @@ Q_SIGNALS:
     /// The project path or the modified state may have changed.
     void projectStateChanged();
     void diskImageChanged();
+    void presetRenamingChanged();
 
 private:
     bool applyPlan(const library::Plan& plan);
@@ -203,6 +218,7 @@ private:
     QString lastImageEditError_;
     bool imageModified_ = false;
     bool imageWritingEnabled_ = false;
+    bool presetRenamingEnabled_ = false;
 
     QString projectPath_;
     bool libraryDirty_ = false;

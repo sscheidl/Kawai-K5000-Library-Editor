@@ -43,4 +43,10 @@ if(TARGET k5000cli)
     set_tests_properties(cli_img_create_requires_experimental PROPERTIES
         PASS_REGULAR_EXPRESSION "--experimental"
         FAIL_REGULAR_EXPRESSION "wrote ")
+    # The same for renaming a KA1.
+    add_test(NAME cli_ka1_rename_requires_experimental
+             COMMAND k5000cli ka1-rename "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt" "${CMAKE_CURRENT_BINARY_DIR}/never.KA1" "Name")
+    set_tests_properties(cli_ka1_rename_requires_experimental PROPERTIES
+        PASS_REGULAR_EXPRESSION "--experimental"
+        FAIL_REGULAR_EXPRESSION "wrote ")
 endif()

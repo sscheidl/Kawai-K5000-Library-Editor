@@ -6,6 +6,7 @@
 #include <QMainWindow>
 
 #include <functional>
+#include <optional>
 
 class QAction;
 class QProgressBar;
@@ -73,6 +74,7 @@ public:
     QAction* removeFromImageAction = nullptr;
     QAction* saveImageAsAction = nullptr;
     QAction* enableImageWritingAction = nullptr;
+    QAction* enablePresetRenamingAction = nullptr;
     QAction* newProjectAction = nullptr;
     QAction* openProjectAction = nullptr;
     QAction* saveProjectAction = nullptr;
@@ -106,6 +108,12 @@ public:
     std::function<QString(const QString& suggestion, const QString& reason)> imageNamePrompt;
     /// Replaceable for tests: where to save the image; empty means cancelled.
     std::function<QString()> saveImageAsPrompt;
+    /// Replaceable for tests: a new preset name, given the current one and a
+    /// prompt (which carries the reason after a refused attempt); nullopt
+    /// means cancelled.
+    std::function<std::optional<QString>(const QString& current, const QString& prompt)> presetNamePrompt;
+    /// Replaceable for tests: where to write the renamed copy; empty means cancelled.
+    std::function<QString(const QString& suggestion)> renamedCopyPrompt;
     /// Replaceable for tests: asks whether to save unsaved image edits.
     std::function<UnsavedChoice()> unsavedImagePrompt;
 
@@ -155,6 +163,10 @@ private:
     void importFolder();
     void showImportReport();
     void exportSelection();
+    /// The one preset the selection names, in the active pane; null otherwise.
+    [[nodiscard]] library::PresetPtr
+    singleSelectedPreset(std::optional<library::SlotRef>* slot = nullptr) const;
+    void renameSelection();
     void addSelectionToBank(library::BankId bank);
     void cutSelection();
     void copySelection();

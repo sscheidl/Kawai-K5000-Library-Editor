@@ -1,12 +1,14 @@
 // k5000cli - diagnostic tool over the same core libraries as the GUI.
 //
-// Read-only with one exception: `extract` writes new files, and never
-// overwrites an existing one. Source files are never modified.
+// Read-only except for the commands that write NEW files - `extract`,
+// `img-extract`, and the Experimental `img-create` and `ka1-rename` - none of
+// which overwrites an existing file. Source files are never modified.
 
 #include "k5000/ka1/Parser.h"
 #include "k5000/kaa/Bank.h"
 #include "k5000/library/DiskImage.h"
 #include "k5000/library/Exporter.h"
+#include "k5000/library/Importer.h"
 
 #include <filesystem>
 #include <fstream>
@@ -279,6 +281,39 @@ int commandImageCreate(const std::vector<std::string>& args) {
     return 0;
 }
 
+int commandKa1Rename(const std::vector<std::string>& args) {
+    // args: --experimental <in.KA1> <new.KA1> <name>
+    if (args.size() != 4 || args[0] != "--experimental") {
+        std::cerr << "ka1-rename writes a renamed KA1, which is Experimental (decision Q4).\n"
+                     "Run it as: k5000cli ka1-rename --experimental <in.KA1> <new.KA1> <name>\n";
+        return 2;
+    }
+    const std::filesystem::path source(args[1]);
+    const std::filesystem::path target(args[2]);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(source, ec)) {
+        std::cerr << source.string() << ": not a file\n";
+        return 1;
+    }
+    const k5000::library::ImportResult imported = k5000::library::importPaths({source});
+    if (imported.presets.size() != 1 || imported.presets.front().sourceSlot.has_value()) {
+        std::cerr << source.filename().string()
+                  << ": not a single KA1 patch (to rename a bank slot, extract it first)\n";
+        return 1;
+    }
+    const k5000::library::Preset& preset = imported.presets.front();
+    const auto written = k5000::library::exportRenamedKa1(preset, args[3], target);
+    if (!written.ok()) {
+        std::cerr << "not written (" << k5000::library::toString(written.outcome) << "): " << written.message
+                  << '\n';
+        return 1;
+    }
+    std::cout << "wrote " << target.string() << ": \"" << preset.single.trimmedName() << "\" -> \"" << args[3]
+              << "\" (" << written.message
+              << "; KA1 writing: " << k5000::toString(k5000::ka1::support().writing) << ")\n";
+    return 0;
+}
+
 int usage() {
     std::cerr << "k5000cli - K5000 Librarian diagnostic tool\n\n"
                  "  k5000cli formats\n"
@@ -286,7 +321,8 @@ int usage() {
                  "  k5000cli extract <file.KAA> <output-directory>\n"
                  "  k5000cli img <file.IMG>\n"
                  "  k5000cli img-extract <file.IMG> <output-directory>\n"
-                 "  k5000cli img-create --experimental <new.IMG> <file>...\n\n"
+                 "  k5000cli img-create --experimental <new.IMG> <file>...\n"
+                 "  k5000cli ka1-rename --experimental <in.KA1> <new.KA1> <name>\n\n"
                  "Input files are never modified. Extraction never overwrites.\n";
     return 2;
 }
@@ -308,6 +344,9 @@ int main(int argc, char** argv) {
     }
     if (args[0] == "img-create") {
         return commandImageCreate(std::vector<std::string>(args.begin() + 1, args.end()));
+    }
+    if (args[0] == "ka1-rename") {
+        return commandKa1Rename(std::vector<std::string>(args.begin() + 1, args.end()));
     }
     if (args[0] == "img-extract" && args.size() == 3) {
         return commandImageExtract(std::filesystem::path(args[1]), std::filesystem::path(args[2]));

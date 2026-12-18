@@ -78,8 +78,12 @@ const FormatSupport& support() noexcept {
         "the private corpus (937/937 patch checksums) and asserted by the "
         "corpus-gated golden tests in tests/golden. Those tests skip where no "
         "corpus is configured, so public CI does not re-establish this level.",
-        VerificationLevel::Unsupported,
-        "No serializer exists. Byte-exact copy only.",
+        VerificationLevel::Experimental,
+        "Name-only rename (k5000/ka1/Writer.h): the 8-byte name and the "
+        "recomputed patch checksum change, every other byte is copied and "
+        "checked. Unit-tested on synthetic patches; the corpus round-trip in "
+        "tests/golden has not yet been run and reported, and nothing is "
+        "hardware-tested. Off unless the user enables it.",
         VerificationLevel::Unsupported,
         "No conversion implemented."};
     return descriptor;
