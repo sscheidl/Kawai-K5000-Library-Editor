@@ -174,6 +174,7 @@ private Q_SLOTS:
     void capacityWarningAppearsOverBudget();
     void exportWritesExactBytesAndNeverOverwrites();
     void projectSavesAndReopensTheSession();
+    void banksEAndFNeedTheMe1AndSurviveAProject();
     void unsavedChangesAreOfferedBeforeTheyAreLost();
     void undoBackToTheSavedPointIsUnmodified();
     void missingSourcesOpenAsPlaceholders();
@@ -1007,6 +1008,56 @@ struct ScriptedPrompts {
 };
 
 } // namespace
+
+void GuiTest::banksEAndFNeedTheMe1AndSurviveAProject() {
+    Session s(false);
+    s.window.controller().importBlocking(s.corpus.inputs());
+    s.window.setBankLayout(BankLayout::Single);
+    QVERIFY(!s.window.me1Enabled());
+    QVERIFY(!s.window.addToBankEAction->isVisible());
+    s.window.showBank(BankId::E); // not available: falls back to A
+    QVERIFY(s.window.bankPanel(BankId::A)->isVisible());
+    QVERIFY(!s.window.bankPanel(BankId::E)->isVisible());
+
+    s.window.me1Action->trigger();
+    QVERIFY(s.window.me1Enabled());
+    selectLibraryRows(s.window.libraryPanel(), {"Bass"});
+    QVERIFY(s.window.addToBankEAction->isEnabled());
+    s.window.addToBankEAction->trigger();
+    QCOMPARE(nameAt(s.window, BankId::E, 0), QStringLiteral("Bass"));
+    s.window.showBank(BankId::E);
+    QVERIFY(s.window.bankPanel(BankId::E)->isVisible());
+    QVERIFY(!s.window.bankPanel(BankId::A)->isVisible());
+
+    // Dual layout shows the pair the bank belongs to.
+    s.window.setBankLayout(BankLayout::Dual);
+    QVERIFY(s.window.bankPanel(BankId::E)->isVisible());
+    QVERIFY(s.window.bankPanel(BankId::F)->isVisible());
+    QVERIFY(!s.window.bankPanel(BankId::A)->isVisible());
+
+    // E and F cannot be hidden while they hold a preset.
+    s.window.me1Action->trigger();
+    QVERIFY(s.window.me1Enabled());
+
+    // A saved project reopens with the ME-1 banks on and the preset in E.
+    ScriptedPrompts prompts;
+    prompts.attach(s.window);
+    const QString file = qpath(s.corpus.dir.path() / "me1.k5kproj");
+    QVERIFY(s.window.saveProjectTo(file));
+    MainWindow other;
+    ScriptedPrompts otherPrompts;
+    otherPrompts.attach(other);
+    QVERIFY(other.openProjectFile(file));
+    QVERIFY(other.me1Enabled());
+    QCOMPARE(nameAt(other, BankId::E, 0), QStringLiteral("Bass"));
+
+    // Emptied, the banks can be switched off again.
+    selectSlots(s.window.bankPanel(BankId::E), {0});
+    s.window.clearAction->trigger();
+    s.window.me1Action->trigger();
+    QVERIFY(!s.window.me1Enabled());
+    QVERIFY(!s.window.bankPanel(BankId::E)->isVisible());
+}
 
 void GuiTest::projectSavesAndReopensTheSession() {
     Session s;

@@ -60,7 +60,36 @@ private:
 };
 
 char bankLetter(BankId bank) noexcept {
-    return bank == BankId::A ? 'A' : 'D';
+    switch (bank) {
+    case BankId::A:
+        return 'A';
+    case BankId::D:
+        return 'D';
+    case BankId::E:
+        return 'E';
+    case BankId::F:
+        return 'F';
+    }
+    return '?';
+}
+
+std::optional<BankId> bankFromLetter(char letter) noexcept {
+    switch (letter) {
+    case 'A':
+    case 'a':
+        return BankId::A;
+    case 'D':
+    case 'd':
+        return BankId::D;
+    case 'E':
+    case 'e':
+        return BankId::E;
+    case 'F':
+    case 'f':
+        return BankId::F;
+    default:
+        return std::nullopt;
+    }
 }
 
 std::string SlotRef::label() const {

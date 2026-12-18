@@ -166,13 +166,15 @@ std::string serializeProject(const ProjectData& data) {
     root["library"] = std::move(entries);
 
     json banks = json::object();
+    // A and D are always written, so a project from this version still reads
+    // the same in one that knows only those two; E and F only when used.
     banks["A"] = json::array();
     banks["D"] = json::array();
     for (const auto& [ref, entryIndex] : data.slots) {
         json item = json::object();
         item["slot"] = ref.slot;
         item["preset"] = entryIndex;
-        banks[ref.bank == BankId::A ? "A" : "D"].push_back(std::move(item));
+        banks[std::string(1, bankLetter(ref.bank))].push_back(std::move(item));
     }
     root["banks"] = std::move(banks);
 
@@ -287,13 +289,15 @@ ParsedProject parseProject(std::string_view text) {
     }
     std::set<SlotRef> used;
     for (const auto& [key, bank] : root["banks"].items()) {
-        if (key != "A" && key != "D") {
+        const std::optional<BankId> parsed =
+            key.size() == 1 && key[0] >= 'A' && key[0] <= 'Z' ? bankFromLetter(key[0]) : std::nullopt;
+        if (!parsed) {
             return refuse("the project file names an unknown bank \"" + key + "\"");
         }
         if (!bank.is_array()) {
             return refuse("bank " + key + " is not a list");
         }
-        const BankId id = key == "A" ? BankId::A : BankId::D;
+        const BankId id = *parsed;
         for (const json& item : bank) {
             if (!item.is_object() || !item.contains("slot") || !isInteger(item["slot"]) ||
                 !item.contains("preset") || !isInteger(item["preset"])) {

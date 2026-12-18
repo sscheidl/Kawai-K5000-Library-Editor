@@ -5,6 +5,7 @@
 
 #include <QMainWindow>
 
+#include <array>
 #include <functional>
 #include <optional>
 
@@ -30,12 +31,15 @@ public:
     [[nodiscard]] AppController& controller() noexcept { return controller_; }
     [[nodiscard]] LibraryPanel* libraryPanel() const noexcept { return library_; }
     [[nodiscard]] BankPanel* bankPanel(library::BankId bank) const noexcept {
-        return bank == library::BankId::A ? bankA_ : bankD_;
+        return banks_[static_cast<std::size_t>(bank)];
     }
+    /// Whether the user said an ME-1 is installed, which adds banks E and F.
+    [[nodiscard]] bool me1Enabled() const noexcept { return me1_; }
+    void setMe1Enabled(bool enabled);
     [[nodiscard]] InspectorPanel* inspector() const noexcept { return inspector_; }
 
     void setBankLayout(BankLayout layout);
-    /// True when Bank A and Bank D are shown side by side.
+    /// True when two banks (A and D, or E and F) are shown side by side.
     [[nodiscard]] bool dualBankShown() const noexcept { return dualShown_; }
     void setDensity(Density density);
     [[nodiscard]] Density density() const noexcept { return density_; }
@@ -60,6 +64,9 @@ public:
     QAction* renameAction = nullptr;
     QAction* addToBankAAction = nullptr;
     QAction* addToBankDAction = nullptr;
+    QAction* addToBankEAction = nullptr;
+    QAction* addToBankFAction = nullptr;
+    QAction* me1Action = nullptr;
     QAction* sortBankAction = nullptr;
     QAction* compactBankAction = nullptr;
     QAction* findAction = nullptr;
@@ -145,7 +152,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    enum class Pane { Library, BankA, BankD };
+    enum class Pane { Library, Bank };
 
     void createActions();
     void createMenus();
@@ -192,16 +199,16 @@ private:
     QList<QPushButton*> navTabs_;
     Destination destination_ = Destination::Singles;
     LibraryPanel* library_ = nullptr;
-    BankPanel* bankA_ = nullptr;
-    BankPanel* bankD_ = nullptr;
+    std::array<BankPanel*, library::kBankCount> banks_{};
     InspectorPanel* inspector_ = nullptr;
-    QPushButton* switchA_ = nullptr;
-    QPushButton* switchD_ = nullptr;
+    std::array<QPushButton*, library::kBankCount> switches_{};
     QWidget* bankSwitch_ = nullptr;
     QProgressBar* progress_ = nullptr;
     QPushButton* cancelImport_ = nullptr;
 
     Pane activePane_ = Pane::Library;
+    library::BankId activeBank_ = library::BankId::A; ///< meaningful while activePane_ is Bank
+    bool me1_ = false;
     library::BankId shownBank_ = library::BankId::A;
     BankLayout bankLayout_ = BankLayout::Automatic;
     bool dualShown_ = false;

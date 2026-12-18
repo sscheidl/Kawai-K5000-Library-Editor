@@ -39,35 +39,34 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setMinimumSize(980, 600);
 
     library_ = new LibraryPanel(controller_, this);
-    bankA_ = new BankPanel(controller_, BankId::A, this);
-    bankD_ = new BankPanel(controller_, BankId::D, this);
+    for (const BankId bank : kAllBanks) {
+        banks_[static_cast<std::size_t>(bank)] = new BankPanel(controller_, bank, this);
+    }
     inspector_ = new InspectorPanel(this);
 
-    // A / D switch for the single-bank layout. Hovering a drag over a button
-    // brings that bank forward, so a cross-bank drag needs no mode change.
-    switchA_ = new QPushButton(tr("Bank A"), this);
-    switchD_ = new QPushButton(tr("Bank D"), this);
-    for (QPushButton* button : {switchA_, switchD_}) {
-        button->setObjectName(QStringLiteral("bankSwitch"));
-        button->setCheckable(true);
-        button->setAcceptDrops(true);
-        button->installEventFilter(this);
-    }
-    connect(switchA_, &QPushButton::clicked, this, [this] { showBank(BankId::A); });
-    connect(switchD_, &QPushButton::clicked, this, [this] { showBank(BankId::D); });
-
+    // Bank switch. Hovering a drag over a button brings that bank forward, so
+    // a cross-bank drag needs no mode change. E and F appear only with an ME-1.
     bankSwitch_ = new QWidget(this);
     auto* switchLayout = new QHBoxLayout(bankSwitch_);
     switchLayout->setContentsMargins(0, 0, 0, 0);
     switchLayout->setSpacing(5);
-    switchLayout->addWidget(switchA_);
-    switchLayout->addWidget(switchD_);
+    for (const BankId bank : kAllBanks) {
+        auto* button = new QPushButton(tr("Bank %1").arg(QLatin1Char(bankLetter(bank))), this);
+        button->setObjectName(QStringLiteral("bankSwitch"));
+        button->setCheckable(true);
+        button->setAcceptDrops(true);
+        button->installEventFilter(this);
+        connect(button, &QPushButton::clicked, this, [this, bank] { showBank(bank); });
+        switches_[static_cast<std::size_t>(bank)] = button;
+        switchLayout->addWidget(button);
+    }
     switchLayout->addStretch(1);
 
     auto* banks = new QSplitter(Qt::Horizontal, this);
     banks->setChildrenCollapsible(false);
-    banks->addWidget(bankA_);
-    banks->addWidget(bankD_);
+    for (BankPanel* panel : banks_) {
+        banks->addWidget(panel);
+    }
 
     auto* center = new QWidget(this);
     auto* centerLayout = new QVBoxLayout(center);
@@ -341,6 +340,13 @@ void MainWindow::createActions() {
 
     addToBankAAction = make(tr("Add to Bank &A"), {}, [this] { addSelectionToBank(BankId::A); });
     addToBankDAction = make(tr("Add to Bank &D"), {}, [this] { addSelectionToBank(BankId::D); });
+    addToBankEAction = make(tr("Add to Bank &E"), {}, [this] { addSelectionToBank(BankId::E); });
+    addToBankFAction = make(tr("Add to Bank &F"), {}, [this] { addSelectionToBank(BankId::F); });
+    me1Action = make(tr("ME-1 Memory Expansion Installed (Banks E/F)"), {},
+                     [this] { setMe1Enabled(me1Action->isChecked()); });
+    me1Action->setCheckable(true);
+    me1Action->setToolTip(tr("Shows banks E and F. Only a K5000 with the ME-1 expansion has them; this "
+                             "application cannot detect it."));
     sortBankAction = make(tr("&Sort Slots by Name..."), {}, [this] { sortFocusedBank(); });
     compactBankAction = make(tr("Close &Gaps"), {}, [this] { controller_.compactBank(focusedBank()); });
 
@@ -505,6 +511,10 @@ void MainWindow::createMenus() {
     QMenu* bank = menuBar()->addMenu(tr("&Bank"));
     bank->addAction(addToBankAAction);
     bank->addAction(addToBankDAction);
+    bank->addAction(addToBankEAction);
+    bank->addAction(addToBankFAction);
+    bank->addSeparator();
+    bank->addAction(me1Action);
     bank->addSeparator();
     bank->addAction(sortBankAction);
     bank->addAction(compactBankAction);
@@ -578,7 +588,10 @@ void MainWindow::connectViews() {
 
     connect(library_->view(), &LibraryView::pathsDropped, &controller_, &AppController::startImport);
 
-    QAbstractItemView* const views[] = {library_->view(), bankA_->view(), bankD_->view()};
+    std::vector<QAbstractItemView*> views{library_->view()};
+    for (BankPanel* panel : banks_) {
+        views.push_back(panel->view());
+    }
     for (QAbstractItemView* view : views) {
         view->installEventFilter(this);
         connect(view->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
@@ -590,7 +603,7 @@ void MainWindow::connectViews() {
         connect(view, &QWidget::customContextMenuRequested, this,
                 [this, view](const QPoint& position) { showContextMenu(view, position); });
     }
-    for (BankPanel* panel : {bankA_, bankD_}) {
+    for (BankPanel* panel : banks_) {
         connect(panel->view(), &BankView::densityStepRequested, this, [this](int step) {
             const int next = std::clamp(static_cast<int>(density_) + step, 0, 2);
             setDensity(static_cast<Density>(next));
@@ -602,13 +615,20 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (event->type() == QEvent::FocusIn) {
         if (watched == library_->view()) {
             setActivePane(Pane::Library);
-        } else if (watched == bankA_->view()) {
-            setActivePane(Pane::BankA);
-        } else if (watched == bankD_->view()) {
-            setActivePane(Pane::BankD);
+        } else {
+            for (BankPanel* panel : banks_) {
+                if (watched == panel->view()) {
+                    activeBank_ = panel->bank();
+                    activePane_ = Pane::Library; // force the refresh below
+                    setActivePane(Pane::Bank);
+                }
+            }
         }
-    } else if (event->type() == QEvent::DragEnter && (watched == switchA_ || watched == switchD_)) {
-        showBank(watched == switchA_ ? BankId::A : BankId::D);
+    } else if (event->type() == QEvent::DragEnter &&
+               std::find(switches_.begin(), switches_.end(), watched) != switches_.end()) {
+        const auto index = static_cast<std::size_t>(std::find(switches_.begin(), switches_.end(), watched) -
+                                                    switches_.begin());
+        showBank(kAllBanks[index]);
         event->ignore();
         return true;
     } else if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
@@ -634,8 +654,9 @@ void MainWindow::setBankLayout(BankLayout layout) {
 
 void MainWindow::setDensity(Density density) {
     density_ = density;
-    bankA_->view()->setDensity(density);
-    bankD_->view()->setDensity(density);
+    for (BankPanel* panel : banks_) {
+        panel->view()->setDensity(density);
+    }
     if (const auto* group = findChild<QActionGroup*>(QStringLiteral("densityGroup"))) {
         for (QAction* action : group->actions()) {
             action->setChecked(action->data().toInt() == static_cast<int>(density));
@@ -660,17 +681,48 @@ void MainWindow::updateBankLayout() {
         break;
     }
     dualShown_ = dual;
-    bankSwitch_->setVisible(!dual);
-    bankA_->setVisible(dual || shownBank_ == BankId::A);
-    bankD_->setVisible(dual || shownBank_ == BankId::D);
+    // The switch is needed in the single layout, and with an ME-1 also in the
+    // dual one, which shows a pair: A with D, or E with F.
+    bankSwitch_->setVisible(!dual || me1_);
+    const bool upperPair = needsMe1(shownBank_);
+    for (const BankId bank : kAllBanks) {
+        const bool available = me1_ || !needsMe1(bank);
+        const bool shown = available && (dual ? needsMe1(bank) == upperPair : bank == shownBank_);
+        banks_[static_cast<std::size_t>(bank)]->setVisible(shown);
+        switches_[static_cast<std::size_t>(bank)]->setVisible(available);
+    }
 }
 
 void MainWindow::showBank(BankId bank) {
+    if (needsMe1(bank) && !me1_) {
+        bank = BankId::A;
+    }
     shownBank_ = bank;
-    switchA_->setChecked(bank == BankId::A);
-    switchD_->setChecked(bank == BankId::D);
+    for (const BankId b : kAllBanks) {
+        switches_[static_cast<std::size_t>(b)]->setChecked(b == bank);
+    }
     updateBankLayout();
     updateActions();
+}
+
+void MainWindow::setMe1Enabled(bool enabled) {
+    if (!enabled) {
+        // Hiding E and F would hide presets placed there; they stay until the
+        // banks are emptied.
+        for (const BankId bank : {BankId::E, BankId::F}) {
+            if (controller_.workspace().occupiedCount(bank) > 0) {
+                enabled = true;
+                statusBar()->showMessage(
+                    tr("Banks E and F stay visible while they hold presets. Clear them first."));
+            }
+        }
+    }
+    me1_ = enabled;
+    me1Action->setChecked(enabled);
+    if (!enabled && activePane_ == Pane::Bank && needsMe1(activeBank_)) {
+        setActivePane(Pane::Library);
+    }
+    showBank(needsMe1(shownBank_) && !enabled ? BankId::A : shownBank_);
 }
 
 void MainWindow::setActivePane(Pane pane) {
@@ -682,15 +734,7 @@ void MainWindow::setActivePane(Pane pane) {
 }
 
 BankPanel* MainWindow::activeBankPanel() const {
-    switch (activePane_) {
-    case Pane::BankA:
-        return bankA_;
-    case Pane::BankD:
-        return bankD_;
-    case Pane::Library:
-        break;
-    }
-    return nullptr;
+    return activePane_ == Pane::Bank ? banks_[static_cast<std::size_t>(activeBank_)] : nullptr;
 }
 
 BankId MainWindow::focusedBank() const {
@@ -753,6 +797,10 @@ void MainWindow::updateActions() {
     enablePresetRenamingAction->setChecked(renamingOn);
     addToBankAAction->setEnabled(usableInLibrary);
     addToBankDAction->setEnabled(usableInLibrary);
+    addToBankEAction->setEnabled(usableInLibrary && me1_);
+    addToBankFAction->setEnabled(usableInLibrary && me1_);
+    addToBankEAction->setVisible(me1_);
+    addToBankFAction->setVisible(me1_);
 
     const BankId bank = focusedBank();
     const QChar letter = QLatin1Char(bankLetter(bank));
@@ -812,6 +860,10 @@ void MainWindow::showContextMenu(QWidget* view, const QPoint& position) {
     if (view == library_->view()) {
         menu.addAction(addToBankAAction);
         menu.addAction(addToBankDAction);
+        if (me1_) {
+            menu.addAction(addToBankEAction);
+            menu.addAction(addToBankFAction);
+        }
         menu.addSeparator();
         menu.addAction(copyAction);
         menu.addAction(exportAction);
@@ -1130,7 +1182,8 @@ library::ViewSettings MainWindow::viewSettings() const {
     static const char* const layouts[] = {"automatic", "dual", "single"};
     return {{"density", densities[static_cast<int>(density_)]},
             {"bankLayout", layouts[static_cast<int>(bankLayout_)]},
-            {"shownBank", shownBank_ == BankId::A ? "A" : "D"}};
+            {"shownBank", std::string(1, bankLetter(shownBank_))},
+            {"me1", me1_ ? "installed" : "absent"}};
 }
 
 void MainWindow::applyViewSettings(const library::ViewSettings& view) {
@@ -1155,9 +1208,18 @@ void MainWindow::applyViewSettings(const library::ViewSettings& view) {
     } else if (layout == "single") {
         setBankLayout(BankLayout::Single);
     }
+    // A project with presets in E or F turns the ME-1 banks on, whatever it
+    // says: hiding placed presets would lose them from view.
+    bool me1 = value("me1") == "installed";
+    for (const BankId b : {BankId::E, BankId::F}) {
+        me1 = me1 || controller_.workspace().occupiedCount(b) > 0;
+    }
+    setMe1Enabled(me1);
     const std::string bank = value("shownBank");
-    if (bank == "A" || bank == "D") {
-        showBank(bank == "A" ? BankId::A : BankId::D);
+    if (bank.size() == 1) {
+        if (const auto id = bankFromLetter(bank[0])) {
+            showBank(*id);
+        }
     }
 }
 

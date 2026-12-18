@@ -77,8 +77,8 @@ std::vector<SlotRef> decodeSlots(const QByteArray& data, quint64 instance) {
         quint8 bank = 0;
         qint32 slot = 0;
         stream >> bank >> slot;
-        const SlotRef ref{bank == 0 ? BankId::A : BankId::D, slot};
-        if (stream.status() != QDataStream::Ok || bank > 1 || !ref.valid()) {
+        const SlotRef ref{static_cast<BankId>(bank < kBankCount ? bank : 0), slot};
+        if (stream.status() != QDataStream::Ok || bank >= kBankCount || !ref.valid()) {
             return {};
         }
         slots.push_back(ref);
