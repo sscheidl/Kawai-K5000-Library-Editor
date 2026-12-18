@@ -89,16 +89,33 @@ Multi SysEx have not been examined. No MIDI port is ever opened.
 **No Multi (KC1/KCA), no arpeggio data (KRA).** Such files are named in the
 Import Report as "not read by this version" and otherwise left alone.
 
-**Disk images can be read, not written (stage E3a).** A 1.44 MB FAT12 `.IMG`
-opens read-only on the Disk Images page: files, sizes, clusters,
-fragmentation, free space, and every inconsistency. Selected files or all of
-them can be copied out byte for byte into new files. Not yet possible:
-creating, editing or saving an image, Deep Extract (KAA inside an image
-straight into the Library - extract the KAA, then import it), and building an
-image from the workspace. Other floppy formats (720 KB, HFE) are not read; an
-image whose boot sector describes another layout is reported and not
-traversed. The reader is `Experimental`: it has not yet met the 15 corpus
-images, and nothing has been tried on a Gotek.
+**Disk images (stages E3a, E3b).** A 1.44 MB FAT12 `.IMG` opens on the Disk
+Images page with its files, sizes, clusters, fragmentation, free space and
+every inconsistency; files can be copied out byte for byte. A new empty image
+can be created, and an opened image edited - add, replace, rename, remove
+files - and saved **as a new file**. Limits, all deliberate:
+
+- **Writing images is `Experimental` and off by default** (decision Q4). It is
+  switched on per session with *Disk → Enable Experimental Image Writing*;
+  every start begins with it off. Built images pass `fsck.fat` and read back
+  byte for byte through mtools in the tests, but **nothing has been tried on a
+  Gotek or a K5000**. Keep the original images.
+- **The opened image is never written to**, and Save Image As never replaces
+  any existing file. To update a disk image, save a new one and swap it in.
+- **An image is rebuilt, not patched.** Files are packed contiguously in
+  directory order; the boot sector, volume label, names, attributes and
+  timestamps of files are kept. Deleted entries and lost clusters disappear.
+  Two saves of the same content give identical bytes.
+- **Only clean, flat images can be edited.** An image with any reported
+  problem, a subdirectory, long file names or no boot signature stays
+  read-only (reading and extracting still work); the page says why.
+- **Names must be DOS 8.3 names.** A file whose own name is not one is not
+  shortened silently: the user is asked for a name.
+- **No Undo for image edits** - they are in memory until saved, and closing,
+  opening or creating another image asks first.
+- Not yet: Deep Extract (KAA inside an image straight into the Library),
+  building an image directly from the bank workspace (it cannot write a KAA),
+  other floppy formats (720 KB, HFE).
 
 **No banks E/F.** Only the A and D workspaces exist.
 

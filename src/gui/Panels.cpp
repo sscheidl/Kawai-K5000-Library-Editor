@@ -414,10 +414,11 @@ DiskImagePanel::DiskImagePanel(AppController& controller, QWidget* parent)
     diagnostics_->setPlaceholderText(tr("No problems found."));
     diagnostics_->setMaximumHeight(160);
 
-    auto* hint =
-        makeLabel(tr("The image is only read. Files are copied out byte for byte into new files; a file "
-                     "whose cluster chain is inconsistent is not copied."),
-                  "hint", this);
+    auto* hint = makeLabel(
+        tr("Opened images are never changed on disk: edits stay in memory until Save Image As "
+           "writes a new file. Files are copied in and out byte for byte; a file whose cluster chain "
+           "is inconsistent is not copied, and such an image cannot be edited."),
+        "hint", this);
     hint->setWordWrap(true);
 
     auto* layout = new QVBoxLayout(this);
@@ -430,8 +431,47 @@ DiskImagePanel::DiskImagePanel(AppController& controller, QWidget* parent)
     layout->addWidget(diagnostics_);
     layout->addWidget(hint);
 
+    table_->viewport()->setAcceptDrops(true);
+    table_->viewport()->installEventFilter(this);
+
     connect(&controller_, &AppController::diskImageChanged, this, &DiskImagePanel::refresh);
     refresh();
+}
+
+std::vector<std::size_t> DiskImagePanel::selectedIndexes() const {
+    std::vector<std::size_t> indexes;
+    const OpenedImage* opened = controller_.diskImage();
+    if (opened == nullptr) {
+        return indexes;
+    }
+    for (const fat12::FileEntry* file : selectedFiles()) {
+        indexes.push_back(static_cast<std::size_t>(file - opened->image.files.data()));
+    }
+    return indexes;
+}
+
+bool DiskImagePanel::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == table_->viewport()) {
+        if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove) {
+            auto* drag = static_cast<QDragMoveEvent*>(event);
+            if (!localPaths(drag->mimeData()).isEmpty()) {
+                drag->setDropAction(Qt::CopyAction);
+                drag->accept();
+                return true;
+            }
+        } else if (event->type() == QEvent::Drop) {
+            auto* drop = static_cast<QDropEvent*>(event);
+            const QStringList paths = localPaths(drop->mimeData());
+            if (!paths.isEmpty()) {
+                // Copy, never move: the file manager must not delete the originals.
+                drop->setDropAction(Qt::CopyAction);
+                drop->accept();
+                Q_EMIT filesDropped(paths);
+                return true;
+            }
+        }
+    }
+    return QFrame::eventFilter(watched, event);
 }
 
 std::vector<const fat12::FileEntry*> DiskImagePanel::selectedFiles() const {
@@ -460,12 +500,23 @@ void DiskImagePanel::refresh() {
     const OpenedImage* opened = controller_.diskImage();
     if (opened == nullptr) {
         title_->setText(tr("Disk Image"));
-        summary_->setText(tr("No image open. Use Disk \u2192 Open Disk Image (1.44 MB FAT12 .IMG)."));
+        summary_->setText(
+            tr("No image open. Use Disk \u2192 Open Disk Image (1.44 MB FAT12 .IMG), or Disk \u2192 New "
+               "Disk Image."));
         return;
     }
     const fat12::Image& image = opened->image;
     const QLocale locale;
-    title_->setText(toQString(opened->path.filename()));
+    QString title = opened->path.empty() ? tr("Untitled image") : toQString(opened->path.filename());
+    if (controller_.imageModified()) {
+        title += controller_.imageWritingEnabled()
+                     ? tr(" * (unsaved changes - Save Image As writes a new file)")
+                     : tr(" * (unsaved changes - image writing is off: Disk \u2192 Enable Experimental Image "
+                          "Writing)");
+    } else if (!controller_.imageEditable()) {
+        title += tr(" (read-only: %1)").arg(controller_.imageEditBlocker());
+    }
+    title_->setText(title);
     const std::size_t used = image.totalDataBytes() - image.freeBytes();
     summary_->setText(tr("%1  \u00b7  label \"%2\"  \u00b7  %3 used, %4 free of %5 bytes  \u00b7  status %6")
                           .arg(QDir::toNativeSeparators(toQString(opened->path)),

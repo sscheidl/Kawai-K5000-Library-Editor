@@ -6,6 +6,23 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added — stage E3b, creating and editing disk images
+
+- **New Disk Image**, and editing of opened images: Add Files (by menu or by
+  dropping files from the file manager), Replace, Rename, Remove; **Save
+  Image As** writes a new file. The opened image is never written to, and no
+  existing file is ever replaced.
+- **Experimental and off by default** (decision Q4): saving requires *Disk →
+  Enable Experimental Image Writing*, once per session; the level is named in
+  every save message. `k5000cli img-create --experimental`.
+- Images are built from a model, re-read by the reader and compared file by
+  file before anything is written. Edited images keep their boot sector,
+  label, names, attributes and timestamps. Only clean, flat images can be
+  edited; anything else stays read-only with the reason shown.
+- 8.3 names are checked, never shortened silently; the user is asked.
+- Tests check built images with `fsck.fat` (dosfstools) and read them back
+  through mtools, including an image mtools made and this project edited.
+
 ### Added — stage E3a, reading disk images
 
 - **Disk Images page**: open a 1.44 MB FAT12 `.IMG` read-only and see its

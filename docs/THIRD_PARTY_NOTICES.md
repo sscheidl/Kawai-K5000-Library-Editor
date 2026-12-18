@@ -23,6 +23,7 @@ DLLs produced by `windeployqt`; Qt sources are not modified.
 | Qt Test | same as Qt | LGPLv3 / commercial | GUI tests on the offscreen platform. Part of the Qt installation, not a separate download. Test-only. |
 | `jurplel/install-qt-action` | v4 | MIT | CI only: installs Qt on the build runners. |
 | GNU mtools | system package | GPL-3.0 | Test only: an independent FAT implementation that builds reference images for the FAT12 tests. Run as an external program, never linked or distributed. |
+| dosfstools (`fsck.fat`) | system package | GPL-3.0 | Test only: checks images built by this project. Run as an external program, never linked or distributed. |
 
 ## Documentation sources
 

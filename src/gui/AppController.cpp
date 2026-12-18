@@ -2,6 +2,7 @@
 
 #include "Convert.h"
 
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QRandomGenerator>
 #include <QThread>
@@ -466,6 +467,15 @@ bool AppController::openDiskImage(const QString& path) {
     const auto files = std::count_if(image.files.begin(), image.files.end(),
                                      [](const fat12::FileEntry& f) { return !f.directory; });
     const bool clean = image.validationState == ValidationState::Valid;
+    fat12::ModelResult model = editableModel(*opened);
+    if (model.ok) {
+        imageEdit_ = ImageEdit{std::move(model.model), opened->bytes};
+        imageEditBlocker_.clear();
+    } else {
+        imageEdit_.reset();
+        imageEditBlocker_ = toQString(model.message);
+    }
+    imageModified_ = false;
     diskImage_ = std::move(opened);
     Q_EMIT diskImageChanged();
     Q_EMIT statusMessage(tr("Opened disk image %1: %n file(s)%2.", nullptr, static_cast<int>(files))
@@ -478,8 +488,171 @@ bool AppController::openDiskImage(const QString& path) {
 void AppController::closeDiskImage() {
     if (diskImage_) {
         diskImage_.reset();
+        imageEdit_.reset();
+        imageEditBlocker_.clear();
+        imageModified_ = false;
         Q_EMIT diskImageChanged();
     }
+}
+
+std::pair<std::uint16_t, std::uint16_t> AppController::nowForDos() {
+    const QDateTime now = QDateTime::currentDateTime();
+    const auto [date, time] = dosDateTime(now.date().year(), now.date().month(), now.date().day(),
+                                          now.time().hour(), now.time().minute(), now.time().second());
+    return {time, date};
+}
+
+void AppController::showEditedImage() {
+    // What is displayed is always what the model builds - and what Save As
+    // will write.
+    auto shown = std::make_unique<OpenedImage>();
+    shown->path = diskImage_ ? diskImage_->path : std::filesystem::path();
+    shown->bytes = imageEdit_->bytes;
+    fat12::ParseResult parsed = fat12::parse(shown->bytes);
+    shown->image = std::move(parsed.image);
+    shown->usable = parsed.usable;
+    diskImage_ = std::move(shown);
+    Q_EMIT diskImageChanged();
+}
+
+void AppController::newDiskImage() {
+    library::ImageEdit edit;
+    edit.bytes = fat12::build(edit.model).bytes;
+    imageEdit_ = std::move(edit);
+    imageEditBlocker_.clear();
+    diskImage_.reset();
+    showEditedImage();
+    imageModified_ = false;
+    Q_EMIT diskImageChanged();
+    Q_EMIT statusMessage(tr("New empty 1.44 MB disk image. Nothing is written until Save Image As."), false);
+}
+
+bool AppController::addFileToImage(const QString& path, const QString& shortName) {
+    if (!imageEdit_) {
+        Q_EMIT statusMessage(tr("This image cannot be edited: %1.").arg(imageEditBlocker_), true);
+        return false;
+    }
+    std::string why;
+    const auto name = fat12::makeShortName(shortName.toStdString(), why);
+    if (!name) {
+        Q_EMIT statusMessage(tr("Not added: \"%1\" - %2.").arg(shortName, toQString(why)), true);
+        return false;
+    }
+    std::vector<std::uint8_t> data;
+    const EditResult read = readFileForImage(toPath(path), data);
+    if (!read.ok) {
+        Q_EMIT statusMessage(
+            tr("Not added: %1 - %2.").arg(toQString(toPath(path).filename()), toQString(read.message)), true);
+        return false;
+    }
+    const auto [time, date] = nowForDos();
+    const EditResult added = addFile(*imageEdit_, *name, std::move(data), time, date);
+    if (!added.ok) {
+        Q_EMIT statusMessage(tr("Not added: %1.").arg(toQString(added.message)), true);
+        return false;
+    }
+    imageModified_ = true;
+    showEditedImage();
+    Q_EMIT statusMessage(tr("Added %1 to the image (%2). Not saved yet.")
+                             .arg(toQString(fat12::displayShortName(*name)), toQString(added.message)),
+                         false);
+    return true;
+}
+
+bool AppController::replaceImageFile(std::size_t index, const QString& path) {
+    if (!imageEdit_) {
+        return false;
+    }
+    std::vector<std::uint8_t> data;
+    const EditResult read = readFileForImage(toPath(path), data);
+    if (!read.ok) {
+        Q_EMIT statusMessage(tr("Not replaced: %1.").arg(toQString(read.message)), true);
+        return false;
+    }
+    const auto [time, date] = nowForDos();
+    const EditResult replaced = replaceFile(*imageEdit_, index, std::move(data), time, date);
+    if (!replaced.ok) {
+        Q_EMIT statusMessage(tr("Not replaced: %1.").arg(toQString(replaced.message)), true);
+        return false;
+    }
+    imageModified_ = true;
+    showEditedImage();
+    Q_EMIT statusMessage(tr("Replaced the file's contents. Not saved yet."), false);
+    return true;
+}
+
+bool AppController::renameImageFile(std::size_t index, const QString& shortName) {
+    if (!imageEdit_) {
+        return false;
+    }
+    std::string why;
+    const auto name = fat12::makeShortName(shortName.toStdString(), why);
+    if (!name) {
+        Q_EMIT statusMessage(tr("Not renamed: \"%1\" - %2.").arg(shortName, toQString(why)), true);
+        return false;
+    }
+    const EditResult renamed = renameFile(*imageEdit_, index, *name);
+    if (!renamed.ok) {
+        Q_EMIT statusMessage(tr("Not renamed: %1.").arg(toQString(renamed.message)), true);
+        return false;
+    }
+    imageModified_ = true;
+    showEditedImage();
+    return true;
+}
+
+bool AppController::removeImageFiles(const std::vector<std::size_t>& indexes) {
+    if (!imageEdit_) {
+        return false;
+    }
+    const EditResult removed = removeFiles(*imageEdit_, indexes);
+    if (!removed.ok) {
+        Q_EMIT statusMessage(tr("Nothing removed: %1.").arg(toQString(removed.message)), true);
+        return false;
+    }
+    imageModified_ = true;
+    showEditedImage();
+    Q_EMIT statusMessage(
+        tr("%n file(s) removed from the image. Not saved yet.", nullptr, static_cast<int>(indexes.size())),
+        false);
+    return true;
+}
+
+void AppController::setImageWritingEnabled(bool enabled) {
+    imageWritingEnabled_ = enabled;
+    Q_EMIT diskImageChanged();
+}
+
+ExportResult AppController::saveDiskImageAs(const QString& path) {
+    if (!imageWritingEnabled_) {
+        ExportResult refused;
+        refused.outcome = ExportOutcome::NotExportable;
+        refused.message =
+            "writing disk images is experimental and turned off - enable it in the Disk menu first";
+        Q_EMIT statusMessage(tr("Image not saved: %1.").arg(toQString(refused.message)), true);
+        return refused;
+    }
+    if (!imageEdit_) {
+        ExportResult refused;
+        refused.outcome = ExportOutcome::NotExportable;
+        refused.message = imageEditBlocker_.toStdString();
+        return refused;
+    }
+    ExportResult saved = saveImageAs(*imageEdit_, toPath(path));
+    if (saved.ok()) {
+        imageModified_ = false;
+        diskImage_->path = saved.target;
+        Q_EMIT diskImageChanged();
+        // The level is part of the message, as Q4 asks of every write below
+        // GoldenTested.
+        Q_EMIT statusMessage(tr("Saved disk image %1 (%2; image writing: %3).")
+                                 .arg(toQString(saved.target.filename()), toQString(saved.message),
+                                      toQString(k5000::toString(fat12::support().writing))),
+                             false);
+    } else {
+        Q_EMIT statusMessage(tr("Image not saved: %1.").arg(toQString(saved.message)), true);
+    }
+    return saved;
 }
 
 std::vector<ExportResult> AppController::extractFromImage(const std::vector<const fat12::FileEntry*>& files,

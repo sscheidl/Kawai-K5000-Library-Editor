@@ -2,6 +2,8 @@
 
 #include "FileWrite.h"
 
+#include <algorithm>
+
 namespace k5000::library {
 namespace {
 
@@ -162,6 +164,155 @@ std::vector<ExportResult> extractImageFiles(const OpenedImage& opened,
         results.push_back(std::move(written));
     }
     return results;
+}
+
+fat12::ModelResult editableModel(const OpenedImage& opened) {
+    if (!opened.usable) {
+        fat12::ModelResult refused;
+        refused.message =
+            opened.message.empty() ? std::string("the image could not be read") : opened.message;
+        return refused;
+    }
+    fat12::ParseResult parsed;
+    parsed.image = opened.image;
+    parsed.usable = opened.usable;
+    return fat12::modelFromImage(opened.bytes, parsed);
+}
+
+EditResult applyEdit(ImageEdit& edit, const std::function<std::string(fat12::ImageModel&)>& change) {
+    EditResult outcome;
+    fat12::ImageModel next = edit.model;
+    outcome.message = change(next);
+    if (!outcome.message.empty()) {
+        return outcome;
+    }
+    fat12::BuildResult built = fat12::build(next);
+    if (!built.ok) {
+        outcome.message = built.message;
+        return outcome;
+    }
+    edit.model = std::move(next);
+    edit.bytes = std::move(built.bytes);
+    outcome.ok = true;
+    outcome.message = built.message;
+    return outcome;
+}
+
+EditResult readFileForImage(const fs::path& path, std::vector<std::uint8_t>& data) {
+    EditResult outcome;
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec)) {
+        outcome.message = "not a readable file";
+        return outcome;
+    }
+    const auto size = fs::file_size(path, ec);
+    if (ec) {
+        outcome.message = "the file could not be opened";
+        return outcome;
+    }
+    if (size > kMaxImageFileSize) {
+        outcome.message = "the file is " + std::to_string(size) + " bytes, more than a 1.44 MB disk holds";
+        return outcome;
+    }
+    if (!readBack(path, data) || data.size() != size) {
+        outcome.message = "the file could not be read completely";
+        data.clear();
+        return outcome;
+    }
+    outcome.ok = true;
+    return outcome;
+}
+
+EditResult addFile(ImageEdit& edit, const fat12::ShortName& name, std::vector<std::uint8_t> data,
+                   std::uint16_t dosTime, std::uint16_t dosDate) {
+    return applyEdit(edit, [&](fat12::ImageModel& model) -> std::string {
+        for (const fat12::ModelFile& existing : model.files) {
+            if (existing.name == name) {
+                return "the image already has a file named \"" + fat12::displayShortName(name) +
+                       "\" - nothing was replaced; use Replace";
+            }
+        }
+        fat12::ModelFile file;
+        file.name = name;
+        file.data = std::move(data);
+        file.time = dosTime;
+        file.date = dosDate;
+        model.files.push_back(std::move(file));
+        return fat12::checkModel(model);
+    });
+}
+
+EditResult replaceFile(ImageEdit& edit, std::size_t index, std::vector<std::uint8_t> data,
+                       std::uint16_t dosTime, std::uint16_t dosDate) {
+    return applyEdit(edit, [&](fat12::ImageModel& model) -> std::string {
+        if (index >= model.files.size()) {
+            return "no such file";
+        }
+        model.files[index].data = std::move(data);
+        model.files[index].time = dosTime;
+        model.files[index].date = dosDate;
+        return fat12::checkModel(model);
+    });
+}
+
+EditResult renameFile(ImageEdit& edit, std::size_t index, const fat12::ShortName& name) {
+    return applyEdit(edit, [&](fat12::ImageModel& model) -> std::string {
+        if (index >= model.files.size()) {
+            return "no such file";
+        }
+        for (std::size_t i = 0; i < model.files.size(); ++i) {
+            if (i != index && model.files[i].name == name) {
+                return "the image already has a file named \"" + fat12::displayShortName(name) + "\"";
+            }
+        }
+        model.files[index].name = name;
+        return fat12::checkModel(model);
+    });
+}
+
+EditResult removeFiles(ImageEdit& edit, std::vector<std::size_t> indexes) {
+    return applyEdit(edit, [&](fat12::ImageModel& model) -> std::string {
+        std::sort(indexes.begin(), indexes.end());
+        indexes.erase(std::unique(indexes.begin(), indexes.end()), indexes.end());
+        if (indexes.empty() || indexes.back() >= model.files.size()) {
+            return "no such file";
+        }
+        for (auto it = indexes.rbegin(); it != indexes.rend(); ++it) {
+            model.files.erase(model.files.begin() + static_cast<std::ptrdiff_t>(*it));
+        }
+        return {};
+    });
+}
+
+ExportResult saveImageAs(const ImageEdit& edit, const fs::path& target) {
+    std::string ext = target.extension().string();
+    for (char& c : ext) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    if (ext != ".img" && ext != ".ima") {
+        return result(ExportOutcome::NotExportable, target, "a disk image must be saved as .img or .ima");
+    }
+    // Build once more from the model, independently of the cached bytes, and
+    // insist they agree: the file written is exactly the state shown.
+    const fat12::BuildResult built = fat12::build(edit.model);
+    if (!built.ok || built.bytes != edit.bytes) {
+        return result(ExportOutcome::VerificationFailed, target,
+                      built.ok ? "the image on screen and the model disagree - nothing was saved"
+                               : built.message);
+    }
+    return writeNewFileExactly(built.bytes, target);
+}
+
+std::pair<std::uint16_t, std::uint16_t> dosDateTime(int year, int month, int day, int hour, int minute,
+                                                    int second) noexcept {
+    if (year < 1980 || year > 2107) {
+        return {0x0021, 0}; // 1980-01-01 00:00
+    }
+    const auto date = static_cast<std::uint16_t>(((year - 1980) << 9) | (month << 5) | day);
+    const auto time = static_cast<std::uint16_t>((hour << 11) | (minute << 5) | (second / 2));
+    return {date, time};
 }
 
 std::vector<ExportResult> extractAllImageFiles(const OpenedImage& opened, const fs::path& directory) {
