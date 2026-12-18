@@ -2,6 +2,9 @@
 
 #include "Convert.h"
 #include "k5000/ka1/Parser.h"
+#include "k5000/kaa/Writer.h"
+#include "k5000/library/BankExport.h"
+#include "k5000/sysex/K5000.h"
 
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -182,7 +185,21 @@ bool AppController::applyPlan(const Plan& plan) {
     if (!plan.message.empty()) {
         text += QLatin1Char(' ') + toQString(plan.message);
     }
-    Q_EMIT statusMessage(text, !plan.message.empty());
+    // A Multi refers to slots, not to sounds: moving a preset changes what a
+    // Multi section plays. Say so whenever it happens to an open Multi.
+    std::vector<SlotRef> changed;
+    for (const SlotChange& change : plan.changes) {
+        changed.push_back(change.where);
+    }
+    const int affected = sectionsReferring(changed);
+    if (affected > 0) {
+        text += QLatin1Char(' ') +
+                tr("%n Multi section(s) refer to a changed slot - see Multis.", nullptr, affected);
+    }
+    Q_EMIT statusMessage(text, !plan.message.empty() || affected > 0);
+    if (affected > 0) {
+        Q_EMIT multisChanged();
+    }
     return true;
 }
 
@@ -694,6 +711,231 @@ ExportResult AppController::exportToFile(const PresetPtr& preset, const QString&
             : tr("Not exported: %1.").arg(toQString(result.message)),
         !result.ok());
     return result;
+}
+
+void AppController::setBankWritingEnabled(bool enabled) {
+    bankWritingEnabled_ = enabled;
+    Q_EMIT bankWritingChanged();
+}
+
+namespace {
+
+ExportResult refusedWrite(const QString& file, std::string message) {
+    ExportResult r;
+    r.outcome = ExportOutcome::NotExportable;
+    r.target = toPath(file);
+    r.message = std::move(message);
+    return r;
+}
+
+const char* const kBankWritingOff =
+    "writing banks and SysEx is experimental and turned off - enable it in the Bank menu first";
+
+} // namespace
+
+ExportResult AppController::saveBankAsKaa(BankId bank, const QString& file) {
+    ExportResult r = bankWritingEnabled_ ? library::saveBankAsKaa(workspace_, bank, toPath(file))
+                                         : refusedWrite(file, kBankWritingOff);
+    Q_EMIT statusMessage(r.ok() ? tr("Saved Bank %1 as %2 (%3; KAA writing: %4).")
+                                      .arg(QLatin1Char(bankLetter(bank)), toQString(r.target.filename()),
+                                           toQString(r.message),
+                                           toQString(k5000::toString(kaa::support().writing)))
+                                : tr("Bank not saved: %1.").arg(toQString(r.message)),
+                         !r.ok());
+    return r;
+}
+
+ExportResult AppController::saveBankAsSyx(BankId bank, const QString& file) {
+    ExportResult r = bankWritingEnabled_
+                         ? library::saveBankAsSyx(workspace_, bank, sysexChannel_, toPath(file))
+                         : refusedWrite(file, kBankWritingOff);
+    Q_EMIT statusMessage(
+        r.ok() ? tr("Saved Bank %1 as SysEx %2 (%3; unit channel %4; SysEx writing: %5).")
+                     .arg(QLatin1Char(bankLetter(bank)), toQString(r.target.filename()), toQString(r.message))
+                     .arg(sysexChannel_ + 1)
+                     .arg(toQString(k5000::toString(sysex::support().writing)))
+               : tr("Bank not saved: %1.").arg(toQString(r.message)),
+        !r.ok());
+    return r;
+}
+
+ExportResult AppController::exportSlotAsSyx(SlotRef slot, const QString& file) {
+    const PresetPtr& preset = workspace_.at(slot);
+    ExportResult r =
+        !bankWritingEnabled_ ? refusedWrite(file, kBankWritingOff)
+        : !preset            ? refusedWrite(file, "the slot is empty")
+                  : library::exportSyxSingle(*preset, slot.bank, slot.slot, sysexChannel_, toPath(file));
+    Q_EMIT statusMessage(r.ok() ? tr("Exported %1 as SysEx %2 (%3; SysEx writing: %4).")
+                                      .arg(toQString(slot.label()), toQString(r.target.filename()),
+                                           toQString(r.message),
+                                           toQString(k5000::toString(sysex::support().writing)))
+                                : tr("Not exported: %1.").arg(toQString(r.message)),
+                         !r.ok());
+    return r;
+}
+
+bool AppController::newImageFromWorkspace() {
+    if (!bankWritingEnabled_) {
+        Q_EMIT statusMessage(tr("No image built: %1.").arg(QString::fromLatin1(kBankWritingOff)), true);
+        return false;
+    }
+    library::ImageEdit edit;
+    edit.bytes = fat12::build(edit.model).bytes;
+    const auto [time, date] = nowForDos();
+    int banks = 0;
+    for (const BankId bank : kAllBanks) {
+        if (workspace_.occupiedCount(bank) == 0) {
+            continue;
+        }
+        const library::BankContent content = library::bankContent(workspace_, bank);
+        std::vector<kaa::BankEntry> entries;
+        for (const auto& [slot, patch] : content.slots) {
+            entries.push_back({slot, patch});
+        }
+        const kaa::BuildResult built = content.ok ? kaa::buildBank(std::move(entries)) : kaa::BuildResult{};
+        if (!built.ok) {
+            Q_EMIT statusMessage(tr("No image built: Bank %1 - %2.")
+                                     .arg(QLatin1Char(bankLetter(bank)),
+                                          toQString(content.ok ? built.message : content.message)),
+                                 true);
+            return false;
+        }
+        std::string why;
+        const auto name = fat12::makeShortName(std::string("BANK") + bankLetter(bank) + ".KAA", why);
+        const EditResult added = addFile(edit, *name, built.bytes, time, date);
+        if (!added.ok) {
+            Q_EMIT statusMessage(tr("No image built: %1.").arg(toQString(added.message)), true);
+            return false;
+        }
+        ++banks;
+    }
+    if (banks == 0) {
+        Q_EMIT statusMessage(tr("No image built: every workspace bank is empty."), true);
+        return false;
+    }
+    imageEdit_ = std::move(edit);
+    imageEditBlocker_.clear();
+    imageEditNotice_.clear();
+    diskImage_.reset();
+    showEditedImage();
+    imageModified_ = true;
+    Q_EMIT diskImageChanged();
+    Q_EMIT statusMessage(
+        tr("New disk image with %n bank(s) from the workspace. Nothing is written until Save "
+           "Image As.",
+           nullptr, banks),
+        false);
+    return true;
+}
+
+bool AppController::openMultiFile(const QString& path) {
+    const auto file = toPath(path);
+    std::vector<std::uint8_t> bytes;
+    const EditResult read = readFileForImage(file, bytes); // bounded read of a whole small file
+    if (!read.ok) {
+        Q_EMIT statusMessage(tr("Multis not opened: %1.").arg(toQString(read.message)), true);
+        return false;
+    }
+    MultiFile loaded;
+    loaded.path = file;
+    std::string ext = file.extension().string();
+    for (char& c : ext) {
+        c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c);
+    }
+    if (ext == ".SYX") {
+        for (const sysex::Frame& frame : sysex::splitFrames(bytes, bytes.size() + 2).frames) {
+            const sysex::DecodedMultis decoded = sysex::decodeMultis(frame);
+            for (const sysex::DumpMulti& m : decoded.multis) {
+                loaded.multis.push_back(m.multi);
+                loaded.numbers.push_back(m.number);
+            }
+        }
+    } else if (bytes.size() == kc1::kBankSize) {
+        const kc1::MultiBank bank = kc1::parseMultiBank(bytes);
+        for (std::size_t i = 0; i < bank.multis.size(); ++i) {
+            loaded.multis.push_back(bank.multis[i]);
+            loaded.numbers.push_back(static_cast<int>(i));
+        }
+    } else if (bytes.size() == kc1::kMultiSize) {
+        loaded.multis.push_back(kc1::parseMulti(bytes));
+        loaded.numbers.push_back(0);
+    }
+    if (loaded.multis.empty()) {
+        Q_EMIT statusMessage(tr("%1 holds no Multi this version can read.").arg(toQString(file.filename())),
+                             true);
+        return false;
+    }
+    loaded.message = tr("%n Multi(s); Multi reading: %1", nullptr, static_cast<int>(loaded.multis.size()))
+                         .arg(toQString(k5000::toString(kc1::support().parsing)));
+    multiFiles_.push_back(std::move(loaded));
+    Q_EMIT multisChanged();
+    return true;
+}
+
+void AppController::closeMultiFiles() {
+    multiFiles_.clear();
+    Q_EMIT multisChanged();
+}
+
+QString AppController::sectionTarget(const kc1::Section& section, bool* problem) const {
+    const kc1::InstrumentRef& ref = section.instrument;
+    const QString label = toQString(ref.label());
+    const auto set = [problem](bool value) {
+        if (problem != nullptr) {
+            *problem = value;
+        }
+    };
+    std::optional<BankId> bank;
+    switch (ref.bank) {
+    case kc1::InstrumentBank::A:
+        bank = BankId::A;
+        break;
+    case kc1::InstrumentBank::D:
+        bank = BankId::D;
+        break;
+    case kc1::InstrumentBank::E:
+        bank = BankId::E;
+        break;
+    case kc1::InstrumentBank::F:
+        bank = BankId::F;
+        break;
+    case kc1::InstrumentBank::GM:
+    case kc1::InstrumentBank::B:
+        set(false);
+        return tr("%1 - ROM bank, not in the workspace").arg(label);
+    case kc1::InstrumentBank::OutOfRange:
+        set(true);
+        return tr("%1 - not a valid instrument number").arg(label);
+    }
+    const PresetPtr& preset = workspace_.at({*bank, ref.slot});
+    if (!preset) {
+        set(true);
+        return tr("%1 - empty in the workspace").arg(label);
+    }
+    set(false);
+    return QStringLiteral("%1 %2").arg(label, toQString(preset->single.trimmedName()));
+}
+
+int AppController::sectionsReferring(const std::vector<SlotRef>& slots) const {
+    int count = 0;
+    for (const MultiFile& file : multiFiles_) {
+        for (const kc1::Multi& multi : file.multis) {
+            for (const kc1::Section& section : multi.sections) {
+                for (const SlotRef& slot : slots) {
+                    const auto number =
+                        kc1::encodeInstrument(slot.bank == BankId::A   ? kc1::InstrumentBank::A
+                                              : slot.bank == BankId::D ? kc1::InstrumentBank::D
+                                              : slot.bank == BankId::E ? kc1::InstrumentBank::E
+                                                                       : kc1::InstrumentBank::F,
+                                              slot.slot);
+                    if (number && *number == section.instrument.number) {
+                        ++count;
+                    }
+                }
+            }
+        }
+    }
+    return count;
 }
 
 void AppController::setPresetRenamingEnabled(bool enabled) {

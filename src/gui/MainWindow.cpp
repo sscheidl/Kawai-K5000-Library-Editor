@@ -96,9 +96,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     auto* bodyLayout = new QVBoxLayout(body);
     bodyLayout->setContentsMargins(10, 10, 10, 10);
     diskPanel_ = new DiskImagePanel(controller_, body);
+    multisPanel_ = new MultisPanel(controller_, body);
     stack_ = new QStackedWidget(body);
-    stack_->addWidget(splitter);   // Destination::Singles
-    stack_->addWidget(diskPanel_); // Destination::DiskImages
+    stack_->addWidget(splitter);     // Destination::Singles
+    stack_->addWidget(diskPanel_);   // Destination::DiskImages
+    stack_->addWidget(multisPanel_); // Destination::Multis
     bodyLayout->addWidget(stack_);
     pageLayout->addWidget(body, 1);
     setCentralWidget(page);
@@ -165,6 +167,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     };
     connect(&controller_, &AppController::diskImageChanged, this, &MainWindow::updateActions);
     connect(&controller_, &AppController::presetRenamingChanged, this, &MainWindow::updateActions);
+    connect(&controller_, &AppController::bankWritingChanged, this, &MainWindow::updateActions);
+    connect(&controller_, &AppController::multisChanged, this, &MainWindow::updateActions);
     connect(diskPanel_, &DiskImagePanel::filesDropped, this, [this](const QStringList& paths) {
         if (controller_.imageEditable()) {
             addFilesToImage(paths);
@@ -203,6 +207,29 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         return dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty()
                    ? dialog.selectedFiles().first()
                    : QString();
+    };
+    newFilePrompt = [this](const QString& title, const QString& suggestion, const QString& filter,
+                           const QString& suffix) {
+        QFileDialog dialog(this, title, {}, filter);
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setDefaultSuffix(suffix);
+        dialog.selectFile(suggestion);
+        dialog.setOption(QFileDialog::DontConfirmOverwrite, true); // an existing file is refused anyway
+        return dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty()
+                   ? dialog.selectedFiles().first()
+                   : QString();
+    };
+    channelPrompt = [this](int current) -> std::optional<int> {
+        bool ok = false;
+        const int channel =
+            QInputDialog::getInt(this, tr("SysEx Unit Channel"),
+                                 tr("The K5000's unit (system) channel, 1 to 16:"), current, 1, 16, 1, &ok);
+        return ok ? std::optional<int>(channel) : std::nullopt;
+    };
+    multiFilesPrompt = [this] {
+        return QFileDialog::getOpenFileNames(
+            this, tr("Open Multis"), {},
+            tr("K5000 Multis (*.kca *.KCA *.kc1 *.KC1 *.syx *.SYX);;All files (*)"));
     };
     saveImageAsPrompt = [this] {
         QFileDialog dialog(this, tr("Save Image As (a new file; existing files are never replaced)"), {},
@@ -271,7 +298,7 @@ QWidget* MainWindow::createNavigationBar() {
         tab->setObjectName(QStringLiteral("navTab"));
         tab->setCheckable(true);
         tab->setChecked(i == 0);
-        const bool available = i == 0 || i == 2;
+        const bool available = i == 0 || i == 1 || i == 2;
         tab->setEnabled(available);
         if (!available) {
             tab->setToolTip(tr("Not available in this version."));
@@ -280,6 +307,7 @@ QWidget* MainWindow::createNavigationBar() {
         layout->addWidget(tab);
     }
     connect(navTabs_[0], &QPushButton::clicked, this, [this] { showDestination(Destination::Singles); });
+    connect(navTabs_[1], &QPushButton::clicked, this, [this] { showDestination(Destination::Multis); });
     connect(navTabs_[2], &QPushButton::clicked, this, [this] { showDestination(Destination::DiskImages); });
     layout->addStretch(1);
     return bar;
@@ -345,6 +373,79 @@ void MainWindow::createActions() {
     me1Action = make(tr("ME-1 Memory Expansion Installed (Banks E/F)"), {},
                      [this] { setMe1Enabled(me1Action->isChecked()); });
     me1Action->setCheckable(true);
+
+    // Writing banks and SysEx (stages E2c, E4): Experimental, so behind a
+    // switch that every session starts with off (decision Q4).
+    enableBankWritingAction = make(tr("Enable Experimental &Bank and SysEx Writing"), {}, [this] {
+        controller_.setBankWritingEnabled(enableBankWritingAction->isChecked());
+    });
+    enableBankWritingAction->setCheckable(true);
+    enableBankWritingAction->setToolTip(
+        tr("Writes banks as KAA or SysEx and presets as SysEx. Checked against the reader and third-party "
+           "captures, not yet loaded on a K5000. Keep backups of your banks."));
+    saveBankKaaAction = make(tr("Save Bank as &KAA..."), {}, [this] {
+        const BankId bank = focusedBank();
+        const QString file =
+            newFilePrompt(tr("Save Bank %1 as KAA (a new file)").arg(QLatin1Char(bankLetter(bank))),
+                          QStringLiteral("BANK%1.KAA").arg(QLatin1Char(bankLetter(bank))),
+                          tr("K5000 single bank (*.KAA)"), QStringLiteral("KAA"));
+        if (!file.isEmpty()) {
+            (void)controller_.saveBankAsKaa(bank, file);
+        }
+    });
+    saveBankSyxAction = make(tr("Save Bank as &SysEx..."), {}, [this] {
+        const BankId bank = focusedBank();
+        const QString file =
+            newFilePrompt(tr("Save Bank %1 as SysEx (a new file)").arg(QLatin1Char(bankLetter(bank))),
+                          QStringLiteral("BANK%1.SYX").arg(QLatin1Char(bankLetter(bank))),
+                          tr("SysEx (*.SYX)"), QStringLiteral("SYX"));
+        if (!file.isEmpty()) {
+            (void)controller_.saveBankAsSyx(bank, file);
+        }
+    });
+    exportSlotSyxAction = make(tr("Export Slot as S&ysEx..."), {}, [this] {
+        const BankPanel* panel = activeBankPanel();
+        if (panel == nullptr || panel->view()->selectedSlots().size() != 1) {
+            return;
+        }
+        const SlotRef slot = panel->view()->selectedSlots().front();
+        const PresetPtr& preset = controller_.workspace().at(slot);
+        if (!preset) {
+            return;
+        }
+        const QString file = newFilePrompt(
+            tr("Export %1 as SysEx (a new file)").arg(toQString(slot.label())),
+            toQString(slot.label() + "_" + sanitizeFileName(preset->single.trimmedName()) + ".SYX"),
+            tr("SysEx (*.SYX)"), QStringLiteral("SYX"));
+        if (!file.isEmpty()) {
+            (void)controller_.exportSlotAsSyx(slot, file);
+        }
+    });
+    sysexChannelAction = make(tr("SysEx &Unit Channel..."), {}, [this] {
+        if (const auto channel = channelPrompt(controller_.sysexChannel() + 1)) {
+            controller_.setSysexChannel(static_cast<std::uint8_t>(*channel - 1));
+            updateActions();
+        }
+    });
+    imageFromWorkspaceAction = make(tr("New Image from &Workspace Banks"), {}, [this] {
+        if (maybeSaveImage() && controller_.newImageFromWorkspace()) {
+            showDestination(Destination::DiskImages);
+        }
+    });
+    imageFromWorkspaceAction->setToolTip(
+        tr("Builds one KAA per non-empty workspace bank (BANKA.KAA ...) into a new image in memory. Needs "
+           "experimental bank writing; saving the image needs experimental image writing."));
+    openMultisAction = make(tr("Open &Multis (KCA, KC1, SysEx)..."), {}, [this] {
+        const QStringList paths = multiFilesPrompt();
+        bool any = false;
+        for (const QString& path : paths) {
+            any = controller_.openMultiFile(path) || any;
+        }
+        if (any) {
+            showDestination(Destination::Multis);
+        }
+    });
+    closeMultisAction = make(tr("Close Multis"), {}, [this] { controller_.closeMultiFiles(); });
     me1Action->setToolTip(tr("Shows banks E and F. Only a K5000 with the ME-1 expansion has them; this "
                              "application cannot detect it."));
     sortBankAction = make(tr("&Sort Slots by Name..."), {}, [this] { sortFocusedBank(); });
@@ -469,6 +570,9 @@ void MainWindow::createMenus() {
     file->addAction(importFolderAction);
     file->addAction(importReportAction);
     file->addSeparator();
+    file->addAction(openMultisAction);
+    file->addAction(closeMultisAction);
+    file->addSeparator();
     file->addAction(exportAction);
     file->addSeparator();
     QAction* quit = file->addAction(tr("E&xit"));
@@ -492,6 +596,7 @@ void MainWindow::createMenus() {
 
     QMenu* disk = menuBar()->addMenu(tr("&Disk"));
     disk->addAction(newImageAction);
+    disk->addAction(imageFromWorkspaceAction);
     disk->addAction(openImageAction);
     disk->addAction(saveImageAsAction);
     disk->addAction(closeImageAction);
@@ -515,6 +620,13 @@ void MainWindow::createMenus() {
     bank->addAction(addToBankFAction);
     bank->addSeparator();
     bank->addAction(me1Action);
+    bank->addSeparator();
+    bank->addAction(enableBankWritingAction);
+    bank->addAction(saveBankKaaAction);
+    bank->addAction(saveBankSyxAction);
+    bank->addAction(exportSlotSyxAction);
+    bank->addAction(sysexChannelAction);
+    bank->setToolTipsVisible(true);
     bank->addSeparator();
     bank->addAction(sortBankAction);
     bank->addAction(compactBankAction);
@@ -813,6 +925,22 @@ void MainWindow::updateActions() {
     closeImageAction->setEnabled(imageOpen);
     extractAllAction->setEnabled(imageOpen);
     deepExtractAction->setEnabled(imageOpen && !controller_.importRunning());
+
+    const bool bankWriting = controller_.bankWritingEnabled();
+    const BankId writeBank = focusedBank();
+    enableBankWritingAction->setChecked(bankWriting);
+    saveBankKaaAction->setText(tr("Save Bank %1 as &KAA...").arg(QLatin1Char(bankLetter(writeBank))));
+    saveBankSyxAction->setText(tr("Save Bank %1 as &SysEx...").arg(QLatin1Char(bankLetter(writeBank))));
+    saveBankKaaAction->setEnabled(bankWriting && workspace.occupiedCount(writeBank) > 0);
+    saveBankSyxAction->setEnabled(bankWriting && workspace.occupiedCount(writeBank) > 0);
+    exportSlotSyxAction->setEnabled(bankWriting && occupiedSelected == 1 && selectedSlots == 1);
+    sysexChannelAction->setText(tr("SysEx &Unit Channel (%1)...").arg(controller_.sysexChannel() + 1));
+    bool anyOccupied = false;
+    for (const BankId b : kAllBanks) {
+        anyOccupied = anyOccupied || workspace.occupiedCount(b) > 0;
+    }
+    imageFromWorkspaceAction->setEnabled(bankWriting && anyOccupied);
+    closeMultisAction->setEnabled(!controller_.multiFiles().empty());
     extractSelectedAction->setEnabled(imageOpen && destination_ == Destination::DiskImages &&
                                       !diskPanel_->selectedFiles().empty());
     const bool editable = imageOpen && controller_.imageEditable();
@@ -888,7 +1016,8 @@ void MainWindow::showContextMenu(QWidget* view, const QPoint& position) {
 
 void MainWindow::importFiles() {
     const QStringList files = QFileDialog::getOpenFileNames(
-        this, tr("Import K5000 Singles"), {}, tr("K5000 singles (*.ka1 *.KA1 *.kaa *.KAA);;All files (*)"));
+        this, tr("Import K5000 Singles"), {},
+        tr("K5000 singles (*.ka1 *.KA1 *.kaa *.KAA *.syx *.SYX);;All files (*)"));
     if (!files.isEmpty()) {
         controller_.startImport(files);
     }
@@ -1068,6 +1197,7 @@ void MainWindow::showDestination(Destination destination) {
     destination_ = destination;
     stack_->setCurrentIndex(static_cast<int>(destination));
     navTabs_[0]->setChecked(destination == Destination::Singles);
+    navTabs_[1]->setChecked(destination == Destination::Multis);
     navTabs_[2]->setChecked(destination == Destination::DiskImages);
     updateActions();
 }

@@ -5,6 +5,7 @@
 #include "k5000/kaa/Bank.h"
 
 #include <QCheckBox>
+#include <QColor>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -436,6 +437,82 @@ DiskImagePanel::DiskImagePanel(AppController& controller, QWidget* parent)
 
     connect(&controller_, &AppController::diskImageChanged, this, &DiskImagePanel::refresh);
     refresh();
+}
+
+MultisPanel::MultisPanel(AppController& controller, QWidget* parent)
+    : QFrame(parent), controller_(controller), summary_(makeLabel({}, "panelStat", this)),
+      table_(new QTableWidget(this)) {
+    setObjectName(QStringLiteral("panel"));
+    summary_->setWordWrap(true);
+    table_->setColumnCount(8);
+    table_->setHorizontalHeaderLabels({tr("File"), tr("No."), tr("Name"), tr("Status"), tr("Section 1"),
+                                       tr("Section 2"), tr("Section 3"), tr("Section 4")});
+    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table_->setAlternatingRowColors(true);
+    table_->setShowGrid(false);
+    table_->verticalHeader()->hide();
+    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table_->horizontalHeader()->setStretchLastSection(true);
+    table_->setAccessibleName(tr("Multis"));
+
+    auto* hint = makeLabel(
+        tr("Multis are shown read-only. A section refers to a bank slot, not to a sound: what it plays is "
+           "whatever sits in that slot of the workspace. Sections that point at an empty slot are marked. "
+           "Open KCA, KC1 or SysEx files with File \u2192 Open Multis."),
+        "hint", this);
+    hint->setWordWrap(true);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(10, 10, 10, 10);
+    layout->setSpacing(8);
+    layout->addWidget(makeLabel(tr("Multis"), "panelTitle", this));
+    layout->addWidget(summary_);
+    layout->addWidget(table_, 1);
+    layout->addWidget(hint);
+
+    connect(&controller_, &AppController::multisChanged, this, &MultisPanel::refresh);
+    connect(&controller_, &AppController::workspaceChanged, this, &MultisPanel::refresh);
+    refresh();
+}
+
+void MultisPanel::refresh() {
+    table_->setRowCount(0);
+    int rows = 0;
+    int problems = 0;
+    for (const AppController::MultiFile& file : controller_.multiFiles()) {
+        for (std::size_t i = 0; i < file.multis.size(); ++i) {
+            const kc1::Multi& multi = file.multis[i];
+            const int row = rows++;
+            table_->insertRow(row);
+            table_->setItem(row, 0, new QTableWidgetItem(toQString(file.path.filename())));
+            table_->setItem(row, 1, new QTableWidgetItem(QString::number(file.numbers[i] + 1)));
+            table_->setItem(row, 2, new QTableWidgetItem(toQString(multi.trimmedName())));
+            table_->setItem(row, 3, new QTableWidgetItem(toQString(k5000::toString(multi.validationState))));
+            for (int s = 0; s < kc1::kSectionCount; ++s) {
+                const kc1::Section& section = multi.sections[static_cast<std::size_t>(s)];
+                bool problem = false;
+                QString text = controller_.sectionTarget(section, &problem);
+                if (!section.active) {
+                    text += tr(" (muted)");
+                }
+                auto* item = new QTableWidgetItem(text);
+                if (problem && section.active) {
+                    item->setForeground(QColor(0xc0, 0x5a, 0x1e));
+                    item->setToolTip(tr("This section refers to a slot that does not hold a preset in the "
+                                        "workspace."));
+                    ++problems;
+                }
+                table_->setItem(row, 4 + s, item);
+            }
+        }
+    }
+    summary_->setText(
+        rows == 0
+            ? tr("No Multis open.")
+            : tr("%n Multi(s) from %1 file(s); %2 active section(s) point at an empty slot.", nullptr, rows)
+                  .arg(controller_.multiFiles().size())
+                  .arg(problems));
 }
 
 std::vector<std::size_t> DiskImagePanel::selectedIndexes() const {

@@ -9,6 +9,9 @@
 #include "Theme.h"
 #include "k5000/fat12/Writer.h"
 #include "k5000/ka1/Layout.h"
+#include "k5000/kaa/Bank.h"
+#include "k5000/kc1/Multi.h"
+#include "k5000/sysex/K5000.h"
 
 #include <QAction>
 #include <QApplication>
@@ -175,6 +178,9 @@ private Q_SLOTS:
     void exportWritesExactBytesAndNeverOverwrites();
     void projectSavesAndReopensTheSession();
     void banksEAndFNeedTheMe1AndSurviveAProject();
+    void multisShowWhatEachSectionPlays();
+    void bankWritingIsOffUntilEnabledAndWritesNewFiles();
+    void anImageIsBuiltFromTheWorkspaceBanks();
     void unsavedChangesAreOfferedBeforeTheyAreLost();
     void undoBackToTheSavedPointIsUnmodified();
     void missingSourcesOpenAsPlaceholders();
@@ -1057,6 +1063,130 @@ void GuiTest::banksEAndFNeedTheMe1AndSurviveAProject() {
     s.window.me1Action->trigger();
     QVERIFY(!s.window.me1Enabled());
     QVERIFY(!s.window.bankPanel(BankId::E)->isVisible());
+}
+
+namespace {
+
+std::vector<std::uint8_t> makeKca(int firstInstrument) {
+    std::vector<std::uint8_t> bank;
+    for (int i = 0; i < 64; ++i) {
+        std::vector<std::uint8_t> m(103, 0x10);
+        const std::string name = "Multi" + std::to_string(i);
+        for (std::size_t c = 0; c < 8; ++c) {
+            m[39 + c] = c < name.size() ? static_cast<std::uint8_t>(name[c]) : ' ';
+        }
+        m[48] = 0x0F;
+        for (std::size_t sec = 0; sec < 4; ++sec) {
+            const int number = firstInstrument + static_cast<int>(sec);
+            m[55 + 12 * sec] = static_cast<std::uint8_t>(number >> 7);
+            m[56 + 12 * sec] = static_cast<std::uint8_t>(number & 0x7F);
+        }
+        m[0] = kc1::computeChecksum(m).value();
+        bank.insert(bank.end(), m.begin(), m.end());
+    }
+    return bank;
+}
+
+} // namespace
+
+void GuiTest::multisShowWhatEachSectionPlays() {
+    Session s;
+    TempDir dir;
+    // Sections 1..4 of every Multi refer to A001..A004.
+    const auto kca = dir.write("MULTI.KCA", makeKca(256));
+    s.window.multiFilesPrompt = [&] { return QStringList{qpath(kca)}; };
+    QVERIFY(!s.window.closeMultisAction->isEnabled());
+    s.window.openMultisAction->trigger();
+    QVERIFY(s.window.destination() == MainWindow::Destination::Multis);
+    QTableWidget* table = s.window.multisPanel()->table();
+    QCOMPARE(table->rowCount(), 64);
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Multi0"));
+    QVERIFY(table->item(0, 4)->text().startsWith(QStringLiteral("A001")));
+    QVERIFY(table->item(0, 4)->text().contains(QStringLiteral("empty")));
+
+    // Placing presets changes what the sections play, and says so.
+    selectLibraryRows(s.window.libraryPanel(), {"Bass"});
+    s.window.addToBankAAction->trigger();
+    QCOMPARE(table->item(0, 4)->text(), QStringLiteral("A001 Bass"));
+    QVERIFY(s.window.statusBar()->currentMessage().contains(QStringLiteral("Multi")));
+    QVERIFY(s.window.multisPanel()->summary()->text().contains(QStringLiteral("192 active section")));
+
+    s.window.closeMultisAction->trigger();
+    QCOMPARE(table->rowCount(), 0);
+}
+
+void GuiTest::bankWritingIsOffUntilEnabledAndWritesNewFiles() {
+    Session s;
+    TempDir out;
+    selectLibraryRows(s.window.libraryPanel(), {"Bass", "Lead"});
+    s.window.addToBankAAction->trigger();
+    selectSlots(s.window.bankPanel(BankId::A), {0});
+    QVERIFY(!s.window.controller().bankWritingEnabled());
+    QVERIFY(!s.window.saveBankKaaAction->isEnabled());
+    QVERIFY(!s.window.exportSlotSyxAction->isEnabled());
+    QVERIFY(!s.window.controller().saveBankAsKaa(BankId::A, qpath(out.path() / "X.KAA")).ok());
+
+    s.window.enableBankWritingAction->trigger();
+    QVERIFY(s.window.saveBankKaaAction->isEnabled());
+    QVERIFY(s.window.exportSlotSyxAction->isEnabled());
+    QStringList suggestions;
+    s.window.newFilePrompt = [&](const QString&, const QString& suggestion, const QString&, const QString&) {
+        suggestions << suggestion;
+        return qpath(out.path() / suggestion.toStdString());
+    };
+    s.window.saveBankKaaAction->trigger();
+    s.window.channelPrompt = [](int) { return std::optional<int>(5); };
+    s.window.sysexChannelAction->trigger();
+    QCOMPARE(int{s.window.controller().sysexChannel()}, 4);
+    s.window.saveBankSyxAction->trigger();
+    s.window.exportSlotSyxAction->trigger();
+    QCOMPARE(suggestions, (QStringList{QStringLiteral("BANKA.KAA"), QStringLiteral("BANKA.SYX"),
+                                       QStringLiteral("A001_Bass.SYX")}));
+
+    const auto kaaBytes = k5000::test::readAll(out.path() / "BANKA.KAA");
+    const auto parsed = kaa::parseBank(kaaBytes);
+    QCOMPARE(parsed.bank.occupiedSlotCount(), 2);
+    const auto syx = k5000::test::readAll(out.path() / "BANKA.SYX");
+    QCOMPARE(int{syx[2]}, 4); // unit channel 5
+    QCOMPARE(sysex::decodeSingles(syx).singles.size(), std::size_t{2});
+    const auto one = sysex::decodeSingles(k5000::test::readAll(out.path() / "A001_Bass.SYX"));
+    QCOMPARE(one.singles.size(), std::size_t{1});
+    QCOMPARE(one.singles[0].single.trimmedName(), std::string("Bass"));
+    QVERIFY(s.window.statusBar()->currentMessage().contains(QStringLiteral("Experimental")));
+
+    // A bank holding a damaged preset is not written.
+    selectLibraryRows(s.window.libraryPanel(), {"BadSum"});
+    s.window.addToBankDAction->trigger();
+    QVERIFY(!s.window.controller().saveBankAsKaa(BankId::D, qpath(out.path() / "D.KAA")).ok());
+    QVERIFY(!std::filesystem::exists(out.path() / "D.KAA"));
+}
+
+void GuiTest::anImageIsBuiltFromTheWorkspaceBanks() {
+    Session s;
+    selectLibraryRows(s.window.libraryPanel(), {"Bass"});
+    s.window.addToBankAAction->trigger();
+    selectLibraryRows(s.window.libraryPanel(), {"Lead"});
+    s.window.addToBankDAction->trigger();
+    QVERIFY(!s.window.imageFromWorkspaceAction->isEnabled());
+    s.window.enableBankWritingAction->trigger();
+    QVERIFY(s.window.imageFromWorkspaceAction->isEnabled());
+    s.window.imageFromWorkspaceAction->trigger();
+    QVERIFY(s.window.destination() == MainWindow::Destination::DiskImages);
+    const library::OpenedImage* image = s.window.controller().diskImage();
+    QVERIFY(image != nullptr);
+    QStringList names;
+    for (const auto& file : image->image.files) {
+        names << QString::fromStdString(file.name);
+    }
+    QCOMPARE(names, (QStringList{QStringLiteral("BANKA.KAA"), QStringLiteral("BANKD.KAA")}));
+    QVERIFY(s.window.controller().imageModified());
+    // Each file is a bank holding the workspace's preset.
+    const auto bytes = fat12::readFile(image->bytes, image->image.files[1]);
+    QVERIFY(bytes.has_value());
+    const auto bank = kaa::parseBank(*bytes);
+    const auto x = kaa::extractAll(bank.bank, *bytes);
+    QCOMPARE(x.patches.size(), std::size_t{1});
+    QCOMPARE(x.patches[0].single.trimmedName(), std::string("Lead"));
 }
 
 void GuiTest::projectSavesAndReopensTheSession() {
