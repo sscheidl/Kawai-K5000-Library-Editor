@@ -107,6 +107,34 @@ std::string_view toString(DiagnosticCode code) noexcept {
         return "clusters allocated in the FAT but used by no file";
     case DiagnosticCode::ImageLongFileNamesIgnored:
         return "long file name entries present; only the 8.3 names are used";
+    case DiagnosticCode::MultiUnexpectedSize:
+        return "Multi data is not the expected size";
+    case DiagnosticCode::MultiChecksumMismatch:
+        return "Multi checksum does not match";
+    case DiagnosticCode::MultiInstrumentOutOfRange:
+        return "Multi section refers to an instrument number outside every bank";
+    case DiagnosticCode::MultiNotSevenBit:
+        return "Multi data holds a byte of 0x80 or above";
+    case DiagnosticCode::SysexNotKawaiK5000:
+        return "not a Kawai K5000 SysEx message";
+    case DiagnosticCode::SysexUnsupportedMessage:
+        return "K5000 SysEx message of a kind this version does not read";
+    case DiagnosticCode::SysexMessageTooShort:
+        return "SysEx message shorter than its header requires";
+    case DiagnosticCode::SysexBankUnknown:
+        return "SysEx message names an unknown bank";
+    case DiagnosticCode::SysexSlotOutOfRange:
+        return "SysEx message names a slot that does not exist";
+    case DiagnosticCode::SysexToneMapInvalid:
+        return "tone map has bits set beyond slot 128";
+    case DiagnosticCode::SysexToneMapEmpty:
+        return "bank dump marks no slot as present";
+    case DiagnosticCode::SysexPatchUnreadable:
+        return "a patch in the dump cannot be read; the rest of the dump cannot be located";
+    case DiagnosticCode::SysexTrailingBytes:
+        return "bytes left over after the last patch of the dump";
+    case DiagnosticCode::SysexNotSevenBit:
+        return "SysEx data holds a byte of 0x80 or above";
     }
     return "unknown diagnostic";
 }

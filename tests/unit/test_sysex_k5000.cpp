@@ -1,0 +1,282 @@
+// K5000 SysEx codecs (stage E4), on synthetic patches.
+
+#include "Fixtures.h"
+
+#include "k5000/ka1/Parser.h"
+#include "k5000/sysex/K5000.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <random>
+#include <string>
+#include <vector>
+
+using namespace k5000;
+using namespace k5000::sysex;
+using test::makeSingle;
+
+namespace {
+
+const test::SourceSpec add{true, 0};
+const test::SourceSpec pcm{false, 400};
+
+std::vector<std::uint8_t> makeMultiBytes(const std::string& name, int instrument) {
+    std::vector<std::uint8_t> m(103, 0x10);
+    for (std::size_t i = 0; i < 8; ++i) {
+        m[39 + i] = i < name.size() ? static_cast<std::uint8_t>(name[i]) : ' ';
+    }
+    for (std::size_t s = 0; s < 4; ++s) {
+        m[55 + 12 * s] = static_cast<std::uint8_t>(instrument >> 7);
+        m[55 + 12 * s + 1] = static_cast<std::uint8_t>(instrument & 0x7F);
+    }
+    m[0] = kc1::computeChecksum(m).value();
+    return m;
+}
+
+} // namespace
+
+TEST_CASE("a one-Single dump is the KA1 bytes in the documented frame", "[sysex][k5000]") {
+    const auto patch = makeSingle("Pad", {add, pcm});
+    const EncodeResult r = encodeOneSingle(3, SingleBank::D, 41, patch);
+    REQUIRE(r.ok);
+    const std::vector<std::uint8_t> head{0xF0, 0x40, 0x03, 0x20, 0x00, 0x0A, 0x00, 0x02, 41};
+    CHECK(std::equal(head.begin(), head.end(), r.frame.begin()));
+    CHECK(r.frame.size() == patch.size() + 10);
+    CHECK(r.frame.back() == 0xF7);
+    CHECK(std::equal(patch.begin(), patch.end(), r.frame.begin() + 9));
+    // The name sits at message offset 49 and the checksum at 9.
+    CHECK(r.frame[49] == 'P');
+    CHECK(r.frame[9] == patch[0]);
+
+    CHECK(classify(r.frame).type == MessageType::OneSingleDump);
+    CHECK(classify(r.frame).channel == 3);
+    const DecodedSingles d = decodeSingles(r.frame);
+    REQUIRE(d.recognised);
+    CHECK(d.validationState == ValidationState::Valid);
+    CHECK(d.bank == SingleBank::D);
+    REQUIRE(d.singles.size() == 1);
+    CHECK(d.singles[0].slot == 41);
+    CHECK(d.singles[0].single.rawPayload == patch);
+}
+
+TEST_CASE("only healthy patches and sane addresses are encoded", "[sysex][k5000]") {
+    auto bad = makeSingle("Bad", {pcm});
+    bad[0] ^= 1;
+    CHECK_FALSE(encodeOneSingle(0, SingleBank::A, 0, bad).ok);
+    CHECK_FALSE(encodeOneSingle(0, SingleBank::A, 128, makeSingle("X", {pcm})).ok);
+    CHECK_FALSE(encodeOneSingle(16, SingleBank::A, 0, makeSingle("X", {pcm})).ok);
+    auto trailing = makeSingle("T", {pcm});
+    trailing.push_back(0);
+    CHECK_FALSE(encodeOneSingle(0, SingleBank::A, 0, trailing).ok);
+}
+
+TEST_CASE("the tone map packs seven slots per byte, least significant bit first", "[sysex][k5000]") {
+    ToneMap map;
+    map.set(0);
+    map.set(6);
+    map.set(7);
+    map.set(126);
+    map.set(127);
+    const auto bytes = encodeToneMap(map);
+    CHECK(bytes[0] == 0x41);
+    CHECK(bytes[1] == 0x01);
+    CHECK(bytes[18] == 0x03);
+    CHECK(decodeToneMap(bytes) == map);
+
+    std::mt19937 rng(7);
+    for (int round = 0; round < 100; ++round) {
+        ToneMap random;
+        for (int slot = 0; slot < 128; ++slot) {
+            random.set(static_cast<std::size_t>(slot), (rng() & 1u) != 0);
+        }
+        REQUIRE(decodeToneMap(encodeToneMap(random)) == random);
+    }
+    auto beyond = bytes;
+    beyond[18] = 0x04; // slot 129 does not exist
+    CHECK_FALSE(decodeToneMap(beyond));
+    beyond[18] = 0x03;
+    beyond[3] = 0x80;
+    CHECK_FALSE(decodeToneMap(beyond));
+    CHECK_FALSE(decodeToneMap(std::vector<std::uint8_t>(18, 0)));
+}
+
+TEST_CASE("a Single bank dump holds the patches in slot order with no filler", "[sysex][k5000]") {
+    const auto p0 = makeSingle("First", {add, add});
+    const auto p5 = makeSingle("Middle", {pcm});
+    const auto p127 = makeSingle("Last", {pcm, add, pcm});
+    const EncodeResult r = encodeSingleBlock(0, SingleBank::E, {{127, p127}, {0, p0}, {5, p5}});
+    REQUIRE(r.ok);
+    CHECK(r.frame.size() == 8 + 19 + p0.size() + p5.size() + p127.size() + 1);
+    CHECK(r.frame[3] == 0x21);
+    CHECK(r.frame[7] == 0x03);
+    CHECK(classify(r.frame).type == MessageType::SingleBlockDump);
+    CHECK(std::equal(p0.begin(), p0.end(), r.frame.begin() + 27));
+
+    const DecodedSingles d = decodeSingles(r.frame);
+    CHECK(d.validationState == ValidationState::Valid);
+    CHECK(d.bank == SingleBank::E);
+    REQUIRE(d.singles.size() == 3);
+    CHECK(d.singles[0].slot == 0);
+    CHECK(d.singles[1].slot == 5);
+    CHECK(d.singles[2].slot == 127);
+    CHECK(d.singles[0].single.rawPayload == p0);
+    CHECK(d.singles[1].single.rawPayload == p5);
+    CHECK(d.singles[2].single.rawPayload == p127);
+}
+
+TEST_CASE("a bank dump is refused when empty, duplicated, unhealthy or for bank B", "[sysex][k5000]") {
+    const auto p = makeSingle("P", {pcm});
+    CHECK_FALSE(encodeSingleBlock(0, SingleBank::A, {}).ok);
+    CHECK_FALSE(encodeSingleBlock(0, SingleBank::A, {{1, p}, {1, p}}).ok);
+    CHECK_FALSE(encodeSingleBlock(0, SingleBank::A, {{128, p}}).ok);
+    CHECK_FALSE(encodeSingleBlock(0, SingleBank::B, {{0, p}}).ok);
+    auto bad = p;
+    bad[0] ^= 1;
+    CHECK_FALSE(encodeSingleBlock(0, SingleBank::A, {{0, p}, {1, bad}}).ok);
+}
+
+TEST_CASE("a damaged bank dump is reported, never repaired", "[sysex][k5000]") {
+    const auto p0 = makeSingle("One", {add});
+    const auto p1 = makeSingle("Two", {pcm, pcm});
+    const auto p2 = makeSingle("Three", {pcm});
+    const Frame good = encodeSingleBlock(0, SingleBank::A, {{0, p0}, {1, p1}, {2, p2}}).frame;
+
+    SECTION("a bad ADD kit checksum is a warning on that patch") {
+        Frame f = good;
+        f[27 + ka1::addWaveKitOffset(1, 0)] ^= 1;
+        const DecodedSingles d = decodeSingles(f);
+        CHECK(d.validationState == ValidationState::ChecksumMismatch);
+        REQUIRE(d.singles.size() == 3);
+        CHECK(d.singles[0].single.validationState == ValidationState::ChecksumMismatch);
+        CHECK(d.singles[1].single.validationState == ValidationState::Valid);
+    }
+    SECTION("an unreadable patch stops the walk; later slots are listed as unreadable") {
+        Frame f = good;
+        f[27 + p0.size() + ka1::kSourceCountOffset] = 0; // slot 2: source count 0
+        const DecodedSingles d = decodeSingles(f);
+        CHECK(d.singles.size() == 1);
+        CHECK(d.unreadableSlots == std::vector<int>{1, 2});
+        CHECK(d.validationState == ValidationState::Malformed);
+    }
+    SECTION("bytes after the last patch") {
+        Frame f = good;
+        f.insert(f.end() - 1, {0x00, 0x00});
+        CHECK(decodeSingles(f).validationState == ValidationState::Malformed);
+    }
+    SECTION("cut short") {
+        Frame f(good.begin(), good.end() - 50);
+        f.push_back(0xF7);
+        const DecodedSingles d = decodeSingles(f);
+        CHECK(d.validationState >= ValidationState::Truncated);
+        CHECK_FALSE(d.unreadableSlots.empty());
+    }
+    SECTION("an empty tone map") {
+        Frame f = good;
+        std::fill(f.begin() + 8, f.begin() + 27, 0x00);
+        CHECK(decodeSingles(f).validationState == ValidationState::Malformed);
+    }
+    SECTION("an unknown bank byte") {
+        Frame f = good;
+        f[7] = 0x05;
+        CHECK(decodeSingles(f).diagnostics.front().code == DiagnosticCode::SysexBankUnknown);
+    }
+}
+
+TEST_CASE("Multi dumps wrap KC1 bytes; numbers are 1 to 64", "[sysex][k5000][multi]") {
+    const auto m = makeMultiBytes("Combi", 256 + 3);
+    const EncodeResult one = encodeOneMulti(0, 63, m);
+    REQUIRE(one.ok);
+    CHECK(one.frame.size() == 112);
+    CHECK(classify(one.frame).type == MessageType::OneMultiDump);
+    const DecodedMultis d = decodeMultis(one.frame);
+    CHECK(d.validationState == ValidationState::Valid);
+    REQUIRE(d.multis.size() == 1);
+    CHECK(d.multis[0].number == 63);
+    CHECK(d.multis[0].multi.trimmedName() == "Combi");
+    CHECK(d.multis[0].multi.sections[0].instrument.label() == "A004");
+    CHECK_FALSE(encodeOneMulti(0, 64, m).ok);
+    CHECK_FALSE(encodeOneMulti(0, 0, std::vector<std::uint8_t>(102, 0)).ok);
+
+    std::vector<std::uint8_t> bank;
+    for (int i = 0; i < 64; ++i) {
+        const auto entry = makeMultiBytes("M", 384 + i);
+        bank.insert(bank.end(), entry.begin(), entry.end());
+    }
+    const EncodeResult block = encodeMultiBlock(0, bank);
+    REQUIRE(block.ok);
+    CHECK(block.frame.size() == 6600);
+    const DecodedMultis all = decodeMultis(block.frame);
+    REQUIRE(all.multis.size() == 64);
+    CHECK(all.multis[10].multi.sections[0].instrument.label() == "D011");
+
+    Frame shortened = block.frame;
+    shortened.erase(shortened.begin() + 100);
+    CHECK(decodeMultis(shortened).multis.empty());
+}
+
+TEST_CASE("requests, write replies and foreign messages are classified", "[sysex][k5000]") {
+    CHECK(oneSingleRequest(0, SingleBank::A, 5) ==
+          Frame{0xF0, 0x40, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x05, 0xF7});
+    CHECK(singleBlockRequest(1, SingleBank::F) ==
+          Frame{0xF0, 0x40, 0x01, 0x01, 0x00, 0x0A, 0x00, 0x04, 0x00, 0xF7});
+    CHECK(oneMultiRequest(0, 7) == Frame{0xF0, 0x40, 0x00, 0x00, 0x00, 0x0A, 0x20, 0x00, 0x07, 0xF7});
+    CHECK(multiBlockRequest(0) == Frame{0xF0, 0x40, 0x00, 0x01, 0x00, 0x0A, 0x20, 0x00, 0x00, 0xF7});
+    CHECK(classify(oneSingleRequest(0, SingleBank::A, 5)).type == MessageType::OneSingleRequest);
+    CHECK(classify(singleBlockRequest(0, SingleBank::A)).type == MessageType::SingleBlockRequest);
+    CHECK(classify(oneMultiRequest(0, 1)).type == MessageType::OneMultiRequest);
+
+    CHECK(classify(Frame{0xF0, 0x40, 0x00, 0x40, 0x00, 0x0A, 0xF7}).type == MessageType::WriteComplete);
+    CHECK(classify(Frame{0xF0, 0x40, 0x00, 0x41, 0x00, 0x0A, 0xF7}).type == MessageType::WriteError);
+    CHECK(classify(Frame{0xF0, 0x40, 0x00, 0x42, 0x00, 0x0A, 0xF7}).type == MessageType::WriteProtected);
+    CHECK(classify(Frame{0xF0, 0x40, 0x00, 0x44, 0x00, 0x0A, 0xF7}).type == MessageType::MemoryFull);
+    CHECK(classify(Frame{0xF0, 0x40, 0x00, 0x45, 0x00, 0x0A, 0xF7}).type == MessageType::NoExpansion);
+
+    CHECK(classify(Frame{0xF0, 0x41, 0x00, 0x20, 0x00, 0x0A, 0x00, 0xF7}).type ==
+          MessageType::NotK5000); // Roland
+    CHECK(classify(Frame{0xF0, 0x40, 0x00, 0x20, 0x00, 0x0B, 0x00, 0xF7}).type ==
+          MessageType::NotK5000); // other Kawai
+    CHECK(classify(Frame{0xF0, 0x40, 0x10, 0x20, 0x00, 0x0A, 0x00, 0xF7}).type ==
+          MessageType::NotK5000); // channel 17
+    CHECK(classify(Frame{0xF0, 0x40, 0x00, 0x10, 0x00, 0x0A, 0x00, 0x01, 0xF7}).type ==
+          MessageType::OtherK5000);
+    CHECK(classify(Frame{0xF0, 0x40, 0x00, 0x20, 0x00, 0x0A, 0x10, 0x00, 0xF7}).type ==
+          MessageType::OtherK5000); // drum kit
+    CHECK_FALSE(decodeSingles(Frame{0xF0, 0x7E, 0x00, 0xF7}).recognised);
+}
+
+TEST_CASE("the identity reply names the model and the ME-1", "[sysex][k5000]") {
+    CHECK(identityRequest(2) == Frame{0xF0, 0x7E, 0x02, 0x06, 0x01, 0xF7});
+    const Frame reply{0xF0, 0x7E, 0x00, 0x06, 0x02, 0x40, 0x00, 0x00,
+                      0x0A, 0x03, 0x01, 0x00, 0x00, 0x01, 0xF7};
+    const auto id = parseIdentityReply(reply);
+    REQUIRE(id);
+    CHECK(id->model == Model::K5000R);
+    CHECK(id->me1Installed);
+    Frame other = reply;
+    other[8] = 0x0B;
+    CHECK_FALSE(parseIdentityReply(other));
+}
+
+TEST_CASE("random patches survive a bank dump round trip", "[sysex][k5000]") {
+    std::mt19937 rng(42);
+    std::vector<BlockEntry> entries;
+    for (int slot = 0; slot < 128; slot += 1 + static_cast<int>(rng() % 5)) {
+        std::vector<test::SourceSpec> sources;
+        const int count = 1 + static_cast<int>(rng() % 6);
+        for (int s = 0; s < count; ++s) {
+            sources.push_back((rng() & 1u) ? add : pcm);
+        }
+        entries.push_back(
+            {slot, makeSingle("S" + std::to_string(slot), sources, static_cast<std::uint8_t>(rng() & 0x7F))});
+    }
+    const EncodeResult r = encodeSingleBlock(9, SingleBank::A, entries);
+    REQUIRE(r.ok);
+    const DecodedSingles d = decodeSingles(r.frame);
+    REQUIRE(d.validationState == ValidationState::Valid);
+    REQUIRE(d.singles.size() == entries.size());
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        CHECK(d.singles[i].slot == entries[i].slot);
+        CHECK(d.singles[i].single.rawPayload == entries[i].patch);
+    }
+}
