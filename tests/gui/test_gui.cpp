@@ -696,7 +696,7 @@ void GuiTest::inspectorShowsTheSelectedPreset() {
     QCOMPARE(inspector->value(QStringLiteral("Workspace slot")), QStringLiteral("not placed (Library)"));
     // Derived from the format descriptor, not typed into the GUI.
     QCOMPARE(inspector->value(QStringLiteral("Format support")),
-             QStringLiteral("KAA: reading GoldenTested, writing Unsupported"));
+             QStringLiteral("KAA: reading GoldenTested, writing Experimental"));
 
     selectLibraryRows(s.window.libraryPanel(), {"BadSum"});
     QVERIFY(inspector->value(QStringLiteral("Checksum")).endsWith(QStringLiteral("MISMATCH")));

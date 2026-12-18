@@ -1,5 +1,7 @@
 #include "k5000/library/Importer.h"
 
+#include "k5000/sysex/K5000.h"
+
 #include "k5000/core/Sha256.h"
 #include "k5000/ka1/Parser.h"
 #include "k5000/kaa/Bank.h"
@@ -46,7 +48,7 @@ std::string_view unsupportedKind(std::string_view ext) noexcept {
 }
 
 bool isImportable(std::string_view ext) noexcept {
-    return ext == ".ka1" || ext == ".kaa";
+    return ext == ".ka1" || ext == ".kaa" || ext == ".syx";
 }
 
 std::string upperFormat(std::string ext) {
@@ -191,6 +193,75 @@ void importKaa(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
     }
 }
 
+void importSyx(const fs::path& path, const std::vector<std::uint8_t>& bytes, FileReport& report,
+               std::vector<Preset>& presets) {
+    // Singles only; Multi dumps are counted and left to the Multi reader.
+    const sysex::SplitResult split = sysex::splitFrames(bytes, bytes.size() + 2);
+    std::size_t singleDumps = 0;
+    std::size_t multiDumps = 0;
+    std::size_t other = 0;
+    bool allValid = split.reports.empty() && !split.endsInsideFrame;
+    for (const sysex::Frame& frame : split.frames) {
+        const sysex::MessageType type = sysex::classify(frame).type;
+        if (type == sysex::MessageType::OneMultiDump || type == sysex::MessageType::MultiBlockDump) {
+            ++multiDumps;
+            continue;
+        }
+        if (type != sysex::MessageType::OneSingleDump && type != sysex::MessageType::SingleBlockDump) {
+            ++other;
+            continue;
+        }
+        ++singleDumps;
+        sysex::DecodedSingles decoded = sysex::decodeSingles(frame);
+        report.diagnostics.insert(report.diagnostics.end(), decoded.diagnostics.begin(),
+                                  decoded.diagnostics.end());
+        report.occupiedSlotsFailed += static_cast<int>(decoded.unreadableSlots.size());
+        allValid = allValid && decoded.validationState == ValidationState::Valid;
+        for (sysex::DumpSingle& dumped : decoded.singles) {
+            if (!dumped.structureKnown) {
+                continue;
+            }
+            Preset preset;
+            preset.single = std::move(dumped.single);
+            preset.sourceFile = path;
+            preset.container = ContainerKind::SyxDump;
+            preset.sourceSlot = dumped.slot;
+            preset.sourceBank = sysex::bankLetter(decoded.bank);
+            preset.structureKnown = true;
+            preset.payloadSha256 = toHex(sha256(preset.single.rawPayload));
+            ++report.presetsListed;
+            if (preset.usable()) {
+                ++report.presetsUsable;
+            }
+            presets.push_back(std::move(preset));
+        }
+    }
+    report.message = std::to_string(report.presetsListed) + " presets from " + std::to_string(singleDumps) +
+                     " Single dump(s)";
+    if (multiDumps != 0) {
+        report.message += "; " + std::to_string(multiDumps) + " Multi dump(s) not listed here";
+    }
+    if (other != 0) {
+        report.message += "; " + std::to_string(other) + " other message(s) ignored";
+    }
+    if (!split.reports.empty() || split.endsInsideFrame) {
+        report.message += "; the file holds incomplete or interrupted messages";
+    }
+    if (singleDumps == 0) {
+        report.outcome = multiDumps != 0 ? FileOutcome::UnsupportedFormat : FileOutcome::Rejected;
+        if (multiDumps == 0) {
+            report.message = "no K5000 Single dump in this file";
+        }
+        return;
+    }
+    if (report.occupiedSlotsFailed != 0) {
+        report.message += "; " + std::to_string(report.occupiedSlotsFailed) + " slot(s) could not be read";
+    }
+    report.outcome = allValid && report.occupiedSlotsFailed == 0 ? FileOutcome::Imported
+                     : report.presetsListed > 0                  ? FileOutcome::ImportedWithIssues
+                                                                 : FileOutcome::Rejected;
+}
+
 struct Candidate {
     fs::path path;
     bool fromDirectory = false;
@@ -300,8 +371,9 @@ FileReport importFile(const fs::path& path, std::vector<Preset>& presets) {
     if (!isImportable(ext)) {
         report.outcome = FileOutcome::UnsupportedFormat;
         const std::string_view kind = unsupportedKind(ext);
-        report.message = kind.empty() ? std::string("not a K5000 single (KA1) or single bank (KAA) file")
-                                      : std::string(kind) + " is not read by this version";
+        report.message = kind.empty()
+                             ? std::string("not a K5000 single (KA1), single bank (KAA) or SysEx (SYX) file")
+                             : std::string(kind) + " is not read by this version";
         return report;
     }
 
@@ -327,6 +399,8 @@ FileReport importFile(const fs::path& path, std::vector<Preset>& presets) {
 
     if (ext == ".kaa") {
         importKaa(path, bytes, report, presets);
+    } else if (ext == ".syx") {
+        importSyx(path, bytes, report, presets);
     } else {
         importKa1(path, bytes, report, presets);
     }

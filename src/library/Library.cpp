@@ -82,7 +82,15 @@ std::string_view toString(SourceState state) noexcept {
 }
 
 std::string_view toString(ContainerKind kind) noexcept {
-    return kind == ContainerKind::Ka1File ? "KA1 file" : "KAA bank";
+    switch (kind) {
+    case ContainerKind::Ka1File:
+        return "KA1 file";
+    case ContainerKind::KaaBank:
+        return "KAA bank";
+    case ContainerKind::SyxDump:
+        return "SysEx dump";
+    }
+    return "KA1 file";
 }
 
 bool Preset::usable() const noexcept {
@@ -116,7 +124,11 @@ std::string Preset::sourceSlotLabel() const {
         return {};
     }
     char buffer[16];
-    std::snprintf(buffer, sizeof(buffer), "%03d", *sourceSlot + 1);
+    if (sourceBank != 0) {
+        std::snprintf(buffer, sizeof(buffer), "%c%03d", sourceBank, *sourceSlot + 1);
+    } else {
+        std::snprintf(buffer, sizeof(buffer), "%03d", *sourceSlot + 1);
+    }
     return buffer;
 }
 
