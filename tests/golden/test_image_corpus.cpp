@@ -187,6 +187,26 @@ void writeFile(const fs::path& path, const std::vector<std::uint8_t>& bytes) {
         .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 }
 
+struct FsckVerdict {
+    int status = 0;
+    std::string text;
+};
+
+/// What fsck.fat says about an image, always under the same file name so that
+/// two verdicts can be compared as text.
+FsckVerdict fsckVerdict(const std::vector<std::uint8_t>& image, const fs::path& dir) {
+    const fs::path file = dir / "fsck.img";
+    const fs::path log = dir / "fsck.txt";
+    fs::remove(file);
+    writeFile(file, image);
+    FsckVerdict v;
+    v.status = std::system(
+        ("fsck.fat -n " + shellQuote(file.string()) + " > " + shellQuote(log.string()) + " 2>&1").c_str());
+    const std::vector<std::uint8_t> text = readAll(log);
+    v.text.assign(text.begin(), text.end());
+    return v;
+}
+
 /// Compare every extractable, unambiguously named file of `image` (whose
 /// bytes are in the file `copy`) with what mtools extracts. Returns the number
 /// of files compared; mismatches are CHECK failures.
@@ -424,6 +444,8 @@ TEST_CASE("image corpus: every editable image rebuilds without losing anything",
     TempDir dir;
     std::size_t editable = 0;
     std::size_t valid = 0;
+    std::size_t fsckClean = 0;
+    std::size_t fsckInherited = 0;
     std::ostringstream notEditable;
     for (const fs::path& path : c.images) {
         const OpenedImage opened = openImage(path);
@@ -469,7 +491,15 @@ TEST_CASE("image corpus: every editable image rebuilds without losing anything",
         fs::remove(out);
         writeFile(out, rebuilt);
         if (fsck) {
-            CHECK(std::system(("fsck.fat -n " + shellQuote(out.string()) + " >/dev/null 2>&1").c_str()) == 0);
+            // Not "the rebuild is clean": the boot sector is kept verbatim, so
+            // a defect the original has there stays. The rebuild must get
+            // exactly the verdict of the original - nothing new, nothing hidden.
+            const FsckVerdict original = fsckVerdict(opened.bytes, dir.path());
+            const FsckVerdict ours = fsckVerdict(rebuilt, dir.path());
+            CHECK(!original.text.empty());
+            CHECK(ours.status == original.status);
+            CHECK(ours.text == original.text);
+            ++(original.status == 0 ? fsckClean : fsckInherited);
         }
         if (mtools) {
             std::size_t skipped = 0;
@@ -483,6 +513,10 @@ TEST_CASE("image corpus: every editable image rebuilds without losing anything",
     }
     WARN(std::to_string(editable) + " of " + std::to_string(c.images.size()) + " images are editable" +
          (notEditable.str().empty() ? "" : ". Not editable:\n" + notEditable.str()));
+    if (fsck) {
+        WARN("fsck.fat says the same of rebuild and original: " + std::to_string(fsckClean) + " clean, " +
+             std::to_string(fsckInherited) + " with a complaint the original already has");
+    }
 }
 
 TEST_CASE("image corpus: extract all and save as work, and the corpus stays untouched",
@@ -547,7 +581,10 @@ TEST_CASE("image corpus: extract all and save as work, and the corpus stays unto
         const fs::path copy = folder / "SOURCE.IMG";
         fs::copy_file(path, copy);
         CHECK(saveImageAs(start.edit, copy).outcome == ExportOutcome::TargetExists);
-        CHECK(readAll(copy) == opened.bytes);
+        // Compared by hash: printing two 1.4 MB vectors under -s runs into an
+        // out-of-bounds read in Catch2 3.7.1's text wrapping, and would put
+        // corpus bytes into the log.
+        CHECK(hashOf(readAll(copy)) == hashOf(opened.bytes));
     }
     // Nothing under the corpus root changed, appeared or disappeared.
     CHECK(fingerprint(c.root) == c.before);
