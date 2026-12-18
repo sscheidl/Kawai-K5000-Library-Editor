@@ -74,8 +74,9 @@ presets as SysEx (stages E2c, E4).
   decision (issue 3, E4). There is no flash write, backup, reset or retry: a
   dump sent to a K5000 would go to its working memory only.
 - **SysEx facts are partly unconfirmed.** The Single dump layouts match three
-  third-party captures; the Multi dumps, the write replies (complete/error)
-  and the identity reply are from code only. A `.SYX` file with Multi dumps is
+  third-party captures but only 20 of 34 corpus bank dumps; the Multi bank dump
+  is confirmed by 8 corpus files. The one-Multi dump, the write replies
+  (complete/error) and the identity reply are from code only. A `.SYX` file with Multi dumps is
   opened on the Multis page, not imported as Singles.
 - **Multis are read-only.** No Multi is written or edited; a KC1 is only a
   byte-exact slice of a KCA. A Multi refers to slots, so moving a preset
@@ -135,11 +136,12 @@ base address is suspect - is shown for inspection only. A wrong stored checksum
 alone does *not* block a preset: it is preserved as found.
 
 **SysEx bank dumps that break the documented layout are read only in part.** 14
-of the 34 corpus bank dumps do: 13 hold surplus wave kits between patches, 1
-holds one patch more than its tone map says. The decoder stops where it can no
-longer tell where a patch begins and reports the rest, so 307 of 1672 announced
-Singles are not read. In the dump with the surplus patch, slots may be off by
-one. No MIDI port is ever opened.
+of the 34 corpus bank dumps do: 13 hold surplus wave kits, 1 holds one patch more
+than its tone map says. Of 1672 announced Singles, 307 are reported as
+unreadable. Worse, the Single just before a surplus gets the wrong kits (11
+cases), and twice the reader took part of a surplus block for a preset, one of
+them usable. Neither of these two is `Valid`. **Treat a preset with a checksum
+mismatch from a SysEx bank dump as unreliable.** No MIDI port is ever opened.
 
 **In rare banks a preset gets the wrong wave kits.** In 4 of 4072 corpus slots,
 all in one bank, the kits do not directly follow the patch header. The reader
@@ -228,6 +230,10 @@ a documented rule (see [`TEST_MATRIX.md`](TEST_MATRIX.md)).
 | Single bank dumps: decoding, and re-encoding of 14 | Origin of the 42 `.SYX` files, one compilation of unverified source |
 | FAT12 reading, and rebuilding of 6 images | Rebuilding images with long names or subdirectories: refused |
 | | The device protocol: fake transport only |
+
+Some texts in the application (*Format Support*, the rename tooltip) still say
+that a format has not been checked against the corpus. They are older than this
+run and change together with the verification levels.
 
 **Nothing is `HardwareVerified`.** No file produced or read by this project has
 been loaded on a real K5000S. Until that happens, every claim here is about

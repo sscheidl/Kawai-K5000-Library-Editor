@@ -268,8 +268,8 @@ descriptors say, the same surplus found in 13 corpus bank dumps (see
 **Text-mode copies - `GoldenTested`, reported only.** 21 files are longer than
 their structure. For 19 of them, removing every `0D` that precedes a `0A` gives
 exactly the structural length and a `Valid` patch, so they were damaged by a
-text-mode transfer. Of the other two, one is the ambiguous file above and one
-has an out-of-range wave number. Nothing is repaired.
+text-mode transfer. Of the other two, one is the ambiguous file above. The other
+gets the right length the same way, but its patch checksum still fails. Nothing is repaired.
 
 ## Name-only writer (stage E2b) — `Experimental`, off by default
 
@@ -423,19 +423,20 @@ when sized structurally, and only 2195 when sized from the pointer table.
 ### Kits that do not follow their patch header
 
 **`Observed`, 4 slots in one of the 76 banks** (corpus run 2026-12-18). In these
-slots the patch pointer names a complete header (common block and sources, with
-a correct patch checksum), but the ADD wave kits do not follow it. Directly
-behind it lies a *second*, different header with the same source count and a
-correct checksum, and then the kits. The stored kit pointers are exactly one
-header length (`82 + 86 * S`) further on than the structural rule expects, and
-only there do the kit checksums hold.
+slots the patch pointer names a header (common block and sources) with a correct
+checksum, but the ADD wave kits do not follow it directly. Between the two lies
+a region of exactly one header length (`82 + 86 * S`). It is not a valid patch
+header, and its content is unidentified. The stored kit pointers skip it: at
+those addresses all 6 kit checksums hold, and at the structural position none
+does.
 
-So "the kits follow the header" holds for 4068 of 4072 slots, not for all. The
-reader still cuts these 4 slots structurally and so returns wrong kit bytes for
-them. It does not hide this: all 4 read as `ChecksumMismatch`. Such a preset can
-still be placed and exported, as any `ChecksumMismatch` preset can. Whether the
-reader should follow the kit pointers when the structural kit fails its
-checksum and the pointed-at kit passes is undecided.
+So "the kits follow the header" holds for 3062 of the 3066 slots that have ADD
+kits, not for all. The reader still cuts these 4 slots structurally and so
+returns wrong kit bytes for them. It does not hide this: all 4 read as
+`ChecksumMismatch`. Such a preset can still be placed and exported, as any
+`ChecksumMismatch` preset can. Whether the reader should follow the kit pointers
+when the structural kit fails its checksum and the pointed-at kit passes is
+undecided.
 
 ## Extraction algorithm
 
@@ -505,8 +506,10 @@ bank from its own patches and base, verifies it, and checks that each kit
 pointer lands at the same distance from its patch as in the original.
 **Result 2026-12-18:** 62 of 76 banks are clean; all 62 were rebuilt and
 verified, with 0 kit pointers placed differently and 11 banks identical to the
-original up to the end of their data. The other 14 hold at least one patch with
-a wrong checksum, which the builder refuses. The test that checks the pointer
+original up to the end of their data. The other 14 are refused: 13 hold a wave
+kit that fails its checksum as the reader cuts it (one of them is the bank with
+the displaced kits), and 1 holds an unsupported wave number. Every patch
+checksum holds. The test that checks the pointer
 rule on *every* slot fails on the 6 sources above and stays red until the owner
 decides how such slots are read.
 
@@ -539,22 +542,32 @@ there is no one-Single dump, and no bank D, E or F dump.
 | Group | Dumps | Finding |
 | --- | --- | --- |
 | Follows the layout | 20 | 14 of them hold only `Valid` patches, and all 14 re-encode byte for byte |
-| Surplus wave kits | 13 | one to four whole 806-byte blocks more than the descriptors call for, after one or more patches |
+| Surplus wave kits | 13 | one or more patches carry one to four whole 806-byte blocks more than their descriptors call for |
 | Surplus patch | 1 | 85 patches for 84 tone-map bits |
 
 The surplus is not random damage. Allowing whole surplus blocks,
 `tools/research/syx_bank_probe.py` walks all 34 dumps to the exact last byte, with the number of
 patches the tone map gives (one more in the last case) and a correct patch
-checksum on every one. Most surplus blocks pass the ADD-kit checksum, while the
-regular kits of the same patch often fail theirs, which suggests leftover kits
-*in front of* the live ones. No descriptor field was found that announces them.
-Whether a K5000 or the tool that made the compilation wrote them is unknown.
+checksum on every one. The surplus lies *in front of* the live kits: 18 of
+the affected patches have ADD sources, and in all 18 the last `A` blocks pass the
+ADD-kit checksum (33 of 33), but only 5 of the 29 blocks before them do. They look
+like leftover kits. No descriptor field was found that announces them, though
+this was not searched exhaustively. Whether a K5000 or the tool that made the
+compilation wrote them is unknown.
 
-The decoder does not guess: it stops at the first patch it cannot read and
-reports the rest of the dump as unreadable. From the 34 dumps it reads 1365
-Singles (1330 `Valid`) of the 1672 the tone maps announce. In the dump with the
-surplus patch, every patch is read, but the slots behind the extra one may be
-off by one; the dump is reported as `Malformed`.
+The decoder does not handle this. Consequences, measured on the 34 dumps:
+
+- It returns 1365 Singles (1330 `Valid`) of the 1672 the tone maps announce and
+  reports 307 as unreadable.
+- 11 of the Singles it returns stand directly before a surplus. Their kits are
+  cut from the first blocks instead of the last, by this reading the wrong ones.
+- 2 of the Singles it returns are not patches at all: it went on reading inside a
+  surplus block that happened to look like a header. Neither is `Valid`, but one
+  has only a wrong checksum and so counts as usable. It takes the place of that
+  dump's last real patch. 309 real patches are therefore missing, not 307.
+- In the dump with the surplus patch it reads 84 of 85. The last is dropped and
+  reported as trailing bytes. Patches 70 to 84 are identical copies; if the extra
+  one is among them, only the last slot holds the wrong patch.
 
 | Message | Bytes |
 | --- | --- |
@@ -706,7 +719,8 @@ reader defects (a misread cluster in a non-bank file, a miscounted FAT).
   them: their boot sector holds a label that the root directory lacks. The
   rebuild keeps the boot sector verbatim, so it keeps that defect. The test
   therefore requires the *same* `fsck.fat` verdict for rebuild and original
-  instead of a clean one. A freshly created image is clean.
+  instead of a clean one, and a clean one once the boot-sector label agrees
+  with the root. A freshly created image is clean.
 
 Cross-check: a unit test builds an image with **mtools** (`mformat`, `mcopy`,
 `mdel`, `mmd`) - including a file fragmented by a deletion and a

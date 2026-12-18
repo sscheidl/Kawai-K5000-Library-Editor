@@ -10,7 +10,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 All 33 golden tests ran against the private corpus, 17 of them for the first
 time, on Windows (MSVC) and Linux (GCC, mtools and `fsck.fat` required): 31 pass,
-2 fail. No verification level was changed.
+2 fail. No `VerificationLevel` was changed; some evidence labels in
+`docs/FORMAT_NOTES.md` were.
 
 - **Confirmed:** KA1 rename on 6301 presets; the bank builder on all 62 clean
   banks; KCA size and checksum (832 of 832); Multi bank dumps (8 of 8); FAT12
@@ -18,10 +19,12 @@ time, on Windows (MSVC) and Linux (GCC, mtools and `fsck.fat` required): 31 pass
   overlong KA1 files are text-mode copies.
 - **Contradicted (tests left red):** 14 of 34 Single bank dumps do not follow
   the documented layout (13 hold surplus wave kits, 1 a surplus patch), and in 4
-  slots of one bank the wave kits do not follow the patch header.
+  slots of one bank the wave kits do not follow the patch header. Such presets
+  are read with the wrong kits and show a checksum mismatch.
 - **Changed in the tests:** a rebuilt image must get the same `fsck.fat` verdict
-  as its original, not a clean one: the 6 editable corpus images carry a
-  boot-sector label defect that the rebuild keeps by design. One comparison of
+  as its original, not a clean one, and must be clean once the boot-sector label
+  is set right: the 6 editable corpus images carry a defect there that the
+  rebuild keeps by design. One comparison of
   whole images now uses hashes, because printing them with `-s` hits an
   out-of-bounds read in Catch2 3.7.1.
 
@@ -31,8 +34,8 @@ All new writers are `Experimental` and sit behind per-session switches
 (decision Q4). Format facts come from Edisyn, KnobKraft, k5ktools/KSynthLib and
 Jens Groh's tools (facts only, no code copied) and three third-party K5000R
 captures; they are recorded with sources and contradictions in
-`docs/FORMAT_NOTES.md`. None has met the private corpus yet: the new golden
-tests are prepared and skip without it.
+`docs/FORMAT_NOTES.md`. When they were added, none had met the
+private corpus; see the corpus run above.
 
 - **Banks E and F (ME-1)** in the workspace and in projects, shown when the
   user marks an ME-1 as installed (it cannot be detected without MIDI). The
@@ -116,7 +119,7 @@ tests are prepared and skip without it.
 - The *Format Support* dialog now also lists disk images, and no longer
   claims that no preset can be renamed.
 
-### Tested — disk images against the reference corpus (prepared)
+### Tested — disk images against the reference corpus (prepared; run above)
 
 - Five golden tests (`tests/golden/test_image_corpus.cpp`) for the corpus
   images: standard layout and exact reads, banks and singles inside images,
