@@ -9,6 +9,7 @@
 #include "k5000/library/DiskImage.h"
 #include "k5000/library/Exporter.h"
 #include "k5000/library/Importer.h"
+#include "k5000/sysex/Frames.h"
 
 #include <filesystem>
 #include <fstream>
@@ -314,6 +315,40 @@ int commandKa1Rename(const std::vector<std::string>& args) {
     return 0;
 }
 
+int commandSysex(const std::filesystem::path& path) {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size > 8u * 1024u * 1024u) {
+        std::cerr << path.string() << ": not readable, or larger than 8 MiB\n";
+        return 1;
+    }
+    bool ok = false;
+    const auto bytes = readFile(path, ok);
+    if (!ok) {
+        std::cerr << "cannot read " << path.string() << '\n';
+        return 1;
+    }
+    const auto split = k5000::sysex::splitFrames(bytes, bytes.size() + 2);
+    std::cout << path.filename().string() << ": " << bytes.size() << " bytes, " << split.frames.size()
+              << " SysEx message(s)\n";
+    std::size_t index = 0;
+    for (const auto& frame : split.frames) {
+        std::cout << "  #" << ++index << "  " << frame.size() << " bytes  header";
+        for (std::size_t i = 0; i < frame.size() && i < 10; ++i) {
+            std::cout << ' ' << std::hex << std::setw(2) << std::setfill('0') << int{frame[i]};
+        }
+        std::cout << std::dec << std::setfill(' ') << '\n';
+    }
+    for (const auto& report : split.reports) {
+        std::cout << "  [problem] " << k5000::sysex::toString(report.problem) << " (" << report.bytes
+                  << " bytes)\n";
+    }
+    if (split.endsInsideFrame) {
+        std::cout << "  [problem] the file ends inside a message\n";
+    }
+    return split.reports.empty() && !split.endsInsideFrame ? 0 : 1;
+}
+
 int usage() {
     std::cerr << "k5000cli - K5000 Librarian diagnostic tool\n\n"
                  "  k5000cli formats\n"
@@ -322,7 +357,8 @@ int usage() {
                  "  k5000cli img <file.IMG>\n"
                  "  k5000cli img-extract <file.IMG> <output-directory>\n"
                  "  k5000cli img-create --experimental <new.IMG> <file>...\n"
-                 "  k5000cli ka1-rename --experimental <in.KA1> <new.KA1> <name>\n\n"
+                 "  k5000cli ka1-rename --experimental <in.KA1> <new.KA1> <name>\n"
+                 "  k5000cli syx <file.SYX>\n\n"
                  "Input files are never modified. Extraction never overwrites.\n";
     return 2;
 }
@@ -344,6 +380,9 @@ int main(int argc, char** argv) {
     }
     if (args[0] == "img-create") {
         return commandImageCreate(std::vector<std::string>(args.begin() + 1, args.end()));
+    }
+    if (args[0] == "syx" && args.size() == 2) {
+        return commandSysex(std::filesystem::path(args[1]));
     }
     if (args[0] == "ka1-rename") {
         return commandKa1Rename(std::vector<std::string>(args.begin() + 1, args.end()));
