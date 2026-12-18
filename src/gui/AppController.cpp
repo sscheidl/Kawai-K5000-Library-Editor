@@ -456,6 +456,49 @@ bool AppController::openProject(const QString& path, LoadedProject* report) {
     return true;
 }
 
+bool AppController::openDiskImage(const QString& path) {
+    auto opened = std::make_unique<OpenedImage>(openImage(toPath(path)));
+    if (!opened->usable) {
+        Q_EMIT statusMessage(tr("Not opened: %1.").arg(toQString(opened->message)), true);
+        return false;
+    }
+    const auto& image = opened->image;
+    const auto files = std::count_if(image.files.begin(), image.files.end(),
+                                     [](const fat12::FileEntry& f) { return !f.directory; });
+    const bool clean = image.validationState == ValidationState::Valid;
+    diskImage_ = std::move(opened);
+    Q_EMIT diskImageChanged();
+    Q_EMIT statusMessage(tr("Opened disk image %1: %n file(s)%2.", nullptr, static_cast<int>(files))
+                             .arg(toQString(diskImage_->path.filename()),
+                                  clean ? QString() : tr(", with problems - see the diagnostics")),
+                         !clean);
+    return true;
+}
+
+void AppController::closeDiskImage() {
+    if (diskImage_) {
+        diskImage_.reset();
+        Q_EMIT diskImageChanged();
+    }
+}
+
+std::vector<ExportResult> AppController::extractFromImage(const std::vector<const fat12::FileEntry*>& files,
+                                                          const QString& directory, bool keepFolders) {
+    if (!diskImage_) {
+        return {};
+    }
+    std::vector<ExportResult> results = extractImageFiles(*diskImage_, files, toPath(directory), keepFolders);
+    const int written = static_cast<int>(
+        std::count_if(results.begin(), results.end(), [](const ExportResult& r) { return r.ok(); }));
+    const int refused = static_cast<int>(results.size()) - written;
+    QString text = tr("%n file(s) extracted", nullptr, written);
+    if (refused > 0) {
+        text += tr(", %n not extracted", nullptr, refused);
+    }
+    Q_EMIT statusMessage(text + QLatin1Char('.'), refused > 0);
+    return results;
+}
+
 ExportResult AppController::exportToFile(const PresetPtr& preset, const QString& file) {
     if (!preset) {
         return {};

@@ -8,6 +8,7 @@
 // particular input device (specification sections 15 and 33).
 
 #include "k5000/core/CommandStack.h"
+#include "k5000/library/DiskImage.h"
 #include "k5000/library/Exporter.h"
 #include "k5000/library/Importer.h"
 #include "k5000/library/Library.h"
@@ -111,6 +112,16 @@ public:
     /// is left exactly as it was. `loaded` receives the counts and problems.
     bool openProject(const QString& path, library::LoadedProject* loaded = nullptr);
 
+    // --- disk images (read-only) --------------------------------------------
+    /// Read and parse an image. On failure the previously open image stays.
+    bool openDiskImage(const QString& path);
+    void closeDiskImage();
+    /// Null when no image is open.
+    [[nodiscard]] const library::OpenedImage* diskImage() const noexcept { return diskImage_.get(); }
+    [[nodiscard]] std::vector<library::ExportResult>
+    extractFromImage(const std::vector<const fat12::FileEntry*>& files, const QString& directory,
+                     bool keepFolders);
+
     // --- export -----------------------------------------------------------
     [[nodiscard]] library::ExportResult exportToFile(const library::PresetPtr& preset, const QString& file);
     [[nodiscard]] std::vector<library::ExportResult>
@@ -130,6 +141,7 @@ Q_SIGNALS:
     void libraryReset();
     /// The project path or the modified state may have changed.
     void projectStateChanged();
+    void diskImageChanged();
 
 private:
     bool applyPlan(const library::Plan& plan);
@@ -154,6 +166,8 @@ private:
     /// refers to those presets, not to whatever sits in the slots later.
     std::vector<library::PresetPtr> cutPresets_;
     std::vector<library::PresetPtr> copied_;
+
+    std::unique_ptr<library::OpenedImage> diskImage_;
 
     QString projectPath_;
     bool libraryDirty_ = false;

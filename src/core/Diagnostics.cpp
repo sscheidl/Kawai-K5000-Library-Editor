@@ -75,6 +75,38 @@ std::string_view toString(DiagnosticCode code) noexcept {
         return "slot could not be read";
     case DiagnosticCode::BankBaseAddressSuspect:
         return "every occupied slot failed its checksum - the derived base address is suspect";
+    case DiagnosticCode::ImageUnexpectedSize:
+        return "not the size of a 1.44 MB floppy image";
+    case DiagnosticCode::ImageBootSignatureMissing:
+        return "boot sector signature 0x55AA missing";
+    case DiagnosticCode::ImageGeometryNotSupported:
+        return "boot sector does not describe a standard 1.44 MB FAT12 floppy";
+    case DiagnosticCode::ImageMediaDescriptorMismatch:
+        return "media descriptor in the FAT does not match the boot sector";
+    case DiagnosticCode::ImageFatCopiesDiffer:
+        return "the two FAT copies differ";
+    case DiagnosticCode::ImageClusterOutOfRange:
+        return "cluster number outside the data area";
+    case DiagnosticCode::ImageClusterChainLoop:
+        return "cluster chain loops back on itself";
+    case DiagnosticCode::ImageClusterCrossLinked:
+        return "cluster belongs to more than one file";
+    case DiagnosticCode::ImageClusterChainTooShort:
+        return "cluster chain ends before the file size it declares";
+    case DiagnosticCode::ImageClusterChainTooLong:
+        return "cluster chain is longer than the file size needs";
+    case DiagnosticCode::ImageFreeClusterInChain:
+        return "cluster chain runs into a free cluster";
+    case DiagnosticCode::ImageBadClusterInChain:
+        return "cluster chain runs into a cluster marked bad";
+    case DiagnosticCode::ImageDirectoryEntryInvalid:
+        return "invalid directory entry";
+    case DiagnosticCode::ImageDirectoryTooDeep:
+        return "directories nested too deeply or looping";
+    case DiagnosticCode::ImageLostClusters:
+        return "clusters allocated in the FAT but used by no file";
+    case DiagnosticCode::ImageLongFileNamesIgnored:
+        return "long file name entries present; only the 8.3 names are used";
     }
     return "unknown diagnostic";
 }

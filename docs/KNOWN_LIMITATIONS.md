@@ -89,12 +89,21 @@ Multi SysEx have not been examined. No MIDI port is ever opened.
 **No Multi (KC1/KCA), no arpeggio data (KRA).** Such files are named in the
 Import Report as "not read by this version" and otherwise left alone.
 
-**No FAT12/IMG, no Gotek workflow.** Nothing is implemented.
+**Disk images can be read, not written (stage E3a).** A 1.44 MB FAT12 `.IMG`
+opens read-only on the Disk Images page: files, sizes, clusters,
+fragmentation, free space, and every inconsistency. Selected files or all of
+them can be copied out byte for byte into new files. Not yet possible:
+creating, editing or saving an image, Deep Extract (KAA inside an image
+straight into the Library - extract the KAA, then import it), and building an
+image from the workspace. Other floppy formats (720 KB, HFE) are not read; an
+image whose boot sector describes another layout is reported and not
+traversed. The reader is `Experimental`: it has not yet met the 15 corpus
+images, and nothing has been tried on a Gotek.
 
 **No banks E/F.** Only the A and D workspaces exist.
 
-**GUI gaps against `UI_SPEC.md`:** Multis, Disk Images, SysEx and Settings are
-visible but disabled; there is no navigation history (Mouse 4/5), no drag-out
+**GUI gaps against `UI_SPEC.md`:** Multis, SysEx and Settings are visible but
+disabled; the Disk Images page has no drag-and-drop yet; there is no navigation history (Mouse 4/5), no drag-out
 to the file manager, and a file dropped on a bank goes to the Library rather
 than straight into a slot.
 

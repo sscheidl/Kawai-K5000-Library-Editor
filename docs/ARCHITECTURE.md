@@ -128,6 +128,17 @@ an import happened since.
 Library removal (`LibraryCommands.h`) is an ordinary command on the same
 history as the workspace, so one Undo reverts whichever came last.
 
+## Disk images (stage E3a)
+
+`src/disk/fat12` is a format library like `ka1` and `kaa`: pure functions over
+bytes, Qt-free, never writing. `fat12::parse` validates the BPB, compares the
+two FAT copies, walks the directories and every cluster chain, and attaches
+diagnostics per file; `fat12::readFile` returns a file's bytes only when its
+chain is consistent. `library::openImage` reads the image into memory once,
+and `library::extractImageFiles` writes copies through the same no-replace,
+read-back path as the KA1 exporter (`library::writeNewFileExactly`). The GUI's
+Disk Images page only displays this and forwards the extraction.
+
 ## GUI build notes
 
 - `src/gui` is compiled with `QT_NO_KEYWORDS`. The Qt-free libraries use `slots`
