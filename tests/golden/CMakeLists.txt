@@ -1,5 +1,6 @@
 add_executable(k5000_golden_tests
     test_corpus.cpp
+    test_formats_corpus.cpp
     test_image_corpus.cpp
     test_library_corpus.cpp
     test_rename_corpus.cpp
@@ -16,6 +17,7 @@ target_link_libraries(k5000_golden_tests PRIVATE
     k5000::ka1
     k5000::kaa
     k5000::library
-    k5000::sysex)
+    k5000::sysex
+    k5000::kc1)
 
 catch_discover_tests(k5000_golden_tests)
