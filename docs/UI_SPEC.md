@@ -32,7 +32,10 @@ the specification; it records how far the code has come.
 | Dropping a KAA offers "open as bank / insert / add to Library" | not implemented - a KAA is always added to the Library. Opening as a bank needs bank semantics that do not exist yet |
 | Rename (E2b) | *Edit → Rename as New KA1...* (`F2`, Library context menu): one preset that reads as `Valid`; asks for a name (1-8 printable ASCII characters, asked again with the reason when refused) and a new file; writes a copy in which only the name and the checksum differ and adds it to the Library. Off until *Edit → Enable Experimental Preset Renaming* for the session |
 | Disk Images workspace (E3a, E3b) | one image at a time: file table (name, bytes, clusters, fragmented, start, status), used/free space, diagnostics; Extract Selected / Extract All; New, Add Files (also by drop from the file manager), Replace, Rename, Remove, Save Image As (new file only, behind *Enable Experimental Image Writing*). The title shows unsaved changes or why an image is read-only |
-| Multis, SysEx, Settings workspaces | not started |
+| Multis workspace (E2d) | read-only table of opened KCA/KC1/SysEx Multis; each section shows what it plays in the current workspace, empty targets marked; File → Open Multis / Close Multis |
+| Bank writing (E2c, E4) | Bank menu: Enable Experimental Bank and SysEx Writing (per session), Save Bank as KAA, Save Bank as SysEx, Export Slot as SysEx, SysEx Unit Channel; Disk menu: New Image from Workspace Banks, Extract All into the Library |
+| Banks E/F (ME-1) | Bank menu: ME-1 Memory Expansion Installed; adds E/F switch buttons and Add to Bank E/F; dual layout shows the pair of the shown bank |
+| SysEx (device), Settings workspaces | not started - no MIDI port in this version |
 
 Two terms the application keeps apart, because confusing them loses work:
 

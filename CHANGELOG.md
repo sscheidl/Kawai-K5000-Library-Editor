@@ -6,6 +6,45 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added — stages E2c-E5: banks E/F, KAA and SysEx writing, Multis, the dump protocol
+
+All new writers are `Experimental` and sit behind per-session switches
+(decision Q4). Format facts come from Edisyn, KnobKraft, k5ktools/KSynthLib and
+Jens Groh's tools (facts only, no code copied) and three third-party K5000R
+captures; they are recorded with sources and contradictions in
+`docs/FORMAT_NOTES.md`. None has met the private corpus yet: the new golden
+tests are prepared and skip without it.
+
+- **Banks E and F (ME-1)** in the workspace and in projects, shown when the
+  user marks an ME-1 as installed (it cannot be detected without MIDI). The
+  dual layout shows A|D or E|F.
+- **KAA bank builder** (`kaa::buildBank`): slot order, ADD-kit pointers by
+  source, zero fill, verified by the reader; refuses empty or overfull banks and
+  damaged patches. *Bank → Save Bank as KAA*; `k5000cli kaa-build`.
+- **KC1/KCA reader** (`kc1`): names, mute bits, the Single each section refers
+  to, checksums reported. Multis page (read-only) resolving every section
+  against the workspace; status-bar notice when a change touches a referenced
+  slot. `k5000cli kca` lists and slices a KCA into KC1 files.
+- **K5000 SysEx codecs** (`sysex`): framing on a byte stream, one-Single and
+  bank dumps with the tone map, Multi dumps, requests, write replies, identity.
+  The importer reads Singles from `.SYX` files; *Save Bank as SysEx*, *Export
+  Slot as SysEx*, unit channel setting; `k5000cli syx`, `syx-extract`, `to-syx`.
+- **Dump protocol** (`device`): transport contract, deterministic fake
+  transport and clock, bounded and cancellable waits, stale-reply drain,
+  foreign replies ignored; requests and sends to RAM with optional write
+  reply. No real MIDI port, no flash write, no retries.
+- **Disk images:** Deep Extract (extract, then import from the folder) and New
+  Image from Workspace Banks.
+- **Tests:** 54 new unit test cases, 5 new GUI cases, 7 new corpus-gated golden
+  tests (bank rebuild and kit-pointer placement, KCA checksums, SysEx layout and
+  byte-exact re-encoding, header survey, a text-mode probe for the malformed KA1
+  files).
+
+### Changed
+
+- KAA writing is `Experimental` (was `Unsupported`). The KAA test fixture sets
+  ADD-kit pointers by source index, as observed on a real bank.
+
 ### Added — stage E2b, renaming a preset (experimental)
 
 - **A name-only KA1 writer** (`k5000/ka1/Writer.h`). It replaces the 8 bytes

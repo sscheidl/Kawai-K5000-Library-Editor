@@ -25,16 +25,24 @@ the 8-character name and the checksum differ. KA1 writing is `Experimental`,
 off until switched on for the session (Edit menu, or `k5000cli ka1-rename
 --experimental`), and a damaged preset is never renamed.
 
-What it does **not** do yet: write or rebuild a KAA bank, change any other part
-of a preset, read SysEx or Multi (KC1/KCA), or talk MIDI. Every write path below
-`GoldenTested` is off by default. Nothing has been tested on a real K5000.
+Since the remaining stages (E2c-E5): banks E and F for an ME-1; SysEx files
+imported into the Library; workspace banks saved as KAA or SysEx bank dumps and
+single slots as SysEx; disk images built from the workspace banks; Multis (KCA,
+KC1, SysEx) shown read-only with what each section plays; Deep Extract from an
+image; and the K5000 dump protocol, tested against a simulated instrument.
+Every writer is `Experimental` and off until switched on for the session.
+
+What it does **not** do yet: talk to a real MIDI port (the protocol waits for a
+transport chosen separately), write or edit a Multi, change any part of a preset
+other than its name, or read KRA files. Nothing has been tested on a real K5000;
+the new formats have not yet met the private corpus either.
 See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 Work proceeds in the stages fixed by [decision Q8](docs/OPEN_QUESTIONS.md),
 each in its own small pull request:
 
 ```
-E1 offline library  →  E2a projects  →  E3a/E3b disk images  →  E2b KA1 rename (this)  →  E2 bank formats, KC1/KCA, ME-1 banks
+E1 offline library  →  E2a projects  →  E3a/E3b disk images  →  E2b KA1 rename  →  E2c-E5 banks, Multis, SysEx, integration (this)
 →  E3 Gotek / FAT12 disk images  →  E4 K5000 SysEx protocol  →  E5 integration
 ```
 

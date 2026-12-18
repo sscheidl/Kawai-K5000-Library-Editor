@@ -6,7 +6,8 @@ Kept honest and current. An empty section is better than an optimistic one.
 
 A native desktop application (Qt 6 Widgets) for an **offline patch library**:
 
-- **Import** — KA1 files, KAA banks and folders (recursively), from the menu,
+- **Import** — KA1 files, KAA banks, `.SYX` files with K5000 Single dumps
+  (one-Single and bank dumps) and folders (recursively), from the menu,
   by dropping them on the Library, or as command-line arguments. Read-only.
   Every file gets its own line in the Import Report; one bad file never stops
   a batch.
@@ -15,7 +16,7 @@ A native desktop application (Qt 6 Widgets) for an **offline patch library**:
   by any column. Sorting and searching change the list only.
 - **Inspector** — raw name bytes, per-source wave kit numbers, stored and
   calculated checksum, every diagnostic, and the format's verification level.
-- **Bank A / Bank D workspace** — place presets from the Library, move, copy,
+- **Bank A / D workspace, and E / F with an ME-1** — place presets from the Library, move, copy,
   swap, clear, close gaps, sort slots by name; drag-and-drop and
   Cut/Copy/Paste; Undo/Redo for all of it. An occupied slot is never
   overwritten: such an operation is refused whole.
@@ -23,7 +24,18 @@ A native desktop application (Qt 6 Widgets) for an **offline patch library**:
   verified by reading it back before it gets its name. An existing file is
   never overwritten.
 
-Underneath, unchanged: the read-only **KA1** parser and **KAA** bank reader.
+- **Multis (read-only)** — KCA, KC1 and SysEx Multi dumps, each section shown
+  with what it plays in the current workspace.
+- **Experimental writers, each behind a per-session switch** — rename a KA1
+  as a new file; save a bank as KAA or as a SysEx bank dump; export a slot as
+  a SysEx dump; build a disk image from the workspace banks; create and edit
+  disk images.
+- **K5000 dump protocol** — codecs and a bounded, cancellable request/send
+  protocol, tested against a simulated instrument on a fake transport. There
+  is no real MIDI port.
+
+Underneath: the **KA1** parser and **KAA** bank reader (`GoldenTested`), and
+new Experimental readers for KC1/KCA and K5000 SysEx.
 
 ## What does not work yet
 
@@ -31,7 +43,8 @@ Underneath, unchanged: the read-only **KA1** parser and **KAA** bank reader.
 for every format and a unit test asserts it. "Export as KA1" copies the imported
 payload byte for byte and cannot change one. The only writers are
 `Experimental` and off until the user enables them for the session: disk
-images (stage E3b) and renaming a KA1 (stage E2b).
+images (stage E3b), renaming a KA1 (stage E2b), and banks as KAA or SysEx and
+presets as SysEx (stages E2c, E4).
 
 - **Renaming changes the name and nothing else** (stage E2b). It writes a new
   KA1 in which only the 8 name bytes and the patch checksum differ; every
@@ -47,10 +60,28 @@ images (stage E3b) and renaming a KA1 (stage E2b).
   so a renamed preset needs a file of its own: it is written as a new KA1 and
   added to the Library. The workspace slot keeps the original until the copy is
   placed there.
-- **Bank rebuilding is blocked.** Reading a bank is proven; the allocation rule,
-  the meaning of the gaps in a fragmented bank, and whether the instrument
-  requires address-ordered patches are all unknown. **The Bank A/D workspace is
-  therefore an arrangement on screen: no KAA can be written from it.**
+- **A built bank is a new layout, not a copy.** The KAA builder packs the
+  patches in slot order from a fixed base, sets ADD-kit pointers by source and
+  zero-fills the rest - rules taken from observed banks and third-party
+  captures. Real banks differ in base address and leftover data; whether the
+  K5000 accepts every such layout is unknown until it is loaded on one.
+- **Only Valid presets go into a bank or a SysEx dump.** A preset with a wrong
+  checksum can still be exported byte for byte as a KA1, but never written
+  into a bank or sent. An empty bank is refused (reported to corrupt the
+  instrument's memory).
+- **No real MIDI.** No port is enumerated, opened or written. The protocol code
+  is ready for a transport; which MIDI backend provides it is a separate
+  decision (issue 3, E4). There is no flash write, backup, reset or retry: a
+  dump sent to a K5000 would go to its working memory only.
+- **SysEx facts are partly unconfirmed.** The Single dump layouts match three
+  third-party captures; the Multi dumps, the write replies (complete/error)
+  and the identity reply are from code only. A `.SYX` file with Multi dumps is
+  opened on the Multis page, not imported as Singles.
+- **Multis are read-only.** No Multi is written or edited; a KC1 is only a
+  byte-exact slice of a KCA. A Multi refers to slots, so moving a preset
+  changes what it plays - shown on the Multis page and in the status bar, not
+  prevented. Multis are not saved in a project.
+- **KRA files** are recognised by extension only.
 
 **Projects store references, not presets.** A `.k5kproj` file holds, per
 Library entry, the source path (absolute and relative to the project), the slot,
@@ -129,14 +160,15 @@ files - and saved **as a new file**. Limits, all deliberate:
   shortened silently: the user is asked for a name.
 - **No Undo for image edits** - they are in memory until saved, and closing,
   opening or creating another image asks first.
-- Not yet: Deep Extract (KAA inside an image straight into the Library),
-  building an image directly from the bank workspace (it cannot write a KAA),
+- Deep Extract copies the image's files into a folder and imports the K5000
+  files from there, so Library entries refer to real files. Not supported:
   other floppy formats (720 KB, HFE).
 
-**No banks E/F.** Only the A and D workspaces exist.
+**Banks E/F need the user's word.** The application cannot detect an ME-1;
+E and F are shown only when the user marks one as installed (Bank menu).
 
-**GUI gaps against `UI_SPEC.md`:** Multis, SysEx and Settings are visible but
-disabled; the Disk Images page has no drag-and-drop yet; there is no navigation history (Mouse 4/5), no drag-out
+**GUI gaps against `UI_SPEC.md`:** SysEx (device) and Settings are visible but
+disabled - there is no MIDI port to drive; the Disk Images page has no drag-and-drop yet; there is no navigation history (Mouse 4/5), no drag-out
 to the file manager, and a file dropped on a bank goes to the Library rather
 than straight into a slot.
 
@@ -149,7 +181,7 @@ discovery.
 
 ME-1 banks E/F and the K5000 SysEx device protocol were on this list and were
 moved into Version 1 by [decision Q8](OPEN_QUESTIONS.md) (stages E2 and E4).
-Neither is implemented yet.
+Both are implemented as Experimental, without a real MIDI port.
 
 No deduplication subsystem (§21). Physical deletion of source files is
 deliberately not implemented (§24); "remove from workspace" never touches the
@@ -179,8 +211,8 @@ Recorded in full in [`FORMAT_NOTES.md`](FORMAT_NOTES.md):
 - Most of the 82-byte common block is unidentified and carried verbatim.
 - The 806-byte ADD wave kit's internal layout is unknown; it is copied and
   checksummed, never interpreted.
-- The PCM wave kit numbering (observed range 341..511) is unexplained. This does
-  not affect V1, which only needs the `== 512` additive test.
+- The PCM wave kit numbering (observed range 341..511) matches Edisyn's split
+  (bank B uses 0-340). V1 only needs the `== 512` additive test.
 - One corpus file is structurally ambiguous and is reported as such rather than
   guessed. 25 more are malformed and are rejected with a reason.
 

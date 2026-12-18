@@ -28,10 +28,14 @@ DLLs produced by `windeployqt`; Qt sources are not modified.
 ## Documentation sources
 
 Format research draws on publicly available documentation and prior community
-work, cited in [`FORMAT_NOTES.md`](FORMAT_NOTES.md): Kawai's own documentation and
-MIDI implementation, the digitalsynth.net analysis of K5000 patch data files,
-Edisyn, KSynthLib / k5ktool, and the historical `KA1toKAA` / `KAAtoKA1` /
-`kaanalyz` tools. No third-party source code is copied into this repository.
+work, cited in [`FORMAT_NOTES.md`](FORMAT_NOTES.md) with the revision consulted:
+the digitalsynth.net analysis of K5000 patch data files; Edisyn (Apache-2.0);
+KnobKraft-orm's K5000 adaptation and its three captured bank dumps (AGPL-3.0);
+k5ktools and KSynthLib (MIT); and Jens Groh's 1999 `kaatoka1` / `kaanalyz` tools
+as archived in forum posts. They were read for facts about file and message
+layouts, which were then re-implemented and tested here. **No third-party source
+code, and none of the captured dumps, is copied into this repository**; the
+tests use synthetic data built from the documented layouts.
 
 ## Vendored code
 
