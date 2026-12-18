@@ -125,7 +125,7 @@ TEST_CASE("a KCA is 64 Multis, each a byte-exact slice", "[kc1][kca]") {
     CHECK(parseMultiBank(std::vector<std::uint8_t>(6655, 0)).validationState == ValidationState::Malformed);
 }
 
-TEST_CASE("Multi parsing is Experimental and writing Unsupported", "[kc1][verification]") {
-    CHECK(support().parsing == VerificationLevel::Experimental);
+TEST_CASE("Multi parsing is GoldenTested and writing Unsupported", "[kc1][verification]") {
+    CHECK(support().parsing == VerificationLevel::GoldenTested);
     CHECK(support().writing == VerificationLevel::Unsupported);
 }

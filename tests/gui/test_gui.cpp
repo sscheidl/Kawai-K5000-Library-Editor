@@ -719,7 +719,7 @@ void GuiTest::inspectorShowsTheSelectedPreset() {
 void GuiTest::renameIsOffUntilEnabledAndOnlyForHealthyPresets() {
     Session s;
     selectLibraryRows(s.window.libraryPanel(), {"WarmPad"});
-    // KA1 writing is Experimental: off at the start of every session.
+    // KA1 writing is GoldenTested but still behind its switch: off at the start of every session.
     QVERIFY(!s.window.controller().presetRenamingEnabled());
     QVERIFY(!s.window.enablePresetRenamingAction->isChecked());
     QVERIFY(!s.window.renameAction->isEnabled());
@@ -800,7 +800,7 @@ void GuiTest::renameWritesANewKa1AndAddsItToTheLibrary() {
     QCOMPARE(qpath(copy->sourceFile), qpath(out.path() / "Pad 2.KA1"));
     QVERIFY(rowOf(library, QStringLiteral("WarmPad")) >= 0);
     QCOMPARE(s.window.controller().lastImportReport().size(), reportBefore);
-    QVERIFY(s.window.statusBar()->currentMessage().contains(QStringLiteral("Experimental")));
+    QVERIFY(s.window.statusBar()->currentMessage().contains(QStringLiteral("KA1 writing: GoldenTested")));
 
     // The same target again is refused; nothing is overwritten or added.
     names = {QStringLiteral("Other")};

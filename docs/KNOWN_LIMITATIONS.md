@@ -26,16 +26,16 @@ A native desktop application (Qt 6 Widgets) for an **offline patch library**:
 
 - **Multis (read-only)** — KCA, KC1 and SysEx Multi dumps, each section shown
   with what it plays in the current workspace.
-- **Experimental writers, each behind a per-session switch** — rename a KA1
-  as a new file; save a bank as KAA or as a SysEx bank dump; export a slot as
+- **Writers, each behind a per-session switch** — rename a KA1 as a new file
+  (`GoldenTested` since the corpus run of 2026-12-18; the rest `Experimental`); save a bank as KAA or as a SysEx bank dump; export a slot as
   a SysEx dump; build a disk image from the workspace banks; create and edit
   disk images.
 - **K5000 dump protocol** — codecs and a bounded, cancellable request/send
   protocol, tested against a simulated instrument on a fake transport. There
   is no real MIDI port.
 
-Underneath: the **KA1** parser and **KAA** bank reader (`GoldenTested`), and
-new Experimental readers for KC1/KCA and K5000 SysEx.
+Underneath: the **KA1** parser, **KAA** bank reader, **KC1/KCA** reader and
+**FAT12** reader (`GoldenTested`), and an Experimental reader for K5000 SysEx.
 
 ## What does not work yet
 

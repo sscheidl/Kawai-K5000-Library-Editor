@@ -10,8 +10,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 All 33 golden tests ran against the private corpus, 17 of them for the first
 time, on Windows (MSVC) and Linux (GCC, mtools and `fsck.fat` required): 31 pass,
-2 fail. No `VerificationLevel` was changed; some evidence labels in
-`docs/FORMAT_NOTES.md` were.
+2 fail. On the owner's decision, three `VerificationLevel`s were raised to
+`GoldenTested` on this evidence: FAT12 reading, KC1/KCA reading and KA1 rename
+(writing). KA1 rename still needs its explicit switch in the GUI and
+`--experimental` in the CLI; nothing is hardware-tested. Some evidence labels in
+`docs/FORMAT_NOTES.md` were changed as well.
 
 - **Confirmed:** KA1 rename on 6301 presets; the bank builder on all 62 clean
   banks; KCA size and checksum (832 of 832); Multi bank dumps (8 of 8); FAT12

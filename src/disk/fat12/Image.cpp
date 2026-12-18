@@ -488,9 +488,12 @@ std::optional<std::vector<std::uint8_t>> readFile(std::span<const std::uint8_t> 
 const FormatSupport& support() noexcept {
     static const FormatSupport descriptor{
         "IMG",
-        VerificationLevel::Experimental,
+        VerificationLevel::GoldenTested,
         "FAT12 reading implemented from the public FAT specification and cross-checked against mtools on "
-        "synthetic images in the unit tests. Not yet run against the private corpus images.",
+        "synthetic images in the unit tests. Corpus run 2026-12-18: all 15 corpus images read with the "
+        "standard layout, 1061 files identical to mtools, asserted by the corpus-gated golden tests in "
+        "tests/golden. Those tests skip where no corpus is configured, so public CI does not re-establish "
+        "this level.",
         VerificationLevel::Experimental,
         "Images are built from a model and read back by this reader before they are written; the unit tests "
         "also check them with fsck.fat (dosfstools) and mtools. Not yet tested on the corpus images or on a "

@@ -30,13 +30,12 @@ TEST_CASE("writing is disabled below GoldenTested", "[verification]") {
     CHECK(isSupportedForWriting(VerificationLevel::HardwareVerified));
 }
 
-TEST_CASE("no format currently claims write support", "[verification]") {
-    // Phase stop condition: no mutating writer is enabled by default until it
-    // reaches GoldenTested. KA1 has a name-only writer (stage E2b) and KAA a
-    // bank builder (stage E2c), both Experimental.
-    CHECK(ka1::support().writing == VerificationLevel::Experimental);
+TEST_CASE("only the KA1 name-only writer claims write support", "[verification]") {
+    // KA1 rename (stage E2b) reached GoldenTested with the corpus run of
+    // 2026-12-18; the KAA bank builder (stage E2c) is still Experimental.
+    CHECK(ka1::support().writing == VerificationLevel::GoldenTested);
     CHECK(kaa::support().writing == VerificationLevel::Experimental);
-    CHECK_FALSE(isSupportedForWriting(ka1::support().writing));
+    CHECK(isSupportedForWriting(ka1::support().writing));
     CHECK_FALSE(isSupportedForWriting(kaa::support().writing));
 }
 
@@ -46,7 +45,7 @@ TEST_CASE("image writing is experimental and therefore not supported by default"
     // off unless the user enables it.
     CHECK(fat12::support().writing == VerificationLevel::Experimental);
     CHECK_FALSE(isSupportedForWriting(fat12::support().writing));
-    CHECK(fat12::support().parsing == VerificationLevel::Experimental);
+    CHECK(fat12::support().parsing == VerificationLevel::GoldenTested);
 }
 
 TEST_CASE("nothing claims HardwareVerified during this phase", "[verification]") {

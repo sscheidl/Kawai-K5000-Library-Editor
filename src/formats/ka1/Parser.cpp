@@ -78,12 +78,13 @@ const FormatSupport& support() noexcept {
         "the private corpus (937/937 patch checksums) and asserted by the "
         "corpus-gated golden tests in tests/golden. Those tests skip where no "
         "corpus is configured, so public CI does not re-establish this level.",
-        VerificationLevel::Experimental,
+        VerificationLevel::GoldenTested,
         "Name-only rename (k5000/ka1/Writer.h): the 8-byte name and the "
         "recomputed patch checksum change, every other byte is copied and "
-        "checked. Unit-tested on synthetic patches; the corpus round-trip in "
-        "tests/golden has not yet been run and reported, and nothing is "
-        "hardware-tested. Off unless the user enables it.",
+        "checked. Corpus run 2026-12-18: all 6301 Valid corpus presets renamed "
+        "and re-imported with 0 failures, asserted by the corpus-gated golden "
+        "tests in tests/golden. Nothing is hardware-tested, and the rename stays "
+        "behind its explicit switch in the GUI and --experimental in the CLI.",
         VerificationLevel::Unsupported,
         "No conversion implemented."};
     return descriptor;
