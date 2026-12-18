@@ -8,13 +8,13 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Capability | Implemented | Automated test | Golden/reference test | Hardware test | Remaining risk |
 | --- | --- | --- | --- | --- | --- |
-| KA1 import | yes | yes | yes | — | Read-only. Most common-data bytes remain unidentified. Library/GUI import path tested on synthetic fixtures only |
-| KA1 export | partial | yes | — | — | Byte-exact copy of an imported payload to a new file, read back and reparsed. **Not a serializer**: no modified preset can be written, rename stays blocked |
+| KA1 import | yes | yes | yes | — | Read-only. Most common-data bytes remain unidentified. Library import path run over the whole corpus (2026-12-17); the GUI on top of it only on synthetic fixtures |
+| KA1 export | partial | yes | yes | — | All 5007 usable corpus presets exported, read back byte-identical and re-imported with the same hashes and states. Byte-exact copy of an imported payload to a new file, read back and reparsed. **Not a serializer**: no modified preset can be written, rename stays blocked |
 | KAA import | yes | yes | yes | — | Base = smallest non-zero pointer, validated by checksum on 4072 patches; gap contents unknown |
 | KAA export | — | — | — | — | No writer. Allocation rule and address-ordering requirement unconfirmed |
 | KAA → KA1 mass export | yes | yes | yes | — | Byte-exact extraction; 2210 payloads reproduce a standalone KA1 exactly. GUI batch export uses the same exporter |
 | KAA → SYX mass export | — | — | — | — | SysEx framing unknown |
-| KA1/SYX mass import | partial | yes | — | — | KA1 and KAA: files, folders (recursive), per-file report, cancel. SYX not read |
+| KA1/SYX mass import | partial | yes | yes | — | KA1 and KAA: files, folders (recursive), per-file report, cancel. One report per corpus file, re-import adds nothing. SYX not read |
 | Bank A editing | partial | yes | n/a | n/a | Place, move, copy, swap, clear, compact, sort; no rename, no KAA written from it, not persisted |
 | Bank D editing | partial | yes | n/a | n/a | Same code path as Bank A |
 | Bank capacity validation | partial | yes | — | — | Slot and byte budget shown per workspace bank; over budget warns (Q3). No export gate, because no bank is exported |
@@ -39,8 +39,8 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | IMG modification | yes | yes | — | — | Rebuild from a model, saved only as a new file; clean flat images only. Round trip open → edit → save → reopen → extract tested byte for byte |
 | IMG Extract All | yes | yes | — | n/a | Byte-exact, new files only, read back before naming; inconsistent chains not extracted |
 | IMG Deep Extract | — | — | — | n/a | — |
-| Workspace persistence | partial | yes | n/a | n/a | Library list and Bank A/D saved as references with SHA-256; missing/changed sources reopen as placeholders. Multi and disk-image state do not exist yet |
-| Source-file safety | yes | yes | yes | n/a | Size and mtime of every corpus file re-checked after a full parse run. Import, workspace and export tests re-read the synthetic sources and find them unchanged |
+| Workspace persistence | partial | yes | yes | n/a | A project over all 5030 corpus presets with both banks filled reopens with every entry present. Library list and Bank A/D saved as references with SHA-256; missing/changed sources reopen as placeholders. Multi and disk-image state do not exist yet |
+| Source-file safety | yes | yes | yes | n/a | Size and mtime of every corpus file re-checked after a full parse run, and after import, export of every usable preset and a project save and reopen. Import, workspace and export tests re-read the synthetic sources and find them unchanged |
 | Hardware KA1 validation | n/a | n/a | n/a | — | — |
 | Hardware KAA validation | n/a | n/a | n/a | — | — |
 | Hardware KCA validation | n/a | n/a | n/a | — | — |
@@ -51,10 +51,10 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
 | Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 145 |
-| Golden (Catch2, private corpus) | `tests/golden` | **no - all 8 skip** | 8 |
+| Golden (Catch2, private corpus) | `tests/golden` | **no - all 16 skip** | 16 (8 parser, 8 library) |
 | GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 42 cases in one CTest entry |
 
-The eight skipped golden tests are listed by name at the end of every `ctest`
+The skipped golden tests are listed by name at the end of every `ctest`
 run. A green public run says nothing about the corpus.
 
 ## Reference corpus

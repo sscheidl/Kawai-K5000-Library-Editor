@@ -6,6 +6,21 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Tested — the offline library against the reference corpus
+
+- **Eight golden tests run the library on the real corpus** (`tests/golden/test_library_corpus.cpp`).
+  Until now import, export and projects had met only synthetic fixtures built
+  from the parser's own constants. On the 2026-08-23 corpus: one report per
+  file, 5030 presets (958 loose singles, 4072 bank slots), every payload found
+  verbatim in its source, loose-single hashes matching the Python-generated
+  manifest, 5007 usable, none container-suspect. All 5007 export
+  byte-identical and re-import with the same hashes and states; a second
+  export refuses every existing target; a second import adds nothing; a
+  project over the whole Library with both banks filled reopens with every
+  entry present; no source file changes. Four source mutations (a dropped
+  file, a hash over the wrong bytes, a widened `usable()`, a shifted slot)
+  each turn the suite red.
+
 ### Added — stage E3b, creating and editing disk images
 
 - **New Disk Image**, and editing of opened images: Add Files (by menu or by
