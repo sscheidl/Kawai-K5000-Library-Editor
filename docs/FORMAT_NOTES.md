@@ -457,6 +457,17 @@ corpus images.
 | Every cluster is claimed by the first chain that reaches it; a chain stops at a cluster another file owns (cross-link, both marked). Work is bounded by the image size whatever its contents | project rule; tested with a crafted worst-case image |
 | Files read from a directory that is itself faulty - even if that is found only later - are `StructurallyAmbiguous` | project rule: no guessing |
 
+Corpus run: `tests/golden/test_image_corpus.cpp` reads every `.IMG` of the
+private corpus, checks that every extractable file reads exactly its size,
+parses banks and singles found inside, compares every file with what mtools
+extracts and the free space with `mdir`, rebuilds every editable image and
+compares names, attributes, times, entry bytes 12-19 and contents with the
+original (and runs `fsck.fat` on the rebuild), saves each as a new file, and
+checks that no source image changed. **Install mtools and dosfstools on the
+machine that runs it**: without them the independent checks skip, and a
+mutation that reads the wrong cluster is then caught by nothing else. Until
+it has run on the corpus, both reading and writing stay `Experimental`.
+
 Cross-check: a unit test builds an image with **mtools** (`mformat`, `mcopy`,
 `mdel`, `mmd`) - including a file fragmented by a deletion and a
 subdirectory - and asserts that this reader returns every file byte for byte

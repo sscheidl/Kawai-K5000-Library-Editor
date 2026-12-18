@@ -6,6 +6,17 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Tested — disk images against the reference corpus (prepared)
+
+- Five golden tests (`tests/golden/test_image_corpus.cpp`) for the corpus
+  images: standard layout and exact reads, banks and singles inside images,
+  a byte-for-byte cross-check with mtools, lossless rebuilds of every
+  editable image (checked by `fsck.fat`), and Save As / Extract All leaving
+  every source image untouched. They skip without a corpus; they have been
+  run here only on a small synthetic corpus made with mtools. Two mutations
+  were caught: dropped directory metadata (by the rebuild test) and reads of
+  the wrong cluster (by the mtools cross-check only).
+
 ### Tested — the offline library against the reference corpus
 
 - **Eight golden tests run the library on the real corpus** (`tests/golden/test_library_corpus.cpp`).
