@@ -45,6 +45,7 @@ endfunction()
 k5000_add_subdirectory_if_present(src/core)
 k5000_add_subdirectory_if_present(src/formats)
 k5000_add_subdirectory_if_present(src/disk)
+k5000_add_subdirectory_if_present(src/device)
 k5000_provide_json()
 k5000_add_subdirectory_if_present(src/library)
 
