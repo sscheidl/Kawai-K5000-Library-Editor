@@ -130,6 +130,10 @@ public:
     /// True when the open image can be edited; otherwise imageEditBlocker() says why.
     [[nodiscard]] bool imageEditable() const noexcept { return imageEdit_.has_value(); }
     [[nodiscard]] const QString& imageEditBlocker() const noexcept { return imageEditBlocker_; }
+    /// What editing this image would leave behind (deleted entries), shown before the first edit.
+    [[nodiscard]] const QString& imageEditNotice() const noexcept { return imageEditNotice_; }
+    /// Why the last image edit was refused; empty after a successful one.
+    [[nodiscard]] const QString& lastImageEditError() const noexcept { return lastImageEditError_; }
     /// Edits since the image was opened, created or saved.
     [[nodiscard]] bool imageModified() const noexcept { return imageModified_; }
     /// Each returns false, changing nothing, and reports why when refused.
@@ -195,6 +199,8 @@ private:
     std::unique_ptr<library::OpenedImage> diskImage_;
     std::optional<library::ImageEdit> imageEdit_;
     QString imageEditBlocker_;
+    QString imageEditNotice_;
+    QString lastImageEditError_;
     bool imageModified_ = false;
     bool imageWritingEnabled_ = false;
 

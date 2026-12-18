@@ -515,6 +515,8 @@ void DiskImagePanel::refresh() {
                           "Writing)");
     } else if (!controller_.imageEditable()) {
         title += tr(" (read-only: %1)").arg(controller_.imageEditBlocker());
+    } else if (!controller_.imageEditNotice().isEmpty()) {
+        title += tr(" (note: %1)").arg(controller_.imageEditNotice());
     }
     title_->setText(title);
     const std::size_t used = image.totalDataBytes() - image.freeBytes();

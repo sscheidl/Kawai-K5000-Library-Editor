@@ -35,3 +35,12 @@ if(TARGET k5000_gui AND TARGET Qt6::Test)
 else()
     message(STATUS "Tests: GUI tests skipped (no Qt 6 GUI build or no Qt Test)")
 endif()
+
+# The CLI refuses to write a disk image without --experimental (decision Q4).
+if(TARGET k5000cli)
+    add_test(NAME cli_img_create_requires_experimental
+             COMMAND k5000cli img-create "${CMAKE_CURRENT_BINARY_DIR}/never.img" "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt")
+    set_tests_properties(cli_img_create_requires_experimental PROPERTIES
+        PASS_REGULAR_EXPRESSION "--experimental"
+        FAIL_REGULAR_EXPRESSION "wrote ")
+endif()

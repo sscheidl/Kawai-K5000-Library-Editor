@@ -375,3 +375,166 @@ TEST_CASE("DOS dates and times are packed as FAT expects", "[fat12][writer]") {
     CHECK(time == ((9 << 11) | (30 << 5) | 22));
     CHECK(k5000::library::dosDateTime(1970, 1, 1, 0, 0, 0).first == 0x0021);
 }
+
+TEST_CASE("an unedited image can be saved as straight after opening", "[fat12][writer][edit]") {
+    // Codex review of PR 8: the edit state started from the bytes that were
+    // read, so a fragmented image - which the builder packs - could not be
+    // saved until something had been edited.
+    using namespace k5000::library;
+    TempDir dir;
+    const auto frag = patternBytes(1500, 2);
+    auto original = k5000::test::makeImage({{"FRAG.KA1", frag, {400, 300, 500}}});
+    const auto source = dir.write("FRAG.IMG", original.bytes);
+    const OpenedImage opened = openImage(source);
+    REQUIRE(opened.image.validationState == ValidationState::Valid);
+
+    const EditStart start = startEditing(opened);
+    REQUIRE(start.ok);
+    CHECK(start.edit.bytes != opened.bytes); // packed, not the fragmented original
+    const auto target = dir.path() / "COPY.IMG";
+    REQUIRE(saveImageAs(start.edit, target).ok());
+    const OpenedImage copy = openImage(target);
+    REQUIRE(copy.usable);
+    CHECK_FALSE(copy.image.files.front().fragmented);
+    CHECK(*fat12::readFile(copy.bytes, copy.image.files.front()) == frag);
+    CHECK(k5000::test::readAll(source) == original.bytes);
+}
+
+TEST_CASE("editing keeps every byte of an untouched directory entry", "[fat12][writer][edit]") {
+    // Codex review of PR 8: creation time, access date and the name-case
+    // flags (entry bytes 12..19) were zeroed by the first edit.
+    auto original = k5000::test::makeImage({{"KEEP.KA1", patternBytes(700, 3), {}}});
+    const std::size_t at = original.entryOffsets[0];
+    for (std::size_t i = 12; i < 20; ++i) {
+        original.bytes[at + i] = static_cast<std::uint8_t>(0x10 + i); // case flags, ctime, cdate, adate
+    }
+    original.bytes[at + 12] = 0x08; // "base name in lower case" (shown as keep.KA1 by Windows)
+    original.bytes[at + 22] = 0x34;
+    original.bytes[at + 24] = 0x99;
+    const std::vector<std::uint8_t> entryBefore(original.bytes.begin() + static_cast<std::ptrdiff_t>(at),
+                                                original.bytes.begin() +
+                                                    static_cast<std::ptrdiff_t>(at + 32));
+
+    const ParseResult parsed = parse(original.bytes);
+    REQUIRE(parsed.image.validationState == ValidationState::Valid);
+    ModelResult edit = modelFromImage(original.bytes, parsed);
+    REQUIRE(edit.ok);
+    edit.model.files.push_back(file("NEW.KA1", patternBytes(254, 9)));
+    const BuildResult rebuilt = build(edit.model);
+    REQUIRE(rebuilt.ok);
+
+    const ParseResult again = parse(rebuilt.bytes);
+    const std::size_t after = again.image.files[0].entryOffset;
+    const std::vector<std::uint8_t> entryAfter(rebuilt.bytes.begin() + static_cast<std::ptrdiff_t>(after),
+                                               rebuilt.bytes.begin() +
+                                                   static_cast<std::ptrdiff_t>(after + 32));
+    // Everything but the start cluster (26-27) is the same; here it is too.
+    CHECK(entryAfter == entryBefore);
+
+    // A rename stores the name as given, so the case flags go.
+    using namespace k5000::library;
+    ImageEdit session{edit.model, rebuilt.bytes};
+    REQUIRE(renameFile(session, 0, name("OTHER.KA1")).ok);
+    const ParseResult renamed = parse(session.bytes);
+    CHECK(session.bytes[renamed.image.files[0].entryOffset + 12] == 0x00);
+    CHECK(session.bytes[renamed.image.files[0].entryOffset + 13] == 0x1D); // creation time kept
+}
+
+// --- Regressions from the independent review of PR 8 -------------------------
+
+TEST_CASE("editing keeps every attribute bit and the label's entry and place", "[fat12][writer][review]") {
+    auto original = k5000::test::makeImage(
+        {{"A.KA1", patternBytes(100, 1), {}}, {"B.KA1", patternBytes(100, 2), {}}}, "");
+    // Attributes: read-only, hidden, system, archive and the two high bits.
+    original.bytes[original.entryOffsets[0] + 11] = 0x27 | 0x40 | 0x80;
+    // A label AFTER the first file, with a timestamp of its own.
+    const std::size_t labelAt = kRootOffset + 2 * kDirEntrySize;
+    const auto label = name("K5000");
+    std::copy(label.begin(), label.end(), original.bytes.begin() + static_cast<std::ptrdiff_t>(labelAt));
+    original.bytes[labelAt + 11] = 0x08;
+    original.bytes[labelAt + 22] = 0x55;
+    original.bytes[labelAt + 24] = 0x66;
+    // Move B behind the label so the label sits between the two files.
+    std::copy_n(original.bytes.begin() + static_cast<std::ptrdiff_t>(original.entryOffsets[1]), kDirEntrySize,
+                original.bytes.begin() + static_cast<std::ptrdiff_t>(labelAt + kDirEntrySize));
+    std::fill_n(original.bytes.begin() + static_cast<std::ptrdiff_t>(original.entryOffsets[1]), kDirEntrySize,
+                0);
+    std::copy_n(original.bytes.begin() + static_cast<std::ptrdiff_t>(labelAt), 2 * kDirEntrySize,
+                original.bytes.begin() + static_cast<std::ptrdiff_t>(original.entryOffsets[1]));
+    std::fill_n(original.bytes.begin() + static_cast<std::ptrdiff_t>(labelAt + kDirEntrySize), kDirEntrySize,
+                0);
+    // Root is now: A, label, B.
+    const ParseResult parsed = parse(original.bytes);
+    REQUIRE(parsed.image.validationState == ValidationState::Valid);
+    REQUIRE(parsed.image.files.size() == 2);
+
+    ModelResult edit = modelFromImage(original.bytes, parsed);
+    REQUIRE(edit.ok);
+    CHECK(edit.model.labelPosition == 1);
+    const BuildResult same = build(edit.model);
+    REQUIRE(same.ok);
+    // An unedited rebuild of a contiguous image reproduces the root directory exactly.
+    CHECK(std::equal(same.bytes.begin() + kRootOffset, same.bytes.begin() + kDataOffset,
+                     original.bytes.begin() + kRootOffset));
+
+    // Removing the file before the label keeps the label before B.
+    k5000::library::ImageEdit session{edit.model, same.bytes};
+    REQUIRE(k5000::library::removeFiles(session, {0}).ok);
+    CHECK(session.model.labelPosition == 0);
+    CHECK(session.bytes[kRootOffset + 11] == 0x08); // label first
+    CHECK(session.bytes[kRootOffset + 22] == 0x55); // with its own time
+    CHECK(parse(session.bytes).image.files.front().name == "B.KA1");
+}
+
+TEST_CASE("removing several files removes exactly those", "[fat12][writer][review]") {
+    k5000::library::ImageEdit edit;
+    edit.bytes = build(edit.model).bytes;
+    for (const char* n : {"A.KA1", "B.KA1", "C.KA1", "D.KA1"}) {
+        REQUIRE(k5000::library::addFile(edit, name(n), {static_cast<std::uint8_t>(n[0])}, 0, 0x0021).ok);
+    }
+    REQUIRE(k5000::library::removeFiles(edit, {2, 0}).ok);
+    const ParseResult parsed = parse(edit.bytes);
+    REQUIRE(parsed.image.files.size() == 2);
+    CHECK(parsed.image.files[0].name == "B.KA1");
+    CHECK(parsed.image.files[1].name == "D.KA1");
+}
+
+TEST_CASE("images whose rebuild would drop data are not editable", "[fat12][writer][review]") {
+    SECTION("lost cluster holding data") {
+        auto built = k5000::test::makeImage({{"A.KA1", patternBytes(10, 1), {}}});
+        k5000::test::setFat(built.bytes, 100, 0xFFF);
+        const ModelResult result = modelFromImage(built.bytes, parse(built.bytes));
+        CHECK_FALSE(result.ok);
+        CHECK(result.message.find("belongs to no file") != std::string::npos);
+    }
+    SECTION("cluster marked bad") {
+        auto built = k5000::test::makeImage({{"A.KA1", patternBytes(10, 1), {}}});
+        k5000::test::setFat(built.bytes, 200, 0xFF7);
+        const ModelResult result = modelFromImage(built.bytes, parse(built.bytes));
+        CHECK_FALSE(result.ok);
+        CHECK(result.message.find("marked bad") != std::string::npos);
+    }
+    SECTION("deleted entries are allowed, and said") {
+        auto built = k5000::test::makeImage(
+            {{"A.KA1", patternBytes(10, 1), {}}, {"GONE.KA1", patternBytes(10, 2), {}}});
+        built.bytes[built.entryOffsets[1]] = 0xE5;
+        k5000::test::setFat(built.bytes, 3, 0x000); // its cluster freed, as DOS does
+        k5000::library::OpenedImage opened;
+        opened.bytes = built.bytes;
+        const ParseResult parsed = parse(built.bytes);
+        opened.image = parsed.image;
+        opened.usable = parsed.usable;
+        const k5000::library::EditStart start = k5000::library::startEditing(opened);
+        REQUIRE(start.ok);
+        CHECK(start.notice.find("1 deleted entry") != std::string::npos);
+    }
+}
+
+TEST_CASE("names ending in a dot and CLOCK$ are refused", "[fat12][writer][review]") {
+    std::string why;
+    CHECK_FALSE(makeShortName("FOO.", why).has_value());
+    CHECK(why.find("ends with a dot") != std::string::npos);
+    CHECK_FALSE(makeShortName("CLOCK$", why).has_value());
+    CHECK_FALSE(makeShortName("clock$.ka1", why).has_value());
+    CHECK(makeShortName("CLOCK", why).has_value());
+}

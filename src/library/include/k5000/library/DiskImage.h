@@ -70,6 +70,19 @@ struct EditResult {
 /// An editable model of `opened`, or why it cannot be edited.
 [[nodiscard]] fat12::ModelResult editableModel(const OpenedImage& opened);
 
+struct EditStart {
+    bool ok = false;
+    std::string message; ///< why the image cannot be edited
+    std::string notice;  ///< what a rebuild leaves behind, if anything
+    ImageEdit edit;
+};
+
+/// Begin editing `opened`. The edit's bytes are what the model BUILDS, not the
+/// bytes that were read: a rebuilt image packs its files together, so even an
+/// unedited Save As writes the rebuilt, verified form - and saveImageAs can
+/// keep insisting that what it writes equals the edit's bytes.
+[[nodiscard]] EditStart startEditing(const OpenedImage& opened);
+
 /// Apply `change` to a copy of `edit.model`, build it, and only if that
 /// succeeds make it the new state. On failure `edit` is unchanged.
 EditResult applyEdit(ImageEdit& edit, const std::function<std::string(fat12::ImageModel&)>& change);

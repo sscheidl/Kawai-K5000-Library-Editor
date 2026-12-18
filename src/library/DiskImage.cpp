@@ -179,6 +179,28 @@ fat12::ModelResult editableModel(const OpenedImage& opened) {
     return fat12::modelFromImage(opened.bytes, parsed);
 }
 
+EditStart startEditing(const OpenedImage& opened) {
+    EditStart start;
+    fat12::ModelResult model = editableModel(opened);
+    if (!model.ok) {
+        start.message = model.message;
+        return start;
+    }
+    fat12::BuildResult built = fat12::build(model.model);
+    if (!built.ok) {
+        start.message = built.message;
+        return start;
+    }
+    start.edit.model = std::move(model.model);
+    start.edit.bytes = std::move(built.bytes);
+    start.ok = true;
+    if (model.deletedEntries != 0) {
+        start.notice = "editing will not carry over the remains of " + std::to_string(model.deletedEntries) +
+                       " deleted entr" + (model.deletedEntries == 1 ? "y" : "ies");
+    }
+    return start;
+}
+
 EditResult applyEdit(ImageEdit& edit, const std::function<std::string(fat12::ImageModel&)>& change) {
     EditResult outcome;
     fat12::ImageModel next = edit.model;
@@ -266,6 +288,9 @@ EditResult renameFile(ImageEdit& edit, std::size_t index, const fat12::ShortName
             }
         }
         model.files[index].name = name;
+        // The name-case flags described the old name; the new one is stored
+        // exactly as given.
+        model.files[index].extra[0] = 0;
         return fat12::checkModel(model);
     });
 }
@@ -279,6 +304,9 @@ EditResult removeFiles(ImageEdit& edit, std::vector<std::size_t> indexes) {
         }
         for (auto it = indexes.rbegin(); it != indexes.rend(); ++it) {
             model.files.erase(model.files.begin() + static_cast<std::ptrdiff_t>(*it));
+            if (*it < model.labelPosition) {
+                --model.labelPosition; // the label keeps its place among the remaining files
+            }
         }
         return {};
     });

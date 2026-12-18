@@ -111,6 +111,10 @@ std::optional<ShortName> makeShortName(std::string_view name, std::string& why) 
         why = "the name before the dot is empty";
         return std::nullopt;
     }
+    if (dot != std::string::npos && ext.empty()) {
+        why = "the name ends with a dot";
+        return std::nullopt;
+    }
     if (base.size() > 8) {
         why = "more than 8 characters before the dot";
         return std::nullopt;
@@ -127,8 +131,8 @@ std::optional<ShortName> makeShortName(std::string_view name, std::string& why) 
         }
     }
     static const std::set<std::string> reserved{
-        "CON",  "PRN",  "AUX",  "NUL",  "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
-        "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"};
+        "CON",  "PRN",  "AUX",  "NUL",  "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",  "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "CLOCK$"};
     if (reserved.count(base) != 0) {
         why = "\"" + base + "\" is a reserved DOS device name";
         return std::nullopt;
@@ -221,15 +225,28 @@ BuildResult build(const ImageModel& model) {
     }
 
     std::size_t entry = kRootOffset;
-    if (model.volumeLabel) {
-        std::copy(model.volumeLabel->begin(), model.volumeLabel->end(),
-                  b.begin() + static_cast<std::ptrdiff_t>(entry));
-        b[entry + 11] = 0x08;
+    const auto writeLabel = [&] {
+        if (!model.volumeLabel) {
+            return;
+        }
+        if (model.labelEntry) {
+            std::copy(model.labelEntry->begin(), model.labelEntry->end(),
+                      b.begin() + static_cast<std::ptrdiff_t>(entry));
+        } else {
+            std::copy(model.volumeLabel->begin(), model.volumeLabel->end(),
+                      b.begin() + static_cast<std::ptrdiff_t>(entry));
+            b[entry + 11] = 0x08;
+        }
         entry += kDirEntrySize;
-    }
+    };
+    const std::size_t labelAt = std::min(model.labelPosition, model.files.size());
 
     std::uint16_t next = kFirstCluster;
-    for (const ModelFile& file : model.files) {
+    for (std::size_t position = 0; position < model.files.size(); ++position) {
+        if (position == labelAt) {
+            writeLabel();
+        }
+        const ModelFile& file = model.files[position];
         const std::size_t count = (file.data.size() + kClusterSize - 1) / kClusterSize;
         const std::uint16_t start = count == 0 ? 0 : next;
         for (std::size_t i = 0; i < count; ++i) {
@@ -247,12 +264,17 @@ BuildResult build(const ImageModel& model) {
 
         std::copy(file.name.begin(), file.name.end(), b.begin() + static_cast<std::ptrdiff_t>(entry));
         b[entry + 11] =
-            static_cast<std::uint8_t>(file.attributes & 0x27); // read-only, hidden, system, archive
+            static_cast<std::uint8_t>(file.attributes & ~0x18); // all but the directory and volume bits
+        std::copy(file.extra.begin(), file.extra.end(), b.begin() + static_cast<std::ptrdiff_t>(entry + 12));
         put16(b, entry + 22, file.time);
         put16(b, entry + 24, file.date);
         put16(b, entry + 26, start);
         put32(b, entry + 28, static_cast<std::uint32_t>(file.data.size()));
         entry += kDirEntrySize;
+    }
+
+    if (labelAt == model.files.size()) {
+        writeLabel();
     }
 
     // Read it back with the reader, which knows nothing about how it was
@@ -312,18 +334,50 @@ ModelResult modelFromImage(std::span<const std::uint8_t> bytes, const ParseResul
     }
     result.model.bootSector = boot;
 
-    // The label is read raw from the root, as written.
+    // A rebuild would drop data in lost clusters and the marks of bad ones;
+    // neither may disappear without the user's say, so such images stay
+    // read-only.
+    if (image.lostClusters != 0) {
+        result.message =
+            std::to_string(image.lostClusters) +
+            " cluster(s) hold data that belongs to no file, which a rebuild would drop; the image can "
+            "be read and extracted, but not edited";
+        return result;
+    }
+    if (image.badClusters != 0) {
+        result.message =
+            std::to_string(image.badClusters) +
+            " cluster(s) are marked bad, which a rebuild would not keep; the image can be read and "
+            "extracted, but not edited";
+        return result;
+    }
+
+    // The label is taken raw from the root, entry and position included.
+    std::size_t labelOffset = 0;
     for (std::size_t at = kRootOffset; at < kDataOffset; at += kDirEntrySize) {
         if (bytes[at] == 0x00) {
             break;
         }
-        if (bytes[at] != 0xE5 && (bytes[at + 11] & 0x3F) != 0x0F && (bytes[at + 11] & 0x08) != 0) {
+        if (bytes[at] == 0xE5) {
+            ++result.deletedEntries;
+            continue;
+        }
+        if ((bytes[at + 11] & 0x3F) != 0x0F && (bytes[at + 11] & 0x08) != 0 && !result.model.volumeLabel) {
             ShortName label{};
             std::copy(bytes.begin() + static_cast<std::ptrdiff_t>(at),
                       bytes.begin() + static_cast<std::ptrdiff_t>(at + 11), label.begin());
+            std::array<std::uint8_t, kDirEntrySize> raw{};
+            std::copy(bytes.begin() + static_cast<std::ptrdiff_t>(at),
+                      bytes.begin() + static_cast<std::ptrdiff_t>(at + kDirEntrySize), raw.begin());
             result.model.volumeLabel = label;
-            break;
+            result.model.labelEntry = raw;
+            labelOffset = at;
         }
+    }
+    if (result.model.volumeLabel) {
+        result.model.labelPosition = static_cast<std::size_t>(
+            std::count_if(image.files.begin(), image.files.end(),
+                          [labelOffset](const FileEntry& f) { return f.entryOffset < labelOffset; }));
     }
 
     for (const FileEntry& file : image.files) {
@@ -347,6 +401,8 @@ ModelResult modelFromImage(std::span<const std::uint8_t> bytes, const ParseResul
         entry.attributes = file.attributes;
         entry.time = file.rawTime;
         entry.date = file.rawDate;
+        std::copy(bytes.begin() + static_cast<std::ptrdiff_t>(file.entryOffset + 12),
+                  bytes.begin() + static_cast<std::ptrdiff_t>(file.entryOffset + 20), entry.extra.begin());
         result.model.files.push_back(std::move(entry));
     }
     result.ok = true;

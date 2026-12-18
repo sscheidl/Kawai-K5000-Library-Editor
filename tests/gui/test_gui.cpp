@@ -1256,9 +1256,14 @@ void GuiTest::aNewImageIsBuiltEditedAndSavedAsANewFile() {
     QVERIFY(s.window.controller().imageModified());
     QVERIFY(s.window.diskImagePanel()->findChild<QLabel*>()->text().contains(QStringLiteral("unsaved")));
 
-    // Adding a second file with a taken name is refused, nothing replaced.
+    // Adding a second file with a taken name is refused, nothing replaced -
+    // and when several are added, every refusal is reported together.
     s.window.controller().addFileToImage(qpath(other), QStringLiteral("LEAD.KA1"));
     QCOMPARE(imageNames(s.window).size(), 2);
+    const auto lead2 = dir.write("again/lead.ka1", k5000::test::patternBytes(10, 5));
+    prompts.report.clear();
+    QCOMPARE(s.window.addFilesToImage({qpath(lead2), qpath(dir.path() / "missing.ka1")}), 0);
+    QVERIFY(prompts.report.contains(QStringLiteral("0 of 2 files")));
 
     // Rename, replace and remove act on the selected row.
     selectImageRows(s.window, {1});
@@ -1361,6 +1366,18 @@ void GuiTest::unsavedImageEditsAreOfferedBeforeTheyAreLost() {
     s.window.newImageAction->trigger();
     QVERIFY(std::filesystem::exists(dir.path() / "KEPT.IMG"));
     QCOMPARE(imageNames(s.window).size(), 0);
+
+    // Closing an image with unsaved edits asks, and Cancel keeps it
+    // (independent review of PR 8: this path was untested).
+    QVERIFY(s.window.controller().addFileToImage(qpath(lead), QStringLiteral("LEAD.KA1")));
+    prompts.unsavedAnswers = {UnsavedChoice::Cancel};
+    s.window.closeImageAction->trigger();
+    QVERIFY(s.window.controller().diskImage() != nullptr);
+    QCOMPARE(imageNames(s.window), QStringList({"LEAD.KA1"}));
+    prompts.unsavedAnswers = {UnsavedChoice::Discard};
+    s.window.closeImageAction->trigger();
+    QVERIFY(s.window.controller().diskImage() == nullptr);
+    s.window.newImageAction->trigger();
 
     // Nothing unsaved: no question.
     const int asked = prompts.unsavedAsked;

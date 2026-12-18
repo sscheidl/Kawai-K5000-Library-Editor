@@ -472,7 +472,8 @@ volume label, root-directory files with their bytes), never patched.
 | --- | --- |
 | Files laid out contiguously from cluster 2 in directory order; both FAT copies identical; FAT[0] = `0xFF0`, FAT[1] = `0xFFF` | FAT specification; checked by `fsck.fat` in the tests |
 | Fresh boot sector: standard BPB, extended signature `0x29`, fixed volume id, label copied from the root (or `NO NAME`), `FAT12   `, a halt-only boot stub, `0x55AA` | modelled on mkfs.fat's 1.44 MB output; `fsck.fat` requires the two labels to agree |
-| An edited image keeps the original boot sector verbatim, and each file's name, attributes (`0x27` mask), time and date | project rule: change only what the edit requires |
+| An edited image keeps the original boot sector verbatim; each file's name, every attribute bit but directory/volume, time and date, and entry bytes 12-19 (name-case flags, creation time and date, access date); and the volume label's whole entry and its place among the files | project rule: change only what the edit requires. A rename clears the name-case flags, since the new name is stored as given |
+| Images with lost or bad clusters are not editable; deleted entries are dropped with a notice | a rebuild cannot keep them; dropping them silently is not allowed |
 | 8.3 names: A–Z, 0–9 and ``!#$%&'()-@^_`{}~``; at most 8 + 3; letters upper-cased; device names refused; nothing else changed | DOS rules |
 | An image is editable only when entirely `Valid`, flat, with a boot signature and no long names | otherwise rebuilding would lose information |
 | Before anything is written, the built bytes are parsed by the reader and every file compared with the model; Save As rebuilds once more and must get the same bytes | project rule (§25) |

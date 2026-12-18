@@ -467,13 +467,17 @@ bool AppController::openDiskImage(const QString& path) {
     const auto files = std::count_if(image.files.begin(), image.files.end(),
                                      [](const fat12::FileEntry& f) { return !f.directory; });
     const bool clean = image.validationState == ValidationState::Valid;
-    fat12::ModelResult model = editableModel(*opened);
-    if (model.ok) {
-        imageEdit_ = ImageEdit{std::move(model.model), opened->bytes};
+    // The display keeps the image as it is on disk until the first edit; the
+    // edit state starts from the rebuilt form, which is what a save writes.
+    EditStart start = startEditing(*opened);
+    if (start.ok) {
+        imageEdit_ = std::move(start.edit);
         imageEditBlocker_.clear();
+        imageEditNotice_ = toQString(start.notice);
     } else {
         imageEdit_.reset();
-        imageEditBlocker_ = toQString(model.message);
+        imageEditBlocker_ = toQString(start.message);
+        imageEditNotice_.clear();
     }
     imageModified_ = false;
     diskImage_ = std::move(opened);
@@ -490,6 +494,7 @@ void AppController::closeDiskImage() {
         diskImage_.reset();
         imageEdit_.reset();
         imageEditBlocker_.clear();
+        imageEditNotice_.clear();
         imageModified_ = false;
         Q_EMIT diskImageChanged();
     }
@@ -520,6 +525,7 @@ void AppController::newDiskImage() {
     edit.bytes = fat12::build(edit.model).bytes;
     imageEdit_ = std::move(edit);
     imageEditBlocker_.clear();
+    imageEditNotice_.clear();
     diskImage_.reset();
     showEditedImage();
     imageModified_ = false;
@@ -529,13 +535,15 @@ void AppController::newDiskImage() {
 
 bool AppController::addFileToImage(const QString& path, const QString& shortName) {
     if (!imageEdit_) {
-        Q_EMIT statusMessage(tr("This image cannot be edited: %1.").arg(imageEditBlocker_), true);
+        lastImageEditError_ = tr("This image cannot be edited: %1.").arg(imageEditBlocker_);
+        Q_EMIT statusMessage(lastImageEditError_, true);
         return false;
     }
     std::string why;
     const auto name = fat12::makeShortName(shortName.toStdString(), why);
     if (!name) {
-        Q_EMIT statusMessage(tr("Not added: \"%1\" - %2.").arg(shortName, toQString(why)), true);
+        lastImageEditError_ = tr("Not added: \"%1\" - %2.").arg(shortName, toQString(why));
+        Q_EMIT statusMessage(lastImageEditError_, true);
         return false;
     }
     std::vector<std::uint8_t> data;
@@ -548,9 +556,11 @@ bool AppController::addFileToImage(const QString& path, const QString& shortName
     const auto [time, date] = nowForDos();
     const EditResult added = addFile(*imageEdit_, *name, std::move(data), time, date);
     if (!added.ok) {
-        Q_EMIT statusMessage(tr("Not added: %1.").arg(toQString(added.message)), true);
+        lastImageEditError_ = tr("Not added: %1.").arg(toQString(added.message));
+        Q_EMIT statusMessage(lastImageEditError_, true);
         return false;
     }
+    lastImageEditError_.clear();
     imageModified_ = true;
     showEditedImage();
     Q_EMIT statusMessage(tr("Added %1 to the image (%2). Not saved yet.")

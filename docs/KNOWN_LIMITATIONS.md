@@ -105,10 +105,14 @@ files - and saved **as a new file**. Limits, all deliberate:
 - **An image is rebuilt, not patched.** Files are packed contiguously in
   directory order; the boot sector, volume label, names, attributes and
   timestamps of files are kept. Deleted entries and lost clusters disappear.
-  Two saves of the same content give identical bytes.
+  Two saves of the same content give identical bytes. Even an unedited
+  image saved as a new file is written in this rebuilt, packed form.
 - **Only clean, flat images can be edited.** An image with any reported
-  problem, a subdirectory, long file names or no boot signature stays
-  read-only (reading and extracting still work); the page says why.
+  problem, a subdirectory, long file names, no boot signature, clusters that
+  hold data but belong to no file, or clusters marked bad stays read-only
+  (reading and extracting still work); the page says why. The remains of
+  deleted entries are not carried over; the page says so before the first
+  edit.
 - **Names must be DOS 8.3 names.** A file whose own name is not one is not
   shortened silently: the user is asked for a name.
 - **No Undo for image edits** - they are in memory until saved, and closing,

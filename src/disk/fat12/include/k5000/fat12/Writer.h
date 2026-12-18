@@ -44,9 +44,13 @@ using ShortName = std::array<std::uint8_t, 11>;
 struct ModelFile {
     ShortName name{};
     std::vector<std::uint8_t> data;
-    std::uint8_t attributes = 0x20; ///< archive
+    std::uint8_t attributes = 0x20; ///< archive; kept whole except the directory and volume bits
     std::uint16_t time = 0;         ///< DOS time
     std::uint16_t date = 0x0021;    ///< DOS date; 1980-01-01 when unknown
+    /// Directory entry bytes 12..19, kept verbatim from an existing image:
+    /// name-case flags (12), creation time in 10 ms (13), creation time (14-15),
+    /// creation date (16-17), last access date (18-19). Zero for new files.
+    std::array<std::uint8_t, 8> extra{};
 };
 
 struct ImageModel {
@@ -55,6 +59,11 @@ struct ImageModel {
     std::optional<std::array<std::uint8_t, kSectorSize>> bootSector;
     /// Raw 11-byte volume label, or empty for none.
     std::optional<ShortName> volumeLabel;
+    /// The label's whole 32-byte entry as found in an existing image
+    /// (attributes, timestamps), written back verbatim. Empty: synthesized.
+    std::optional<std::array<std::uint8_t, kDirEntrySize>> labelEntry;
+    /// How many files precede the label in the root directory.
+    std::size_t labelPosition = 0;
     std::vector<ModelFile> files;
 
     [[nodiscard]] std::size_t clustersNeeded() const noexcept;
@@ -84,6 +93,9 @@ struct ModelResult {
     bool ok = false;
     std::string message; ///< why the image cannot be edited
     ImageModel model;
+    /// Deleted entries in the root whose remains a rebuild does not carry
+    /// over. Not an error - their clusters are free - but worth telling.
+    std::size_t deletedEntries = 0;
 };
 
 /// Make an editable model of a parsed image. Refused when the image is not

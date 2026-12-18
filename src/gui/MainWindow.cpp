@@ -952,6 +952,7 @@ bool MainWindow::maybeSaveImage() {
 
 int MainWindow::addFilesToImage(const QStringList& paths) {
     int added = 0;
+    QStringList refused;
     for (const QString& path : paths) {
         const QString fileName = QFileInfo(path).fileName();
         QString name = fileName;
@@ -964,10 +965,24 @@ int MainWindow::addFilesToImage(const QStringList& paths) {
                                       "have on the disk:")
                                        .arg(fileName, toQString(why)));
             if (name.isEmpty()) {
+                refused << tr("%1: skipped - no 8.3 name given").arg(fileName);
                 continue;
             }
         }
-        added += controller_.addFileToImage(path, name) ? 1 : 0;
+        if (controller_.addFileToImage(path, name)) {
+            ++added;
+        } else {
+            refused << tr("%1: %2").arg(fileName, controller_.lastImageEditError());
+        }
+    }
+    // One message per file would overwrite the last in the status bar; with
+    // anything refused, all of it is shown together.
+    if (!refused.isEmpty()) {
+        extractionReport(tr("%1 of %2 files were added to the image. %3 were not.")
+                             .arg(added)
+                             .arg(paths.size())
+                             .arg(refused.size()),
+                         refused);
     }
     return added;
 }
