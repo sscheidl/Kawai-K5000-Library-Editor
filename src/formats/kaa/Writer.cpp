@@ -54,6 +54,12 @@ BuildResult buildBank(std::vector<BankEntry> entries, std::uint32_t baseAddress)
                           std::string(k5000::toString(parsed.state())) +
                           "; only Valid patches go into a bank");
         }
+        if (std::any_of(e.patch.begin(), e.patch.end(), [](std::uint8_t b) { return b >= 0x80; })) {
+            // Every K5000 patch byte is 7-bit (all 937 complete corpus files);
+            // the checksum cannot see bit 7, so this is checked on its own.
+            return refuse("slot " + std::to_string(e.slot + 1) +
+                          " holds a byte of 0x80 or above; K5000 data is 7-bit");
+        }
         total += e.patch.size();
         singles.push_back(std::move(parsed.single));
     }

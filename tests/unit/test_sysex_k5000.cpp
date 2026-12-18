@@ -136,6 +136,17 @@ TEST_CASE("a bank dump is refused when empty, duplicated, unhealthy or for bank 
     CHECK_FALSE(encodeSingleBlock(0, SingleBank::A, {{0, p}, {1, bad}}).ok);
 }
 
+TEST_CASE("a patch with a high-bit byte is never framed, though its checksum still matches",
+          "[sysex][k5000]") {
+    auto patch = makeSingle("High", {pcm});
+    patch[1] ^= 0x80; // invisible to the 7-bit checksum
+    REQUIRE(ka1::parse(patch).state() == ValidationState::Valid);
+    const EncodeResult one = encodeOneSingle(0, SingleBank::A, 0, patch);
+    CHECK_FALSE(one.ok);
+    CHECK(one.message.find("0x80") != std::string::npos);
+    CHECK_FALSE(encodeSingleBlock(0, SingleBank::A, {{0, makeSingle("Ok", {pcm})}, {1, patch}}).ok);
+}
+
 TEST_CASE("a bank dump larger than a bank's memory is refused", "[sysex][k5000]") {
     const auto big = makeSingle("Big", {add, add, add, add, add, add}); // 5414 bytes
     std::vector<BlockEntry> entries;

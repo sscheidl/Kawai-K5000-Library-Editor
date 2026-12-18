@@ -236,6 +236,15 @@ std::optional<std::string> notHealthy(std::span<const std::uint8_t> patch) {
         return "the patch reads as " + std::string(k5000::toString(parsed.state())) +
                "; only a Valid patch is sent or written as SysEx";
     }
+    // The KA1 parser does not require 7-bit bytes, and flipping bit 7 does not
+    // change a 7-bit checksum. Inside SysEx such a byte is a status byte that
+    // ends the message, so it is refused here, not framed.
+    const auto high = std::find_if(patch.begin(), patch.end(), [](std::uint8_t b) { return b >= 0x80; });
+    if (high != patch.end()) {
+        return "the patch holds a byte of 0x80 or above at offset " +
+               std::to_string(static_cast<std::size_t>(high - patch.begin())) +
+               "; every K5000 data byte is 7-bit, so it cannot be framed as SysEx";
+    }
     return std::nullopt;
 }
 

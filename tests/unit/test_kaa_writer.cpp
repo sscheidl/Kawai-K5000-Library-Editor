@@ -89,6 +89,11 @@ TEST_CASE("a bank is refused when empty, overfull, duplicated or holding a damag
     CHECK(damaged.message.find("slot 2") != std::string::npos);
     CHECK(damaged.bytes.empty());
 
+    auto high = p;
+    high[1] ^= 0x80; // the checksum cannot see bit 7
+    REQUIRE(ka1::parse(high).state() == ValidationState::Valid);
+    CHECK_FALSE(buildBank({{0, high}}).ok);
+
     // 30 six-ADD patches need 30 * 5414 = 162420 bytes, beyond 131072.
     const auto big = makeSingle("Big", {add, add, add, add, add, add});
     std::vector<BankEntry> many;
