@@ -6,6 +6,7 @@
 
 #include <QCheckBox>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QDragEnterEvent>
 #include <QFormLayout>
 #include <QHeaderView>
@@ -383,6 +384,179 @@ void InspectorPanel::showPreset(const PresetPtr& preset, std::optional<SlotRef> 
     for (const Diagnostic& diagnostic : single.diagnostics) {
         lines << tr("[%1] %2").arg(toQString(k5000::toString(diagnostic.severity)),
                                    toQString(diagnostic.message()));
+    }
+    diagnostics_->setPlainText(lines.join(QLatin1Char('\n')));
+}
+
+// --- DiskImagePanel -------------------------------------------------------------
+
+DiskImagePanel::DiskImagePanel(AppController& controller, QWidget* parent)
+    : QFrame(parent), controller_(controller), title_(makeLabel(tr("Disk Image"), "panelTitle", this)),
+      summary_(makeLabel({}, "panelStat", this)), table_(new QTableWidget(this)),
+      diagnostics_(new QPlainTextEdit(this)) {
+    setObjectName(QStringLiteral("panel"));
+    summary_->setWordWrap(true);
+
+    table_->setColumnCount(6);
+    table_->setHorizontalHeaderLabels(
+        {tr("File"), tr("Bytes"), tr("Clusters"), tr("Fragmented"), tr("Start"), tr("Status")});
+    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    table_->setAlternatingRowColors(true);
+    table_->setShowGrid(false);
+    table_->verticalHeader()->hide();
+    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table_->horizontalHeader()->setStretchLastSection(true);
+    table_->setAccessibleName(tr("Files in the disk image"));
+
+    diagnostics_->setReadOnly(true);
+    diagnostics_->setPlaceholderText(tr("No problems found."));
+    diagnostics_->setMaximumHeight(160);
+
+    auto* hint = makeLabel(
+        tr("Opened images are never changed on disk: edits stay in memory until Save Image As "
+           "writes a new file. Files are copied in and out byte for byte; a file whose cluster chain "
+           "is inconsistent is not copied, and such an image cannot be edited."),
+        "hint", this);
+    hint->setWordWrap(true);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(10, 10, 10, 10);
+    layout->setSpacing(8);
+    layout->addWidget(title_);
+    layout->addWidget(summary_);
+    layout->addWidget(table_, 1);
+    layout->addWidget(makeLabel(tr("Diagnostics"), "inspectorKey", this));
+    layout->addWidget(diagnostics_);
+    layout->addWidget(hint);
+
+    table_->viewport()->setAcceptDrops(true);
+    table_->viewport()->installEventFilter(this);
+
+    connect(&controller_, &AppController::diskImageChanged, this, &DiskImagePanel::refresh);
+    refresh();
+}
+
+std::vector<std::size_t> DiskImagePanel::selectedIndexes() const {
+    std::vector<std::size_t> indexes;
+    const OpenedImage* opened = controller_.diskImage();
+    if (opened == nullptr) {
+        return indexes;
+    }
+    for (const fat12::FileEntry* file : selectedFiles()) {
+        indexes.push_back(static_cast<std::size_t>(file - opened->image.files.data()));
+    }
+    return indexes;
+}
+
+bool DiskImagePanel::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == table_->viewport()) {
+        if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove) {
+            auto* drag = static_cast<QDragMoveEvent*>(event);
+            if (!localPaths(drag->mimeData()).isEmpty()) {
+                drag->setDropAction(Qt::CopyAction);
+                drag->accept();
+                return true;
+            }
+        } else if (event->type() == QEvent::Drop) {
+            auto* drop = static_cast<QDropEvent*>(event);
+            const QStringList paths = localPaths(drop->mimeData());
+            if (!paths.isEmpty()) {
+                // Copy, never move: the file manager must not delete the originals.
+                drop->setDropAction(Qt::CopyAction);
+                drop->accept();
+                Q_EMIT filesDropped(paths);
+                return true;
+            }
+        }
+    }
+    return QFrame::eventFilter(watched, event);
+}
+
+std::vector<const fat12::FileEntry*> DiskImagePanel::selectedFiles() const {
+    std::vector<const fat12::FileEntry*> files;
+    const OpenedImage* opened = controller_.diskImage();
+    if (opened == nullptr) {
+        return files;
+    }
+    QModelIndexList rows = table_->selectionModel()->selectedRows();
+    std::sort(rows.begin(), rows.end(),
+              [](const QModelIndex& a, const QModelIndex& b) { return a.row() < b.row(); });
+    for (const QModelIndex& index : rows) {
+        const QVariant entry = table_->item(index.row(), 0)->data(Qt::UserRole);
+        const auto at = static_cast<std::size_t>(entry.toULongLong());
+        if (at < opened->image.files.size() && !opened->image.files[at].directory) {
+            files.push_back(&opened->image.files[at]);
+        }
+    }
+    return files;
+}
+
+void DiskImagePanel::refresh() {
+    table_->clearContents();
+    table_->setRowCount(0);
+    diagnostics_->clear();
+    const OpenedImage* opened = controller_.diskImage();
+    if (opened == nullptr) {
+        title_->setText(tr("Disk Image"));
+        summary_->setText(
+            tr("No image open. Use Disk \u2192 Open Disk Image (1.44 MB FAT12 .IMG), or Disk \u2192 New "
+               "Disk Image."));
+        return;
+    }
+    const fat12::Image& image = opened->image;
+    const QLocale locale;
+    QString title = opened->path.empty() ? tr("Untitled image") : toQString(opened->path.filename());
+    if (controller_.imageModified()) {
+        title += controller_.imageWritingEnabled()
+                     ? tr(" * (unsaved changes - Save Image As writes a new file)")
+                     : tr(" * (unsaved changes - image writing is off: Disk \u2192 Enable Experimental Image "
+                          "Writing)");
+    } else if (!controller_.imageEditable()) {
+        title += tr(" (read-only: %1)").arg(controller_.imageEditBlocker());
+    } else if (!controller_.imageEditNotice().isEmpty()) {
+        title += tr(" (note: %1)").arg(controller_.imageEditNotice());
+    }
+    title_->setText(title);
+    const std::size_t used = image.totalDataBytes() - image.freeBytes();
+    summary_->setText(tr("%1  \u00b7  label \"%2\"  \u00b7  %3 used, %4 free of %5 bytes  \u00b7  status %6")
+                          .arg(QDir::toNativeSeparators(toQString(opened->path)),
+                               toQString(image.volumeLabel), locale.toString(static_cast<qulonglong>(used)),
+                               locale.toString(static_cast<qulonglong>(image.freeBytes())),
+                               locale.toString(static_cast<qulonglong>(image.totalDataBytes())),
+                               toQString(k5000::toString(image.validationState))));
+
+    QStringList lines;
+    for (const Diagnostic& d : image.diagnostics) {
+        lines << tr("[%1] %2").arg(toQString(k5000::toString(d.severity)), toQString(d.message()));
+    }
+    table_->setRowCount(static_cast<int>(image.files.size()));
+    for (std::size_t i = 0; i < image.files.size(); ++i) {
+        const fat12::FileEntry& file = image.files[i];
+        const int row = static_cast<int>(i);
+        auto* name =
+            new QTableWidgetItem(toQString(file.path) + (file.directory ? QStringLiteral("/") : QString()));
+        name->setData(Qt::UserRole, QVariant::fromValue(static_cast<qulonglong>(i)));
+        table_->setItem(row, 0, name);
+        table_->setItem(row, 1,
+                        new QTableWidgetItem(file.directory
+                                                 ? QString()
+                                                 : locale.toString(static_cast<qulonglong>(file.size))));
+        table_->setItem(row, 2, new QTableWidgetItem(QString::number(file.clusters.size())));
+        table_->setItem(row, 3, new QTableWidgetItem(file.fragmented ? tr("yes") : QString()));
+        table_->setItem(
+            row, 4,
+            new QTableWidgetItem(file.startCluster == 0 ? QString() : QString::number(file.startCluster)));
+        auto* status =
+            new QTableWidgetItem(file.directory ? tr("Folder") : toQString(k5000::toString(file.state)));
+        if (file.state != ValidationState::Valid) {
+            status->setForeground(QColor(0xd7, 0xb3, 0x6b));
+        }
+        table_->setItem(row, 5, status);
+        for (const Diagnostic& d : file.diagnostics) {
+            lines << tr("[%1] %2").arg(toQString(k5000::toString(d.severity)), toQString(d.message()));
+        }
     }
     diagnostics_->setPlainText(lines.join(QLatin1Char('\n')));
 }

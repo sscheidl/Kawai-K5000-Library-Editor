@@ -128,6 +128,30 @@ an import happened since.
 Library removal (`LibraryCommands.h`) is an ordinary command on the same
 history as the workspace, so one Undo reverts whichever came last.
 
+## Disk images (stage E3a)
+
+`src/disk/fat12` is a format library like `ka1` and `kaa`: pure functions over
+bytes, Qt-free, never writing. `fat12::parse` validates the BPB, compares the
+two FAT copies, walks the directories and every cluster chain, and attaches
+diagnostics per file; `fat12::readFile` returns a file's bytes only when its
+chain is consistent. `library::openImage` reads the image into memory once,
+and `library::extractImageFiles` writes copies through the same no-replace,
+read-back path as the KA1 exporter (`library::writeNewFileExactly`). The GUI's
+Disk Images page only displays this and forwards the extraction.
+
+## Editing disk images (stage E3b)
+
+`fat12::ImageModel` describes an image (boot sector, label, root files with
+bytes); `fat12::build` turns it into bytes and verifies them with the reader;
+`fat12::modelFromImage` turns a clean, flat image back into a model.
+`library::ImageEdit` pairs a model with its built bytes; every edit
+(`addFile`, `replaceFile`, `renameFile`, `removeFiles`) is applied to a copy
+of the model and kept only if it builds. The controller shows the built bytes,
+so what is on screen is what Save As writes. `library::saveImageAs` builds
+again, requires the same bytes, and writes a new file through
+`writeNewFileExactly`. Saving is refused by the controller unless the user
+switched on experimental image writing for the session (decision Q4).
+
 ## GUI build notes
 
 - `src/gui` is compiled with `QT_NO_KEYWORDS`. The Qt-free libraries use `slots`

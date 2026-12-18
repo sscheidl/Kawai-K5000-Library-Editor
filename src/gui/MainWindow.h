@@ -11,6 +11,7 @@ class QAction;
 class QProgressBar;
 class QPushButton;
 class QSplitter;
+class QStackedWidget;
 
 namespace k5000::gui {
 
@@ -61,6 +62,17 @@ public:
     QAction* sortBankAction = nullptr;
     QAction* compactBankAction = nullptr;
     QAction* findAction = nullptr;
+    QAction* openImageAction = nullptr;
+    QAction* closeImageAction = nullptr;
+    QAction* extractSelectedAction = nullptr;
+    QAction* extractAllAction = nullptr;
+    QAction* newImageAction = nullptr;
+    QAction* addToImageAction = nullptr;
+    QAction* replaceInImageAction = nullptr;
+    QAction* renameInImageAction = nullptr;
+    QAction* removeFromImageAction = nullptr;
+    QAction* saveImageAsAction = nullptr;
+    QAction* enableImageWritingAction = nullptr;
     QAction* newProjectAction = nullptr;
     QAction* openProjectAction = nullptr;
     QAction* saveProjectAction = nullptr;
@@ -83,6 +95,36 @@ public:
     std::function<UnsavedChoice()> unsavedChangesPrompt;
     /// Replaceable for tests: asks where to save; empty means cancelled.
     std::function<QString()> saveAsPrompt;
+    /// Replaceable for tests: asks for a folder to extract into; empty means cancelled.
+    std::function<QString()> extractDirectoryPrompt;
+    /// Replaceable for tests: files to add to the image; empty means cancelled.
+    std::function<QStringList()> addToImagePrompt;
+    /// Replaceable for tests: the file whose bytes replace the selected one.
+    std::function<QString()> replaceInImagePrompt;
+    /// Replaceable for tests: an 8.3 name, given a suggestion and why one is
+    /// needed; empty means skip.
+    std::function<QString(const QString& suggestion, const QString& reason)> imageNamePrompt;
+    /// Replaceable for tests: where to save the image; empty means cancelled.
+    std::function<QString()> saveImageAsPrompt;
+    /// Replaceable for tests: asks whether to save unsaved image edits.
+    std::function<UnsavedChoice()> unsavedImagePrompt;
+
+    /// Ask about unsaved image edits if there are any; true when the image may
+    /// be dropped now.
+    bool maybeSaveImage();
+    /// Add these files, asking for an 8.3 name where a file's own name is not one.
+    int addFilesToImage(const QStringList& paths);
+
+    /// Replaceable for tests: shows files that could not be extracted.
+    std::function<void(const QString& summary, const QStringList& details)> extractionReport;
+
+    enum class Destination { Singles = 0, DiskImages = 1 };
+    void showDestination(Destination destination);
+    [[nodiscard]] Destination destination() const noexcept { return destination_; }
+    [[nodiscard]] DiskImagePanel* diskImagePanel() const noexcept { return diskPanel_; }
+    /// Extract into `directory` (no dialog): the selected files, or all.
+    std::vector<library::ExportResult> extractImageFilesTo(const QString& directory, bool all);
+
     /// Replaceable for tests: shows what could not be resolved on opening.
     std::function<void(const QString& summary, const QStringList& problems)> openProblemsReport;
 
@@ -132,6 +174,10 @@ private:
     void applyViewSettings(const library::ViewSettings& view);
 
     AppController controller_;
+    DiskImagePanel* diskPanel_ = nullptr;
+    QStackedWidget* stack_ = nullptr;
+    QList<QPushButton*> navTabs_;
+    Destination destination_ = Destination::Singles;
     LibraryPanel* library_ = nullptr;
     BankPanel* bankA_ = nullptr;
     BankPanel* bankD_ = nullptr;

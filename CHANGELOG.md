@@ -21,6 +21,70 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   file, a hash over the wrong bytes, a widened `usable()`, a shifted slot)
   each turn the suite red.
 
+### Added — stage E3b, creating and editing disk images
+
+- **New Disk Image**, and editing of opened images: Add Files (by menu or by
+  dropping files from the file manager), Replace, Rename, Remove; **Save
+  Image As** writes a new file. The opened image is never written to, and no
+  existing file is ever replaced.
+- **Experimental and off by default** (decision Q4): saving requires *Disk →
+  Enable Experimental Image Writing*, once per session; the level is named in
+  every save message. `k5000cli img-create --experimental`.
+- Images are built from a model, re-read by the reader and compared file by
+  file before anything is written. Edited images keep their boot sector,
+  label, names, attributes and timestamps. Only clean, flat images can be
+  edited; anything else stays read-only with the reason shown.
+- 8.3 names are checked, never shortened silently; the user is asked.
+- Tests check built images with `fsck.fat` (dosfstools) and read them back
+  through mtools, including an image mtools made and this project edited.
+
+### Fixed (Codex review and independent review of the E3b pull request)
+
+- Save Image As failed on an unedited image whose files were not contiguous:
+  editing now starts from the rebuilt form, which is what a save writes.
+- Editing dropped directory metadata of untouched files - creation time,
+  access date, name-case flags (so mtools/Windows showed `LOW.KA1` instead
+  of `low.ka1`), attribute bits 0x40/0x80 - and moved the volume label to
+  the first slot. All of it is now kept.
+- Images with lost clusters (data belonging to no file) or bad-cluster marks
+  were editable and lost both silently; they are now read-only. Remains of
+  deleted entries are dropped with a notice shown before the first edit.
+- Adding several files reported only the last outcome; refusals are now
+  listed together. `FOO.` was accepted as `FOO`; `CLOCK$` was not reserved.
+  Tests added where mutations went unnoticed (attributes, removing several
+  files, closing with unsaved edits, the CLI's --experimental).
+
+### Added — stage E3a, reading disk images
+
+- **Disk Images page**: open a 1.44 MB FAT12 `.IMG` read-only and see its
+  files, sizes, cluster chains, fragmentation, used and free space, and every
+  inconsistency found.
+- **Extract Selected / Extract All**: byte-exact copies into new files, read
+  back before they get their name; existing files are never replaced; a file
+  whose cluster chain is inconsistent is reported and not copied.
+- `fat12` reader: refuses non-standard layouts rather than guessing; reports
+  differing FAT copies, loops, cross-links, free or bad clusters in a chain,
+  chains too short or too long, invalid 8.3 names, lost clusters.
+- `k5000cli img` and `k5000cli img-extract`.
+- Cross-check against mtools (an independent FAT implementation) in the unit
+  tests; Linux CI installs it.
+
+### Fixed (independent review of the E3a pull request)
+
+- **A crafted 1.44 MB image could exhaust memory and crash the application**
+  (P0). A directory covering every cluster, filled with entries that all start
+  at cluster 2, made the reader follow 45,552 full chains and log one
+  diagnostic per shared cluster. Clusters are now claimed as chains are
+  walked, a chain stops at a cluster another file owns, cross-links are
+  reported once per pair and capped per file: the work is bounded by the
+  image size. Opening also refuses, rather than crashes, if anything throws.
+- **Files read from a directory later found cross-linked stayed extractable**
+  (P2). They are now marked ambiguous.
+- **An end-of-directory marker stopped only the current cluster** of a
+  multi-cluster directory (P2); stale entries after it were listed.
+- Untested depth limit and a dead loop guard; wrong menu name in a hint;
+  empty folders could be left after a refused write (P3).
+
 ### Added — stage E2a, projects
 
 - **Save and open the session** as a project file (`.k5kproj`): the Library

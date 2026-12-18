@@ -3,6 +3,7 @@
 add_executable(k5000_gui_tests
     test_gui.cpp
     ../unit/Fixtures.cpp
+    ../unit/ImageFixtures.cpp
     ../unit/TempDir.cpp)
 
 target_include_directories(k5000_gui_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../unit")

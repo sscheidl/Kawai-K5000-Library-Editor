@@ -32,12 +32,12 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | Mouse-wheel behaviour | yes | yes | n/a | n/a | Ctrl+Wheel changes card density only |
 | Mouse Back/Forward | — | — | n/a | n/a | — |
 | Undo/Redo | yes | yes | n/a | n/a | One history for workspace changes and Library removal; same path for menu, keys and drops. Saved point tracked for the unsaved-changes marker |
-| FAT12 reading | — | — | — | n/a | — |
-| FAT12 writing | — | — | — | — | Independent tool cross-check required |
-| IMG opening | — | — | — | n/a | — |
-| IMG creation | — | — | — | — | — |
-| IMG modification | — | — | — | — | Round-trip corruption risk |
-| IMG Extract All | — | — | — | n/a | — |
+| FAT12 reading | yes | yes | — | n/a | Synthetic images plus an mtools cross-check (Linux CI). Not yet run on the 15 corpus images: `Experimental` |
+| FAT12 writing | yes | yes | — | — | `Experimental`, off by default. Every built image is re-read by this reader; tests also run `fsck.fat` and read back through mtools (Linux CI). No corpus or Gotek test |
+| IMG opening | yes | yes | — | n/a | Read-only; wrong size or non-standard BPB refused with a reason |
+| IMG creation | yes | yes | — | — | Fresh boot sector like mkfs.fat; deterministic output |
+| IMG modification | yes | yes | — | — | Rebuild from a model, saved only as a new file; clean flat images only. Round trip open → edit → save → reopen → extract tested byte for byte |
+| IMG Extract All | yes | yes | — | n/a | Byte-exact, new files only, read back before naming; inconsistent chains not extracted |
 | IMG Deep Extract | — | — | — | n/a | — |
 | Workspace persistence | partial | yes | yes | n/a | A project over all 5030 corpus presets with both banks filled reopens with every entry present. Library list and Bank A/D saved as references with SHA-256; missing/changed sources reopen as placeholders. Multi and disk-image state do not exist yet |
 | Source-file safety | yes | yes | yes | n/a | Size and mtime of every corpus file re-checked after a full parse run, and after import, export of every usable preset and a project save and reopen. Import, workspace and export tests re-read the synthetic sources and find them unchanged |
@@ -50,9 +50,9 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 107 |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 145 |
 | Golden (Catch2, private corpus) | `tests/golden` | **no - all 16 skip** | 16 (8 parser, 8 library) |
-| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 37 cases in one CTest entry |
+| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 42 cases in one CTest entry |
 
 The skipped golden tests are listed by name at the end of every `ctest`
 run. A green public run says nothing about the corpus.

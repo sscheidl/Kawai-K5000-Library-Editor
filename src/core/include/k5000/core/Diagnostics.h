@@ -52,7 +52,23 @@ enum class DiagnosticCode {
     BankPatchExceedsDataRegion,
     BankStaleAddKitPointer,
     BankSlotUnreadable,
-    BankBaseAddressSuspect
+    BankBaseAddressSuspect,
+    ImageUnexpectedSize,
+    ImageBootSignatureMissing,
+    ImageGeometryNotSupported,
+    ImageMediaDescriptorMismatch,
+    ImageFatCopiesDiffer,
+    ImageClusterOutOfRange,
+    ImageClusterChainLoop,
+    ImageClusterCrossLinked,
+    ImageClusterChainTooShort,
+    ImageClusterChainTooLong,
+    ImageFreeClusterInChain,
+    ImageBadClusterInChain,
+    ImageDirectoryEntryInvalid,
+    ImageDirectoryTooDeep,
+    ImageLostClusters,
+    ImageLongFileNamesIgnored
 };
 
 std::string_view toString(DiagnosticCode code) noexcept;

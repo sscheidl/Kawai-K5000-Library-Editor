@@ -15,7 +15,7 @@ the specification; it records how far the code has come.
 | Item | Status |
 | --- | --- |
 | Visual direction (graphite, gold accent, standard desktop behaviour) | implemented, colours taken from `prototype/gui/styles.css` |
-| Main navigation, five destinations | shown; only `Singles` is enabled, the other four are disabled, not mocked |
+| Main navigation, five destinations | shown; `Singles` and `Disk Images` are enabled, the other three are disabled, not mocked |
 | Singles: Library / Bank A + D / Inspector | implemented |
 | Responsive rule (dual from 1920 px, single below or at Detailed) | implemented, with a View-menu override |
 | Inactive bank as drop target in single-bank mode | hovering a drag over the `A` / `D` switch brings that bank forward |
@@ -31,7 +31,8 @@ the specification; it records how far the code has come.
 | File-manager drop on a bank | imports into the Library; it does not place into slots |
 | Dropping a KAA offers "open as bank / insert / add to Library" | not implemented - a KAA is always added to the Library. Opening as a bank needs bank semantics that do not exist yet |
 | Rename | not available (KA1 writing is `Unsupported`) |
-| Multis, Disk Images, SysEx, Settings workspaces | not started |
+| Disk Images workspace (E3a, E3b) | one image at a time: file table (name, bytes, clusters, fragmented, start, status), used/free space, diagnostics; Extract Selected / Extract All; New, Add Files (also by drop from the file manager), Replace, Rename, Remove, Save Image As (new file only, behind *Enable Experimental Image Writing*). The title shows unsaved changes or why an image is read-only |
+| Multis, SysEx, Settings workspaces | not started |
 
 Two terms the application keeps apart, because confusing them loses work:
 

@@ -3,6 +3,7 @@
 
 #include "k5000/core/Diagnostics.h"
 #include "k5000/core/VerificationLevel.h"
+#include "k5000/fat12/Image.h"
 #include "k5000/ka1/Parser.h"
 #include "k5000/kaa/Bank.h"
 
@@ -37,6 +38,15 @@ TEST_CASE("no format currently claims write support", "[verification]") {
     CHECK(kaa::support().writing == VerificationLevel::Unsupported);
     CHECK_FALSE(isSupportedForWriting(ka1::support().writing));
     CHECK_FALSE(isSupportedForWriting(kaa::support().writing));
+}
+
+TEST_CASE("image writing is experimental and therefore not supported by default", "[verification]") {
+    // Stage E3b: a writer exists, verified against independent tools but not
+    // against the corpus or hardware. Q4: below GoldenTested a write path is
+    // off unless the user enables it.
+    CHECK(fat12::support().writing == VerificationLevel::Experimental);
+    CHECK_FALSE(isSupportedForWriting(fat12::support().writing));
+    CHECK(fat12::support().parsing == VerificationLevel::Experimental);
 }
 
 TEST_CASE("nothing claims HardwareVerified during this phase", "[verification]") {

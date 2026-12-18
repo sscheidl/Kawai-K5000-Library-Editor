@@ -16,9 +16,13 @@ byte-identical KA1 to a new file.
 
 Since stage E2a the session can be saved as a project (`.k5kproj`) and opened
 again. A project stores references to the preset files, not the presets.
+Since stage E3a 1.44 MB FAT12 disk images (`.IMG`, as used with a Gotek) can be
+opened, checked, and their files copied out byte for byte. Since E3b images can
+be created and edited and saved as new files - an experimental feature that is
+off until switched on, and not yet tried on a Gotek.
 
-What it does **not** do yet: write or rebuild a KAA bank, rename a preset, read
-SysEx, Multi (KC1/KCA) or disk images, or talk MIDI. No
+What it does **not** do yet: write or rebuild a KAA bank, rename a preset,
+read SysEx or Multi (KC1/KCA), or talk MIDI. No
 serializer exists; writing is `Unsupported` for every format and stays that way
 until each rule behind it is verified. Nothing has been tested on a real K5000.
 See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
@@ -27,7 +31,7 @@ Work proceeds in the stages fixed by [decision Q8](docs/OPEN_QUESTIONS.md),
 each in its own small pull request:
 
 ```
-E1 offline library  →  E2a projects (this)  →  E2 bank/preset formats, KC1/KCA, ME-1 banks
+E1 offline library  →  E2a projects  →  E3a/E3b disk images (this)  →  E2 bank/preset formats, KC1/KCA, ME-1 banks
 →  E3 Gotek / FAT12 disk images  →  E4 K5000 SysEx protocol  →  E5 integration
 ```
 
@@ -84,7 +88,7 @@ a reviewer convenience, not a release.
 ```
 src/core/            diagnostics, verification levels, generic undo/redo stack
 src/formats/         ka1/ kaa/ (read-only parsers); kc1/ kca/ sysex/ not started
-src/disk/fat12/      FAT12 / 1.44 MB IMG implementation (not started)
+src/disk/fat12/      FAT12 / 1.44 MB IMG reader and builder
 src/library/         preset library, import, Bank A/D workspace, safe KA1 export
 src/gui/             Qt 6 Widgets UI (no binary parsing code lives here)
 src/cli/             k5000cli — diagnostic/test executable on the same core
