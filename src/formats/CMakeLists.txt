@@ -1,2 +1,4 @@
 k5000_add_subdirectory_if_present(ka1)
 k5000_add_subdirectory_if_present(kaa)
+k5000_add_subdirectory_if_present(kc1)
+k5000_add_subdirectory_if_present(sysex)

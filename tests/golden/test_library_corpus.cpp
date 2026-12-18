@@ -22,6 +22,7 @@
 #include "k5000/library/Library.h"
 #include "k5000/library/Project.h"
 #include "k5000/library/Workspace.h"
+#include "k5000/sysex/K5000.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -68,6 +69,7 @@ struct Walk {
 
     std::vector<fs::path> ka1;
     std::vector<fs::path> kaa;
+    std::vector<fs::path> syx;         ///< read for Single dumps since stage E4
     std::vector<fs::path> unsupported; ///< K5000 types this version does not read
     std::size_t other = 0;             ///< everything else, which the importer ignores
 };
@@ -88,7 +90,7 @@ const Walk& walk() {
             return result;
         }
 
-        static const std::set<std::string> unsupported{".kc1", ".kca", ".kra", ".kb1", ".syx", ".img"};
+        static const std::set<std::string> unsupported{".kc1", ".kca", ".kra", ".kb1", ".img"};
         for (auto it = fs::recursive_directory_iterator(result.root,
                                                         fs::directory_options::skip_permission_denied, ec);
              it != fs::recursive_directory_iterator(); it.increment(ec)) {
@@ -100,6 +102,8 @@ const Walk& walk() {
                 result.ka1.push_back(it->path());
             } else if (ext == ".kaa") {
                 result.kaa.push_back(it->path());
+            } else if (ext == ".syx") {
+                result.syx.push_back(it->path());
             } else if (unsupported.count(ext) != 0) {
                 result.unsupported.push_back(it->path());
             } else {
@@ -156,7 +160,7 @@ struct Snapshot {
 
 std::vector<Snapshot> snapshotSources(const Walk& w) {
     std::vector<Snapshot> result;
-    for (const auto* list : {&w.ka1, &w.kaa, &w.unsupported}) {
+    for (const auto* list : {&w.ka1, &w.kaa, &w.syx, &w.unsupported}) {
         for (const fs::path& path : *list) {
             std::error_code ec;
             const auto size = fs::file_size(path, ec);
@@ -224,7 +228,7 @@ TEST_CASE("library corpus: every K5000 file gets exactly one report", "[golden][
     // Nothing the walk found is missing from the report, nothing is there twice,
     // and nothing appears that the walk did not find.
     std::size_t expectedReports = 0;
-    for (const auto* list : {&w.ka1, &w.kaa, &w.unsupported}) {
+    for (const auto* list : {&w.ka1, &w.kaa, &w.syx, &w.unsupported}) {
         for (const fs::path& path : *list) {
             ++expectedReports;
             INFO(path.string());
@@ -237,8 +241,19 @@ TEST_CASE("library corpus: every K5000 file gets exactly one report", "[golden][
     CHECK(outcomes[FileOutcome::Unreadable] == 0);
     CHECK(outcomes[FileOutcome::AlreadyImported] == 0);
 
-    // Every other K5000 type is reported as not supported, and only those.
-    CHECK(outcomes[FileOutcome::UnsupportedFormat] == static_cast<int>(w.unsupported.size()));
+    // Every other K5000 type is reported as not supported, and only those. A
+    // .SYX file is read; one that holds only Multi dumps is reported as not
+    // supported too, and is counted apart.
+    int syxUnsupported = 0;
+    for (const FileReport& report : r.files) {
+        if (report.outcome == FileOutcome::UnsupportedFormat && lowerExtension(report.path) == ".syx") {
+            ++syxUnsupported;
+        }
+    }
+    WARN("SYX files: " << w.syx.size()
+                       << ", of which only Multi dumps (not imported as Singles): " << syxUnsupported);
+    CHECK(outcomes[FileOutcome::UnsupportedFormat] - syxUnsupported ==
+          static_cast<int>(w.unsupported.size()));
     CHECK(r.ignoredFiles == w.other);
 }
 
@@ -261,6 +276,16 @@ TEST_CASE("library corpus: every preset holds exactly the bytes of its source",
         }
     }
 
+    std::size_t expectedSyx = 0;
+    for (const fs::path& path : w.syx) {
+        const auto bytes = readAll(path);
+        for (const auto& frame : sysex::splitFrames(bytes, bytes.size() + 2).frames) {
+            for (const auto& single : sysex::decodeSingles(frame).singles) {
+                expectedSyx += single.structureKnown ? 1 : 0;
+            }
+        }
+    }
+
     std::map<fs::path, std::vector<std::uint8_t>> files;
     const auto bytesOf = [&files](const fs::path& path) -> const std::vector<std::uint8_t>& {
         auto it = files.find(path);
@@ -272,6 +297,7 @@ TEST_CASE("library corpus: every preset holds exactly the bytes of its source",
 
     std::size_t fromKa1 = 0;
     std::size_t fromKaa = 0;
+    std::size_t fromSyx = 0;
     std::size_t hashMismatch = 0;
     std::size_t notInSource = 0;
     std::set<std::pair<fs::path, int>> slotsSeen;
@@ -300,6 +326,15 @@ TEST_CASE("library corpus: every preset holds exactly the bytes of its source",
                 ++notInSource;
                 WARN(preset->sourceFile.string() << ": payload is not the start of the file");
             }
+        } else if (preset->container == ContainerKind::SyxDump) {
+            ++fromSyx;
+            REQUIRE(preset->sourceSlot.has_value());
+            // A dump may hold the same slot more than once, so no uniqueness
+            // check; the payload must occur in the file as one run.
+            if (std::search(source.begin(), source.end(), payload.begin(), payload.end()) == source.end()) {
+                ++notInSource;
+                WARN(preset->sourceFile.string() << ": SysEx payload does not occur in the file");
+            }
         } else {
             ++fromKaa;
             REQUIRE(preset->sourceSlot.has_value());
@@ -320,6 +355,7 @@ TEST_CASE("library corpus: every preset holds exactly the bytes of its source",
                              << " (expected " << expectedKaa << ")");
     CHECK(fromKa1 == expectedKa1);
     CHECK(fromKaa == expectedKaa);
+    CHECK(fromSyx == expectedSyx);
     CHECK(imp.library.size() == imp.result.presets.size());
     CHECK(ids.size() == imp.library.size()); // every entry got its own id
     CHECK(ids.count(0) == 0);
@@ -397,12 +433,20 @@ TEST_CASE("library corpus: which presets may be placed or exported", "[golden][l
     const Walk& w = walk();
     const Imported& imp = imported();
 
+    // The pinned figures below were measured on KA1 and KAA files; presets read
+    // from .SYX files (stage E4) are counted apart.
     std::size_t usable = 0;
     std::size_t suspect = 0;
+    std::size_t nativePresets = 0;
+    std::size_t nativeUsable = 0;
     std::map<ValidationState, std::size_t> states;
     std::map<ValidationState, std::size_t> usableStates;
     for (const PresetPtr& preset : imp.library.presets()) {
-        ++states[preset->single.validationState];
+        if (preset->container != ContainerKind::SyxDump) {
+            ++nativePresets;
+            nativeUsable += preset->usable() ? 1 : 0;
+            ++states[preset->single.validationState];
+        }
         suspect += preset->containerSuspect ? 1 : 0;
         if (preset->usable()) {
             ++usable;
@@ -415,7 +459,9 @@ TEST_CASE("library corpus: which presets may be placed or exported", "[golden][l
     for (const FileReport& report : imp.result.files) {
         listedByReports += static_cast<std::size_t>(report.presetsListed);
         usableByReports += static_cast<std::size_t>(report.presetsUsable);
-        failedSlots += static_cast<std::size_t>(report.occupiedSlotsFailed);
+        if (lowerExtension(report.path) != ".syx") {
+            failedSlots += static_cast<std::size_t>(report.occupiedSlotsFailed);
+        }
     }
 
     std::string stateText;
@@ -446,8 +492,8 @@ TEST_CASE("library corpus: which presets may be placed or exported", "[golden][l
     // ChecksumMismatch are usable; 2 UnsupportedVariant, 1 StructurallyAmbiguous
     // and 20 Malformed are listed for inspection only.
     if (isSurveyedCorpus(w)) {
-        CHECK(imp.library.size() == 5030);
-        CHECK(usable == 5007);
+        CHECK(nativePresets == 5030);
+        CHECK(nativeUsable == 5007);
         CHECK(states[ValidationState::Valid] == 4971);
         CHECK(states[ValidationState::ChecksumMismatch] == 36);
     }
@@ -471,7 +517,11 @@ TEST_CASE("library corpus: a second import of the same corpus adds nothing", "[g
     std::size_t already = 0;
     std::size_t rejectedAgain = 0;
     std::size_t other = 0;
+    std::size_t syxUnsupported = 0;
     for (const FileReport& report : again.files) {
+        if (report.outcome == FileOutcome::UnsupportedFormat && lowerExtension(report.path) == ".syx") {
+            ++syxUnsupported; // only Multi dumps: never known to the Library
+        }
         if (report.outcome == FileOutcome::AlreadyImported) {
             ++already;
         } else if (report.outcome == FileOutcome::Rejected) {
@@ -484,7 +534,8 @@ TEST_CASE("library corpus: a second import of the same corpus adds nothing", "[g
     INFO("already in library " << already << "  rejected again " << rejectedAgain);
     CHECK(again.presets.empty());
     CHECK(already == contributed.size());
-    CHECK(already + rejectedAgain == walk().ka1.size() + walk().kaa.size());
+    CHECK(already + rejectedAgain ==
+          walk().ka1.size() + walk().kaa.size() + walk().syx.size() - syxUnsupported);
     CHECK(other == 0);
 }
 

@@ -1,0 +1,297 @@
+#include "k5000/device/K5000Session.h"
+
+namespace k5000::device {
+namespace {
+
+using sysex::Frame;
+using sysex::MessageType;
+
+RequestOutcome fromWait(WaitOutcome outcome) {
+    switch (outcome) {
+    case WaitOutcome::Finished:
+        return RequestOutcome::Received;
+    case WaitOutcome::Cancelled:
+        return RequestOutcome::Cancelled;
+    case WaitOutcome::PortError:
+        return RequestOutcome::PortError;
+    case WaitOutcome::Timeout:
+    case WaitOutcome::TooManyFrames:
+        break;
+    }
+    return RequestOutcome::NoReply;
+}
+
+bool isWriteReply(MessageType type) {
+    return type == MessageType::WriteComplete || type == MessageType::WriteError ||
+           type == MessageType::WriteProtected || type == MessageType::MemoryFull ||
+           type == MessageType::NoExpansion;
+}
+
+} // namespace
+
+std::string_view toString(RequestOutcome outcome) noexcept {
+    switch (outcome) {
+    case RequestOutcome::Received:
+        return "received";
+    case RequestOutcome::NoReply:
+        return "no reply (empty slot, wrong unit channel, or no instrument)";
+    case RequestOutcome::Cancelled:
+        return "cancelled";
+    case RequestOutcome::PortError:
+        return "port error";
+    case RequestOutcome::Refused:
+        return "refused";
+    }
+    return "no reply";
+}
+
+std::string_view toString(SendOutcome outcome) noexcept {
+    switch (outcome) {
+    case SendOutcome::Sent:
+        return "sent; the instrument did not confirm it";
+    case SendOutcome::WriteComplete:
+        return "the instrument reported the write complete";
+    case SendOutcome::WriteFailed:
+        return "the instrument reported a write error";
+    case SendOutcome::NoWriteReply:
+        return "sent; no write reply came";
+    case SendOutcome::PortError:
+        return "port error";
+    case SendOutcome::Refused:
+        return "refused; nothing was sent";
+    }
+    return "refused";
+}
+
+SinglesReply K5000Session::requestSingle(sysex::SingleBank bank, int slot, const CancelToken* cancel) {
+    SinglesReply reply;
+    if (options_.channel > 15) {
+        reply.outcome = RequestOutcome::Refused;
+        reply.message = "the unit channel must be 1 to 16";
+        return reply;
+    }
+    if (slot < 0 || slot >= sysex::kSinglesPerBank) {
+        reply.outcome = RequestOutcome::Refused;
+        reply.message = "the slot must be 1 to 128";
+        return reply;
+    }
+    Receiver receiver(transport_, clock_);
+    reply.staleDiscarded = receiver.drain(options_.oneDump.maxFrameSize).size();
+    const PortStatus sent = transport_.send(sysex::oneSingleRequest(options_.channel, bank, slot));
+    if (sent != PortStatus::Ok) {
+        reply.outcome = RequestOutcome::PortError;
+        reply.port = sent;
+        return reply;
+    }
+    const std::uint8_t channel = options_.channel;
+    const WaitResult wait = receiver.collect(
+        [channel, bank, slot](const Frame& f) {
+            const sysex::Classified c = sysex::classify(f);
+            const bool match = c.type == MessageType::OneSingleDump && c.channel == channel && f.size() > 9 &&
+                               f[7] == static_cast<std::uint8_t>(bank) && f[8] == slot;
+            return match ? Verdict::Finish : Verdict::Ignore;
+        },
+        options_.oneDump, cancel);
+    reply.outcome = fromWait(wait.outcome);
+    reply.port = wait.port;
+    reply.ignored = wait.ignored.size();
+    if (reply.outcome == RequestOutcome::Received) {
+        reply.decoded = sysex::decodeSingles(wait.accepted.front());
+    }
+    return reply;
+}
+
+SinglesReply K5000Session::requestSingleBank(sysex::SingleBank bank, const CancelToken* cancel,
+                                             const std::function<void(const Progress&)>& progress) {
+    SinglesReply reply;
+    if (options_.channel > 15) {
+        reply.outcome = RequestOutcome::Refused;
+        reply.message = "the unit channel must be 1 to 16";
+        return reply;
+    }
+    if (bank == sysex::SingleBank::B) {
+        reply.outcome = RequestOutcome::Refused;
+        reply.message = "bank B (K5000W ROM) dumps are not read by this version";
+        return reply;
+    }
+    Receiver receiver(transport_, clock_);
+    reply.staleDiscarded = receiver.drain(options_.bankDump.maxFrameSize).size();
+    const PortStatus sent = transport_.send(sysex::singleBlockRequest(options_.channel, bank));
+    if (sent != PortStatus::Ok) {
+        reply.outcome = RequestOutcome::PortError;
+        reply.port = sent;
+        return reply;
+    }
+    const std::uint8_t channel = options_.channel;
+    const WaitResult wait = receiver.collect(
+        [channel, bank](const Frame& f) {
+            const sysex::Classified c = sysex::classify(f);
+            const bool match = c.type == MessageType::SingleBlockDump && c.channel == channel &&
+                               f.size() > 8 && f[7] == static_cast<std::uint8_t>(bank);
+            return match ? Verdict::Finish : Verdict::Ignore;
+        },
+        options_.bankDump, cancel, progress);
+    reply.outcome = fromWait(wait.outcome);
+    reply.port = wait.port;
+    reply.ignored = wait.ignored.size();
+    if (reply.outcome == RequestOutcome::Received) {
+        reply.decoded = sysex::decodeSingles(wait.accepted.front());
+    } else if (wait.bytesReceived > 0 && reply.outcome == RequestOutcome::NoReply) {
+        reply.message = "part of a dump arrived (" + std::to_string(wait.bytesReceived) +
+                        " bytes) but it did not complete; nothing was kept";
+    }
+    return reply;
+}
+
+MultisReply K5000Session::requestMulti(int number, const CancelToken* cancel) {
+    MultisReply reply;
+    if (options_.channel > 15) {
+        reply.outcome = RequestOutcome::Refused;
+        reply.message = "the unit channel must be 1 to 16";
+        return reply;
+    }
+    if (number < 0 || number >= sysex::kMultisPerBank) {
+        reply.outcome = RequestOutcome::Refused;
+        reply.message = "the Multi number must be 1 to 64";
+        return reply;
+    }
+    Receiver receiver(transport_, clock_);
+    reply.staleDiscarded = receiver.drain(options_.oneDump.maxFrameSize).size();
+    const PortStatus sent = transport_.send(sysex::oneMultiRequest(options_.channel, number));
+    if (sent != PortStatus::Ok) {
+        reply.outcome = RequestOutcome::PortError;
+        reply.port = sent;
+        return reply;
+    }
+    const std::uint8_t channel = options_.channel;
+    const WaitResult wait = receiver.collect(
+        [channel, number](const Frame& f) {
+            const sysex::Classified c = sysex::classify(f);
+            return c.type == MessageType::OneMultiDump && c.channel == channel && f.size() > 8 &&
+                           f[7] == number
+                       ? Verdict::Finish
+                       : Verdict::Ignore;
+        },
+        options_.oneDump, cancel);
+    reply.outcome = fromWait(wait.outcome);
+    reply.port = wait.port;
+    reply.ignored = wait.ignored.size();
+    if (reply.outcome == RequestOutcome::Received) {
+        reply.decoded = sysex::decodeMultis(wait.accepted.front());
+    }
+    return reply;
+}
+
+MultisReply K5000Session::requestMultiBank(const CancelToken* cancel) {
+    MultisReply reply;
+    if (options_.channel > 15) {
+        reply.outcome = RequestOutcome::Refused;
+        reply.message = "the unit channel must be 1 to 16";
+        return reply;
+    }
+    Receiver receiver(transport_, clock_);
+    reply.staleDiscarded = receiver.drain(options_.bankDump.maxFrameSize).size();
+    const PortStatus sent = transport_.send(sysex::multiBlockRequest(options_.channel));
+    if (sent != PortStatus::Ok) {
+        reply.outcome = RequestOutcome::PortError;
+        reply.port = sent;
+        return reply;
+    }
+    const std::uint8_t channel = options_.channel;
+    const WaitResult wait = receiver.collect(
+        [channel](const Frame& f) {
+            const sysex::Classified c = sysex::classify(f);
+            return c.type == MessageType::MultiBlockDump && c.channel == channel ? Verdict::Finish
+                                                                                 : Verdict::Ignore;
+        },
+        options_.bankDump, cancel);
+    reply.outcome = fromWait(wait.outcome);
+    reply.port = wait.port;
+    reply.ignored = wait.ignored.size();
+    if (reply.outcome == RequestOutcome::Received) {
+        reply.decoded = sysex::decodeMultis(wait.accepted.front());
+    }
+    return reply;
+}
+
+SendResult K5000Session::sendFrame(const Frame& frame, bool waitForReply, const CancelToken* cancel) {
+    SendResult result;
+    Receiver receiver(transport_, clock_);
+    (void)receiver.drain(options_.writeReply.maxFrameSize);
+    const PortStatus sent = transport_.send(frame);
+    if (sent != PortStatus::Ok) {
+        result.outcome = SendOutcome::PortError;
+        result.port = sent;
+        return result;
+    }
+    if (!waitForReply) {
+        result.outcome = SendOutcome::Sent;
+        return result;
+    }
+    const std::uint8_t channel = options_.channel;
+    const WaitResult wait = receiver.collect(
+        [channel](const Frame& f) {
+            const sysex::Classified c = sysex::classify(f);
+            return isWriteReply(c.type) && c.channel == channel ? Verdict::Finish : Verdict::Ignore;
+        },
+        options_.writeReply, cancel);
+    switch (wait.outcome) {
+    case WaitOutcome::Finished:
+        result.reply = sysex::classify(wait.accepted.front()).type;
+        result.outcome = result.reply == MessageType::WriteComplete ? SendOutcome::WriteComplete
+                                                                    : SendOutcome::WriteFailed;
+        result.message = std::string(sysex::toString(result.reply));
+        break;
+    case WaitOutcome::PortError:
+        result.outcome = SendOutcome::PortError;
+        result.port = wait.port;
+        break;
+    case WaitOutcome::Cancelled:
+    case WaitOutcome::Timeout:
+    case WaitOutcome::TooManyFrames:
+        result.outcome = SendOutcome::NoWriteReply;
+        break;
+    }
+    return result;
+}
+
+SendResult K5000Session::sendSingle(sysex::SingleBank bank, int slot, std::span<const std::uint8_t> patch,
+                                    bool waitForReply, const CancelToken* cancel) {
+    if (bank == sysex::SingleBank::B) {
+        return {SendOutcome::Refused, MessageType::NotK5000, PortStatus::Ok, "bank B is ROM"};
+    }
+    const sysex::EncodeResult encoded = sysex::encodeOneSingle(options_.channel, bank, slot, patch);
+    if (!encoded.ok) {
+        return {SendOutcome::Refused, MessageType::NotK5000, PortStatus::Ok, encoded.message};
+    }
+    return sendFrame(encoded.frame, waitForReply, cancel);
+}
+
+SendResult K5000Session::sendSingleBank(sysex::SingleBank bank, std::vector<sysex::BlockEntry> entries,
+                                        bool waitForReply, const CancelToken* cancel) {
+    const sysex::EncodeResult encoded = sysex::encodeSingleBlock(options_.channel, bank, std::move(entries));
+    if (!encoded.ok) {
+        return {SendOutcome::Refused, MessageType::NotK5000, PortStatus::Ok, encoded.message};
+    }
+    return sendFrame(encoded.frame, waitForReply, cancel);
+}
+
+std::optional<sysex::Identity> K5000Session::identify(const CancelToken* cancel) {
+    if (options_.channel > 15) {
+        return std::nullopt;
+    }
+    Receiver receiver(transport_, clock_);
+    (void)receiver.drain(options_.oneDump.maxFrameSize);
+    if (transport_.send(sysex::identityRequest(options_.channel)) != PortStatus::Ok) {
+        return std::nullopt;
+    }
+    const WaitResult wait = receiver.collect(
+        [](const Frame& f) { return sysex::parseIdentityReply(f) ? Verdict::Finish : Verdict::Ignore; },
+        options_.oneDump, cancel);
+    if (!wait.finished()) {
+        return std::nullopt;
+    }
+    return sysex::parseIdentityReply(wait.accepted.front());
+}
+
+} // namespace k5000::device

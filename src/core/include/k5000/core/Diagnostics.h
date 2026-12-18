@@ -68,7 +68,20 @@ enum class DiagnosticCode {
     ImageDirectoryEntryInvalid,
     ImageDirectoryTooDeep,
     ImageLostClusters,
-    ImageLongFileNamesIgnored
+    ImageLongFileNamesIgnored,
+    MultiUnexpectedSize,
+    MultiChecksumMismatch,
+    MultiInstrumentOutOfRange,
+    MultiNotSevenBit,
+    SysexNotKawaiK5000,
+    SysexUnsupportedMessage,
+    SysexMessageTooShort,
+    SysexBankUnknown,
+    SysexSlotOutOfRange,
+    SysexToneMapInvalid,
+    SysexToneMapEmpty,
+    SysexPatchUnreadable,
+    SysexTrailingBytes
 };
 
 std::string_view toString(DiagnosticCode code) noexcept;

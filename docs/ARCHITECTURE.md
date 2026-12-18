@@ -107,6 +107,26 @@ close, checking each → read back and compare with the payload → parse again 
 compare → rename with a call that refuses an existing target. A failure at any
 step removes the temporary file and reports why.
 
+## Banks, Multis and SysEx (stages E2c-E4)
+
+- `src/formats/kaa/Writer.cpp` - `kaa::buildBank`, the only code that lays out a
+  bank; verified by the reader before returning.
+- `src/formats/kc1` - KC1/KCA reader. Qt-free, no writer.
+- `src/formats/sysex` - `Frames` (MIDI byte stream → whole messages, nothing
+  repaired) and `K5000` (classification, encoders and decoders). Encoders accept
+  only Valid payloads; decoders report and never repair.
+- `src/device` - the transport contract (`Transport`, `Clock`), a deterministic
+  `FakeTransport`/`FakeClock`, the bounded `Receiver`, and `K5000Session` (the
+  dump protocol). There is deliberately no real port adapter: issue 3 leaves the
+  MIDI backend to a separate decision, and a future adapter only has to
+  implement `Transport::send/poll`.
+- `src/library/BankExport.cpp` - workspace bank → KAA or SysEx file, slot →
+  SysEx file, through `writeNewFileExactly`. The importer reads `.SYX` Singles
+  (container `SyxDump`, with bank letter and slot).
+- The controller keeps opened Multis (not part of a project) and resolves each
+  section against the workspace; `applyPlan` announces changes to referenced
+  slots.
+
 ## Renaming a preset (stage E2b)
 
 `ka1::rename` in `src/formats/ka1/Writer.cpp` is the only code that changes a

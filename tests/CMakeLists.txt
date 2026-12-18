@@ -49,4 +49,12 @@ if(TARGET k5000cli)
     set_tests_properties(cli_ka1_rename_requires_experimental PROPERTIES
         PASS_REGULAR_EXPRESSION "--experimental"
         FAIL_REGULAR_EXPRESSION "wrote ")
+    # And for every other command that writes below GoldenTested.
+    foreach(command kaa-build to-syx kca-extract)
+        add_test(NAME cli_${command}_requires_experimental
+                 COMMAND k5000cli ${command} "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt" "${CMAKE_CURRENT_BINARY_DIR}/never.out" A)
+        set_tests_properties(cli_${command}_requires_experimental PROPERTIES
+            PASS_REGULAR_EXPRESSION "--experimental"
+            FAIL_REGULAR_EXPRESSION "wrote |written")
+    endforeach()
 endif()

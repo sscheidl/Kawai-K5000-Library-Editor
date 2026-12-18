@@ -45,7 +45,15 @@ bool isK5000Extension(const fs::path& path) {
 }
 
 const char* containerName(ContainerKind kind) {
-    return kind == ContainerKind::KaaBank ? "KAA" : "KA1";
+    switch (kind) {
+    case ContainerKind::KaaBank:
+        return "KAA";
+    case ContainerKind::SyxDump:
+        return "SYX";
+    case ContainerKind::Ka1File:
+        break;
+    }
+    return "KA1";
 }
 
 std::string slotLabel(const std::optional<int>& slot) {
@@ -166,13 +174,15 @@ std::string serializeProject(const ProjectData& data) {
     root["library"] = std::move(entries);
 
     json banks = json::object();
+    // A and D are always written, so a project from this version still reads
+    // the same in one that knows only those two; E and F only when used.
     banks["A"] = json::array();
     banks["D"] = json::array();
     for (const auto& [ref, entryIndex] : data.slots) {
         json item = json::object();
         item["slot"] = ref.slot;
         item["preset"] = entryIndex;
-        banks[ref.bank == BankId::A ? "A" : "D"].push_back(std::move(item));
+        banks[std::string(1, bankLetter(ref.bank))].push_back(std::move(item));
     }
     root["banks"] = std::move(banks);
 
@@ -239,6 +249,8 @@ ParsedProject parseProject(std::string_view text) {
             entry.container = ContainerKind::Ka1File;
         } else if (container == "KAA") {
             entry.container = ContainerKind::KaaBank;
+        } else if (container == "SYX") {
+            entry.container = ContainerKind::SyxDump;
         } else {
             return refuse(where + " has an unknown container type \"" + container + "\"");
         }
@@ -246,15 +258,15 @@ ParsedProject parseProject(std::string_view text) {
             return refuse(where + " has no slot field");
         }
         if (item["slot"].is_null()) {
-            if (entry.container == ContainerKind::KaaBank) {
-                return refuse(where + " is from a bank file but has no slot");
+            if (entry.container != ContainerKind::Ka1File) {
+                return refuse(where + " is from a bank or dump file but has no slot");
             }
         } else {
             if (!isInteger(item["slot"])) {
                 return refuse(where + " has an invalid slot");
             }
             const auto slot = item["slot"].get<std::int64_t>();
-            if (entry.container != ContainerKind::KaaBank || slot < 0 || slot >= kaa::kSlotCount) {
+            if (entry.container == ContainerKind::Ka1File || slot < 0 || slot >= kaa::kSlotCount) {
                 return refuse(where + " has an invalid slot");
             }
             entry.slot = static_cast<int>(slot);
@@ -287,13 +299,15 @@ ParsedProject parseProject(std::string_view text) {
     }
     std::set<SlotRef> used;
     for (const auto& [key, bank] : root["banks"].items()) {
-        if (key != "A" && key != "D") {
+        const std::optional<BankId> parsed =
+            key.size() == 1 && key[0] >= 'A' && key[0] <= 'Z' ? bankFromLetter(key[0]) : std::nullopt;
+        if (!parsed) {
             return refuse("the project file names an unknown bank \"" + key + "\"");
         }
         if (!bank.is_array()) {
             return refuse("bank " + key + " is not a list");
         }
-        const BankId id = key == "A" ? BankId::A : BankId::D;
+        const BankId id = *parsed;
         for (const json& item : bank) {
             if (!item.is_object() || !item.contains("slot") || !isInteger(item["slot"]) ||
                 !item.contains("preset") || !isInteger(item["preset"])) {
@@ -475,18 +489,21 @@ LoadedProject loadProject(const fs::path& path) {
         for (const fs::path& candidate : candidates) {
             for (const Preset& preset : presetsIn(candidate)) {
                 const bool sameSlot =
-                    entry.container == ContainerKind::KaaBank
-                        ? (preset.container == ContainerKind::KaaBank && preset.sourceSlot == entry.slot)
-                        : preset.container == ContainerKind::Ka1File;
+                    entry.container == ContainerKind::Ka1File
+                        ? preset.container == ContainerKind::Ka1File
+                        : preset.container == entry.container && preset.sourceSlot == entry.slot;
                 if (!sameSlot) {
                     continue;
                 }
                 if (preset.payloadSha256 == entry.sha256) {
                     match = &preset;
-                } else {
-                    foundDifferent = true;
+                    break;
                 }
-                break;
+                foundDifferent = true;
+                // A .SYX file may hold the same slot more than once; keep looking.
+                if (entry.container != ContainerKind::SyxDump) {
+                    break;
+                }
             }
             if (match != nullptr) {
                 break;

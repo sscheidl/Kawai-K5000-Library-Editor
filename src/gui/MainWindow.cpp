@@ -39,35 +39,34 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setMinimumSize(980, 600);
 
     library_ = new LibraryPanel(controller_, this);
-    bankA_ = new BankPanel(controller_, BankId::A, this);
-    bankD_ = new BankPanel(controller_, BankId::D, this);
+    for (const BankId bank : kAllBanks) {
+        banks_[static_cast<std::size_t>(bank)] = new BankPanel(controller_, bank, this);
+    }
     inspector_ = new InspectorPanel(this);
 
-    // A / D switch for the single-bank layout. Hovering a drag over a button
-    // brings that bank forward, so a cross-bank drag needs no mode change.
-    switchA_ = new QPushButton(tr("Bank A"), this);
-    switchD_ = new QPushButton(tr("Bank D"), this);
-    for (QPushButton* button : {switchA_, switchD_}) {
-        button->setObjectName(QStringLiteral("bankSwitch"));
-        button->setCheckable(true);
-        button->setAcceptDrops(true);
-        button->installEventFilter(this);
-    }
-    connect(switchA_, &QPushButton::clicked, this, [this] { showBank(BankId::A); });
-    connect(switchD_, &QPushButton::clicked, this, [this] { showBank(BankId::D); });
-
+    // Bank switch. Hovering a drag over a button brings that bank forward, so
+    // a cross-bank drag needs no mode change. E and F appear only with an ME-1.
     bankSwitch_ = new QWidget(this);
     auto* switchLayout = new QHBoxLayout(bankSwitch_);
     switchLayout->setContentsMargins(0, 0, 0, 0);
     switchLayout->setSpacing(5);
-    switchLayout->addWidget(switchA_);
-    switchLayout->addWidget(switchD_);
+    for (const BankId bank : kAllBanks) {
+        auto* button = new QPushButton(tr("Bank %1").arg(QLatin1Char(bankLetter(bank))), this);
+        button->setObjectName(QStringLiteral("bankSwitch"));
+        button->setCheckable(true);
+        button->setAcceptDrops(true);
+        button->installEventFilter(this);
+        connect(button, &QPushButton::clicked, this, [this, bank] { showBank(bank); });
+        switches_[static_cast<std::size_t>(bank)] = button;
+        switchLayout->addWidget(button);
+    }
     switchLayout->addStretch(1);
 
     auto* banks = new QSplitter(Qt::Horizontal, this);
     banks->setChildrenCollapsible(false);
-    banks->addWidget(bankA_);
-    banks->addWidget(bankD_);
+    for (BankPanel* panel : banks_) {
+        banks->addWidget(panel);
+    }
 
     auto* center = new QWidget(this);
     auto* centerLayout = new QVBoxLayout(center);
@@ -97,9 +96,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     auto* bodyLayout = new QVBoxLayout(body);
     bodyLayout->setContentsMargins(10, 10, 10, 10);
     diskPanel_ = new DiskImagePanel(controller_, body);
+    multisPanel_ = new MultisPanel(controller_, body);
     stack_ = new QStackedWidget(body);
-    stack_->addWidget(splitter);   // Destination::Singles
-    stack_->addWidget(diskPanel_); // Destination::DiskImages
+    stack_->addWidget(splitter);     // Destination::Singles
+    stack_->addWidget(diskPanel_);   // Destination::DiskImages
+    stack_->addWidget(multisPanel_); // Destination::Multis
     bodyLayout->addWidget(stack_);
     pageLayout->addWidget(body, 1);
     setCentralWidget(page);
@@ -166,6 +167,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     };
     connect(&controller_, &AppController::diskImageChanged, this, &MainWindow::updateActions);
     connect(&controller_, &AppController::presetRenamingChanged, this, &MainWindow::updateActions);
+    connect(&controller_, &AppController::bankWritingChanged, this, &MainWindow::updateActions);
+    connect(&controller_, &AppController::multisChanged, this, &MainWindow::updateActions);
     connect(diskPanel_, &DiskImagePanel::filesDropped, this, [this](const QStringList& paths) {
         if (controller_.imageEditable()) {
             addFilesToImage(paths);
@@ -204,6 +207,29 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         return dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty()
                    ? dialog.selectedFiles().first()
                    : QString();
+    };
+    newFilePrompt = [this](const QString& title, const QString& suggestion, const QString& filter,
+                           const QString& suffix) {
+        QFileDialog dialog(this, title, {}, filter);
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setDefaultSuffix(suffix);
+        dialog.selectFile(suggestion);
+        dialog.setOption(QFileDialog::DontConfirmOverwrite, true); // an existing file is refused anyway
+        return dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty()
+                   ? dialog.selectedFiles().first()
+                   : QString();
+    };
+    channelPrompt = [this](int current) -> std::optional<int> {
+        bool ok = false;
+        const int channel =
+            QInputDialog::getInt(this, tr("SysEx Unit Channel"),
+                                 tr("The K5000's unit (system) channel, 1 to 16:"), current, 1, 16, 1, &ok);
+        return ok ? std::optional<int>(channel) : std::nullopt;
+    };
+    multiFilesPrompt = [this] {
+        return QFileDialog::getOpenFileNames(
+            this, tr("Open Multis"), {},
+            tr("K5000 Multis (*.kca *.KCA *.kc1 *.KC1 *.syx *.SYX);;All files (*)"));
     };
     saveImageAsPrompt = [this] {
         QFileDialog dialog(this, tr("Save Image As (a new file; existing files are never replaced)"), {},
@@ -272,7 +298,7 @@ QWidget* MainWindow::createNavigationBar() {
         tab->setObjectName(QStringLiteral("navTab"));
         tab->setCheckable(true);
         tab->setChecked(i == 0);
-        const bool available = i == 0 || i == 2;
+        const bool available = i == 0 || i == 1 || i == 2;
         tab->setEnabled(available);
         if (!available) {
             tab->setToolTip(tr("Not available in this version."));
@@ -281,6 +307,7 @@ QWidget* MainWindow::createNavigationBar() {
         layout->addWidget(tab);
     }
     connect(navTabs_[0], &QPushButton::clicked, this, [this] { showDestination(Destination::Singles); });
+    connect(navTabs_[1], &QPushButton::clicked, this, [this] { showDestination(Destination::Multis); });
     connect(navTabs_[2], &QPushButton::clicked, this, [this] { showDestination(Destination::DiskImages); });
     layout->addStretch(1);
     return bar;
@@ -341,6 +368,86 @@ void MainWindow::createActions() {
 
     addToBankAAction = make(tr("Add to Bank &A"), {}, [this] { addSelectionToBank(BankId::A); });
     addToBankDAction = make(tr("Add to Bank &D"), {}, [this] { addSelectionToBank(BankId::D); });
+    addToBankEAction = make(tr("Add to Bank &E"), {}, [this] { addSelectionToBank(BankId::E); });
+    addToBankFAction = make(tr("Add to Bank &F"), {}, [this] { addSelectionToBank(BankId::F); });
+    me1Action = make(tr("ME-1 Memory Expansion Installed (Banks E/F)"), {},
+                     [this] { setMe1Enabled(me1Action->isChecked()); });
+    me1Action->setCheckable(true);
+
+    // Writing banks and SysEx (stages E2c, E4): Experimental, so behind a
+    // switch that every session starts with off (decision Q4).
+    enableBankWritingAction = make(tr("Enable Experimental &Bank and SysEx Writing"), {}, [this] {
+        controller_.setBankWritingEnabled(enableBankWritingAction->isChecked());
+    });
+    enableBankWritingAction->setCheckable(true);
+    enableBankWritingAction->setToolTip(
+        tr("Writes banks as KAA or SysEx and presets as SysEx. Checked against the reader and third-party "
+           "captures, not yet loaded on a K5000. Keep backups of your banks."));
+    saveBankKaaAction = make(tr("Save Bank as &KAA..."), {}, [this] {
+        const BankId bank = focusedBank();
+        const QString file =
+            newFilePrompt(tr("Save Bank %1 as KAA (a new file)").arg(QLatin1Char(bankLetter(bank))),
+                          QStringLiteral("BANK%1.KAA").arg(QLatin1Char(bankLetter(bank))),
+                          tr("K5000 single bank (*.KAA)"), QStringLiteral("KAA"));
+        if (!file.isEmpty()) {
+            (void)controller_.saveBankAsKaa(bank, file);
+        }
+    });
+    saveBankSyxAction = make(tr("Save Bank as &SysEx..."), {}, [this] {
+        const BankId bank = focusedBank();
+        const QString file =
+            newFilePrompt(tr("Save Bank %1 as SysEx (a new file)").arg(QLatin1Char(bankLetter(bank))),
+                          QStringLiteral("BANK%1.SYX").arg(QLatin1Char(bankLetter(bank))),
+                          tr("SysEx (*.SYX)"), QStringLiteral("SYX"));
+        if (!file.isEmpty()) {
+            (void)controller_.saveBankAsSyx(bank, file);
+        }
+    });
+    exportSlotSyxAction = make(tr("Export Slot as S&ysEx..."), {}, [this] {
+        const BankPanel* panel = activeBankPanel();
+        if (panel == nullptr || panel->view()->selectedSlots().size() != 1) {
+            return;
+        }
+        const SlotRef slot = panel->view()->selectedSlots().front();
+        const PresetPtr& preset = controller_.workspace().at(slot);
+        if (!preset) {
+            return;
+        }
+        const QString file = newFilePrompt(
+            tr("Export %1 as SysEx (a new file)").arg(toQString(slot.label())),
+            toQString(slot.label() + "_" + sanitizeFileName(preset->single.trimmedName()) + ".SYX"),
+            tr("SysEx (*.SYX)"), QStringLiteral("SYX"));
+        if (!file.isEmpty()) {
+            (void)controller_.exportSlotAsSyx(slot, file);
+        }
+    });
+    sysexChannelAction = make(tr("SysEx &Unit Channel..."), {}, [this] {
+        if (const auto channel = channelPrompt(controller_.sysexChannel() + 1)) {
+            controller_.setSysexChannel(static_cast<std::uint8_t>(*channel - 1));
+            updateActions();
+        }
+    });
+    imageFromWorkspaceAction = make(tr("New Image from &Workspace Banks"), {}, [this] {
+        if (maybeSaveImage() && controller_.newImageFromWorkspace()) {
+            showDestination(Destination::DiskImages);
+        }
+    });
+    imageFromWorkspaceAction->setToolTip(
+        tr("Builds one KAA per non-empty workspace bank (BANKA.KAA ...) into a new image in memory. Needs "
+           "experimental bank writing; saving the image needs experimental image writing."));
+    openMultisAction = make(tr("Open &Multis (KCA, KC1, SysEx)..."), {}, [this] {
+        const QStringList paths = multiFilesPrompt();
+        bool any = false;
+        for (const QString& path : paths) {
+            any = controller_.openMultiFile(path) || any;
+        }
+        if (any) {
+            showDestination(Destination::Multis);
+        }
+    });
+    closeMultisAction = make(tr("Close Multis"), {}, [this] { controller_.closeMultiFiles(); });
+    me1Action->setToolTip(tr("Shows banks E and F. Only a K5000 with the ME-1 expansion has them; this "
+                             "application cannot detect it."));
     sortBankAction = make(tr("&Sort Slots by Name..."), {}, [this] { sortFocusedBank(); });
     compactBankAction = make(tr("Close &Gaps"), {}, [this] { controller_.compactBank(focusedBank()); });
 
@@ -421,6 +528,29 @@ void MainWindow::createActions() {
             extractImageFilesTo(directory, true);
         }
     });
+    // Deep Extract: the image's K5000 singles and banks are copied out as
+    // files first and then imported from there, so every Library entry - and
+    // every project reference to it - points at a real file, not into an image.
+    deepExtractAction = make(tr("Extract All into the &Library..."), {}, [this] {
+        const QString directory = extractDirectoryPrompt();
+        if (directory.isEmpty()) {
+            return;
+        }
+        QStringList importable;
+        for (const library::ExportResult& result : extractImageFilesTo(directory, true)) {
+            const QString suffix = toQString(result.target.extension()).toLower();
+            if (result.ok() && (suffix == QStringLiteral(".ka1") || suffix == QStringLiteral(".kaa"))) {
+                importable << toQString(result.target);
+            }
+        }
+        if (importable.isEmpty()) {
+            statusBar()->showMessage(tr("No K5000 single or bank was extracted, so nothing was imported."));
+            return;
+        }
+        controller_.startImport(importable);
+    });
+    deepExtractAction->setToolTip(tr("Copies every file out of the image into a folder and imports the K5000 "
+                                     "singles and banks from there."));
 
     findAction = make(tr("&Find in Library"), QKeySequence::Find, [this] {
         library_->searchField()->setFocus(Qt::ShortcutFocusReason);
@@ -439,6 +569,9 @@ void MainWindow::createMenus() {
     file->addAction(importFilesAction);
     file->addAction(importFolderAction);
     file->addAction(importReportAction);
+    file->addSeparator();
+    file->addAction(openMultisAction);
+    file->addAction(closeMultisAction);
     file->addSeparator();
     file->addAction(exportAction);
     file->addSeparator();
@@ -463,6 +596,7 @@ void MainWindow::createMenus() {
 
     QMenu* disk = menuBar()->addMenu(tr("&Disk"));
     disk->addAction(newImageAction);
+    disk->addAction(imageFromWorkspaceAction);
     disk->addAction(openImageAction);
     disk->addAction(saveImageAsAction);
     disk->addAction(closeImageAction);
@@ -477,10 +611,22 @@ void MainWindow::createMenus() {
     disk->addSeparator();
     disk->addAction(extractSelectedAction);
     disk->addAction(extractAllAction);
+    disk->addAction(deepExtractAction);
 
     QMenu* bank = menuBar()->addMenu(tr("&Bank"));
     bank->addAction(addToBankAAction);
     bank->addAction(addToBankDAction);
+    bank->addAction(addToBankEAction);
+    bank->addAction(addToBankFAction);
+    bank->addSeparator();
+    bank->addAction(me1Action);
+    bank->addSeparator();
+    bank->addAction(enableBankWritingAction);
+    bank->addAction(saveBankKaaAction);
+    bank->addAction(saveBankSyxAction);
+    bank->addAction(exportSlotSyxAction);
+    bank->addAction(sysexChannelAction);
+    bank->setToolTipsVisible(true);
     bank->addSeparator();
     bank->addAction(sortBankAction);
     bank->addAction(compactBankAction);
@@ -521,6 +667,12 @@ void MainWindow::connectViews() {
     connect(&controller_, &AppController::undoStateChanged, this, &MainWindow::updateActions);
     connect(&controller_, &AppController::clipboardChanged, this, &MainWindow::updateActions);
     connect(&controller_, &AppController::workspaceChanged, this, [this] {
+        // An Undo can put presets back into E or F after the ME-1 banks were
+        // hidden; they must never sit there unseen.
+        if (!me1_ && (controller_.workspace().occupiedCount(BankId::E) > 0 ||
+                      controller_.workspace().occupiedCount(BankId::F) > 0)) {
+            setMe1Enabled(true);
+        }
         updateActions();
         updateInspector();
     });
@@ -554,7 +706,10 @@ void MainWindow::connectViews() {
 
     connect(library_->view(), &LibraryView::pathsDropped, &controller_, &AppController::startImport);
 
-    QAbstractItemView* const views[] = {library_->view(), bankA_->view(), bankD_->view()};
+    std::vector<QAbstractItemView*> views{library_->view()};
+    for (BankPanel* panel : banks_) {
+        views.push_back(panel->view());
+    }
     for (QAbstractItemView* view : views) {
         view->installEventFilter(this);
         connect(view->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
@@ -566,7 +721,7 @@ void MainWindow::connectViews() {
         connect(view, &QWidget::customContextMenuRequested, this,
                 [this, view](const QPoint& position) { showContextMenu(view, position); });
     }
-    for (BankPanel* panel : {bankA_, bankD_}) {
+    for (BankPanel* panel : banks_) {
         connect(panel->view(), &BankView::densityStepRequested, this, [this](int step) {
             const int next = std::clamp(static_cast<int>(density_) + step, 0, 2);
             setDensity(static_cast<Density>(next));
@@ -578,13 +733,20 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (event->type() == QEvent::FocusIn) {
         if (watched == library_->view()) {
             setActivePane(Pane::Library);
-        } else if (watched == bankA_->view()) {
-            setActivePane(Pane::BankA);
-        } else if (watched == bankD_->view()) {
-            setActivePane(Pane::BankD);
+        } else {
+            for (BankPanel* panel : banks_) {
+                if (watched == panel->view()) {
+                    activeBank_ = panel->bank();
+                    activePane_ = Pane::Library; // force the refresh below
+                    setActivePane(Pane::Bank);
+                }
+            }
         }
-    } else if (event->type() == QEvent::DragEnter && (watched == switchA_ || watched == switchD_)) {
-        showBank(watched == switchA_ ? BankId::A : BankId::D);
+    } else if (event->type() == QEvent::DragEnter &&
+               std::find(switches_.begin(), switches_.end(), watched) != switches_.end()) {
+        const auto index = static_cast<std::size_t>(std::find(switches_.begin(), switches_.end(), watched) -
+                                                    switches_.begin());
+        showBank(kAllBanks[index]);
         event->ignore();
         return true;
     } else if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
@@ -610,8 +772,9 @@ void MainWindow::setBankLayout(BankLayout layout) {
 
 void MainWindow::setDensity(Density density) {
     density_ = density;
-    bankA_->view()->setDensity(density);
-    bankD_->view()->setDensity(density);
+    for (BankPanel* panel : banks_) {
+        panel->view()->setDensity(density);
+    }
     if (const auto* group = findChild<QActionGroup*>(QStringLiteral("densityGroup"))) {
         for (QAction* action : group->actions()) {
             action->setChecked(action->data().toInt() == static_cast<int>(density));
@@ -636,17 +799,48 @@ void MainWindow::updateBankLayout() {
         break;
     }
     dualShown_ = dual;
-    bankSwitch_->setVisible(!dual);
-    bankA_->setVisible(dual || shownBank_ == BankId::A);
-    bankD_->setVisible(dual || shownBank_ == BankId::D);
+    // The switch is needed in the single layout, and with an ME-1 also in the
+    // dual one, which shows a pair: A with D, or E with F.
+    bankSwitch_->setVisible(!dual || me1_);
+    const bool upperPair = needsMe1(shownBank_);
+    for (const BankId bank : kAllBanks) {
+        const bool available = me1_ || !needsMe1(bank);
+        const bool shown = available && (dual ? needsMe1(bank) == upperPair : bank == shownBank_);
+        banks_[static_cast<std::size_t>(bank)]->setVisible(shown);
+        switches_[static_cast<std::size_t>(bank)]->setVisible(available);
+    }
 }
 
 void MainWindow::showBank(BankId bank) {
+    if (needsMe1(bank) && !me1_) {
+        bank = BankId::A;
+    }
     shownBank_ = bank;
-    switchA_->setChecked(bank == BankId::A);
-    switchD_->setChecked(bank == BankId::D);
+    for (const BankId b : kAllBanks) {
+        switches_[static_cast<std::size_t>(b)]->setChecked(b == bank);
+    }
     updateBankLayout();
     updateActions();
+}
+
+void MainWindow::setMe1Enabled(bool enabled) {
+    if (!enabled) {
+        // Hiding E and F would hide presets placed there; they stay until the
+        // banks are emptied.
+        for (const BankId bank : {BankId::E, BankId::F}) {
+            if (controller_.workspace().occupiedCount(bank) > 0) {
+                enabled = true;
+                statusBar()->showMessage(
+                    tr("Banks E and F stay visible while they hold presets. Clear them first."));
+            }
+        }
+    }
+    me1_ = enabled;
+    me1Action->setChecked(enabled);
+    if (!enabled && activePane_ == Pane::Bank && needsMe1(activeBank_)) {
+        setActivePane(Pane::Library);
+    }
+    showBank(needsMe1(shownBank_) && !enabled ? BankId::A : shownBank_);
 }
 
 void MainWindow::setActivePane(Pane pane) {
@@ -658,15 +852,7 @@ void MainWindow::setActivePane(Pane pane) {
 }
 
 BankPanel* MainWindow::activeBankPanel() const {
-    switch (activePane_) {
-    case Pane::BankA:
-        return bankA_;
-    case Pane::BankD:
-        return bankD_;
-    case Pane::Library:
-        break;
-    }
-    return nullptr;
+    return activePane_ == Pane::Bank ? banks_[static_cast<std::size_t>(activeBank_)] : nullptr;
 }
 
 BankId MainWindow::focusedBank() const {
@@ -729,6 +915,10 @@ void MainWindow::updateActions() {
     enablePresetRenamingAction->setChecked(renamingOn);
     addToBankAAction->setEnabled(usableInLibrary);
     addToBankDAction->setEnabled(usableInLibrary);
+    addToBankEAction->setEnabled(usableInLibrary && me1_);
+    addToBankFAction->setEnabled(usableInLibrary && me1_);
+    addToBankEAction->setVisible(me1_);
+    addToBankFAction->setVisible(me1_);
 
     const BankId bank = focusedBank();
     const QChar letter = QLatin1Char(bankLetter(bank));
@@ -740,6 +930,23 @@ void MainWindow::updateActions() {
     const bool imageOpen = controller_.diskImage() != nullptr;
     closeImageAction->setEnabled(imageOpen);
     extractAllAction->setEnabled(imageOpen);
+    deepExtractAction->setEnabled(imageOpen && !controller_.importRunning());
+
+    const bool bankWriting = controller_.bankWritingEnabled();
+    const BankId writeBank = focusedBank();
+    enableBankWritingAction->setChecked(bankWriting);
+    saveBankKaaAction->setText(tr("Save Bank %1 as &KAA...").arg(QLatin1Char(bankLetter(writeBank))));
+    saveBankSyxAction->setText(tr("Save Bank %1 as &SysEx...").arg(QLatin1Char(bankLetter(writeBank))));
+    saveBankKaaAction->setEnabled(bankWriting && workspace.occupiedCount(writeBank) > 0);
+    saveBankSyxAction->setEnabled(bankWriting && workspace.occupiedCount(writeBank) > 0);
+    exportSlotSyxAction->setEnabled(bankWriting && occupiedSelected == 1 && selectedSlots == 1);
+    sysexChannelAction->setText(tr("SysEx &Unit Channel (%1)...").arg(controller_.sysexChannel() + 1));
+    bool anyOccupied = false;
+    for (const BankId b : kAllBanks) {
+        anyOccupied = anyOccupied || workspace.occupiedCount(b) > 0;
+    }
+    imageFromWorkspaceAction->setEnabled(bankWriting && anyOccupied);
+    closeMultisAction->setEnabled(!controller_.multiFiles().empty());
     extractSelectedAction->setEnabled(imageOpen && destination_ == Destination::DiskImages &&
                                       !diskPanel_->selectedFiles().empty());
     const bool editable = imageOpen && controller_.imageEditable();
@@ -787,6 +994,10 @@ void MainWindow::showContextMenu(QWidget* view, const QPoint& position) {
     if (view == library_->view()) {
         menu.addAction(addToBankAAction);
         menu.addAction(addToBankDAction);
+        if (me1_) {
+            menu.addAction(addToBankEAction);
+            menu.addAction(addToBankFAction);
+        }
         menu.addSeparator();
         menu.addAction(copyAction);
         menu.addAction(exportAction);
@@ -811,7 +1022,8 @@ void MainWindow::showContextMenu(QWidget* view, const QPoint& position) {
 
 void MainWindow::importFiles() {
     const QStringList files = QFileDialog::getOpenFileNames(
-        this, tr("Import K5000 Singles"), {}, tr("K5000 singles (*.ka1 *.KA1 *.kaa *.KAA);;All files (*)"));
+        this, tr("Import K5000 Singles"), {},
+        tr("K5000 singles (*.ka1 *.KA1 *.kaa *.KAA *.syx *.SYX);;All files (*)"));
     if (!files.isEmpty()) {
         controller_.startImport(files);
     }
@@ -991,6 +1203,7 @@ void MainWindow::showDestination(Destination destination) {
     destination_ = destination;
     stack_->setCurrentIndex(static_cast<int>(destination));
     navTabs_[0]->setChecked(destination == Destination::Singles);
+    navTabs_[1]->setChecked(destination == Destination::Multis);
     navTabs_[2]->setChecked(destination == Destination::DiskImages);
     updateActions();
 }
@@ -1105,7 +1318,8 @@ library::ViewSettings MainWindow::viewSettings() const {
     static const char* const layouts[] = {"automatic", "dual", "single"};
     return {{"density", densities[static_cast<int>(density_)]},
             {"bankLayout", layouts[static_cast<int>(bankLayout_)]},
-            {"shownBank", shownBank_ == BankId::A ? "A" : "D"}};
+            {"shownBank", std::string(1, bankLetter(shownBank_))},
+            {"me1", me1_ ? "installed" : "absent"}};
 }
 
 void MainWindow::applyViewSettings(const library::ViewSettings& view) {
@@ -1130,9 +1344,18 @@ void MainWindow::applyViewSettings(const library::ViewSettings& view) {
     } else if (layout == "single") {
         setBankLayout(BankLayout::Single);
     }
+    // A project with presets in E or F turns the ME-1 banks on, whatever it
+    // says: hiding placed presets would lose them from view.
+    bool me1 = value("me1") == "installed";
+    for (const BankId b : {BankId::E, BankId::F}) {
+        me1 = me1 || controller_.workspace().occupiedCount(b) > 0;
+    }
+    setMe1Enabled(me1);
     const std::string bank = value("shownBank");
-    if (bank == "A" || bank == "D") {
-        showBank(bank == "A" ? BankId::A : BankId::D);
+    if (bank.size() == 1) {
+        if (const auto id = bankFromLetter(bank[0])) {
+            showBank(*id);
+        }
     }
 }
 

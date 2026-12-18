@@ -72,9 +72,12 @@ const FormatSupport& support() noexcept {
         "banks, validated by the patch checksum at every one of 4072 computed "
         "offsets, and asserted by the corpus-gated golden tests. Extraction "
         "reproduces 2210 standalone KA1 files byte for byte.",
-        VerificationLevel::Unsupported,
-        "No bank writer exists. Rebuilding requires proven patch boundaries and "
-        "a verified allocation rule.",
+        VerificationLevel::Experimental,
+        "kaa::buildBank packs Valid patches in slot order from a chosen base, sets "
+        "ADD-kit pointers by source, and verifies the result with the reader. The "
+        "layout follows observed banks and third-party captures; the corpus "
+        "rebuild test has not been run, and no built bank has been loaded on a "
+        "K5000. Off unless the user enables it.",
         VerificationLevel::Unsupported,
         "KAA to KA1 extraction is byte-exact copy, not a conversion, and is "
         "reported under parsing."};

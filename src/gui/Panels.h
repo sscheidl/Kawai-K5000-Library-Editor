@@ -138,6 +138,26 @@ private:
     QPlainTextEdit* diagnostics_;
 };
 
+/// The Multis destination (stage E2d): read-only. Each section shows what it
+/// would play with the current workspace, so moving a preset that a Multi
+/// refers to is visible at once.
+class MultisPanel : public QFrame {
+    Q_OBJECT
+
+public:
+    explicit MultisPanel(AppController& controller, QWidget* parent = nullptr);
+
+    [[nodiscard]] QTableWidget* table() const noexcept { return table_; }
+    [[nodiscard]] QLabel* summary() const noexcept { return summary_; }
+
+private:
+    void refresh();
+
+    AppController& controller_;
+    QLabel* summary_;
+    QTableWidget* table_;
+};
+
 class ImportReportDialog : public QDialog {
     Q_OBJECT
 

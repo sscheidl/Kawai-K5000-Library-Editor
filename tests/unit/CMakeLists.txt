@@ -1,14 +1,21 @@
 add_executable(k5000_unit_tests
+    test_bank_export.cpp
     test_command_stack.cpp
+    test_device_k5000.cpp
+    test_device_transport.cpp
     test_export.cpp
     test_fat12.cpp
     test_fat12_writer.cpp
     test_ka1_parser.cpp
     test_ka1_writer.cpp
+    test_kc1.cpp
     test_kaa_bank.cpp
+    test_kaa_writer.cpp
     test_library_import.cpp
     test_project.cpp
     test_sha256.cpp
+    test_sysex_frames.cpp
+    test_sysex_k5000.cpp
     test_verification.cpp
     test_workspace.cpp
     Fixtures.cpp
@@ -22,6 +29,9 @@ target_link_libraries(k5000_unit_tests PRIVATE
     k5000::ka1
     k5000::kaa
     k5000::library
-    k5000::fat12)
+    k5000::fat12
+    k5000::kc1
+    k5000::sysex
+    k5000::device)
 
 catch_discover_tests(k5000_unit_tests)

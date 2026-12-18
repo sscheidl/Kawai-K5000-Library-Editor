@@ -9,6 +9,9 @@
 #include "Theme.h"
 #include "k5000/fat12/Writer.h"
 #include "k5000/ka1/Layout.h"
+#include "k5000/kaa/Bank.h"
+#include "k5000/kc1/Multi.h"
+#include "k5000/sysex/K5000.h"
 
 #include <QAction>
 #include <QApplication>
@@ -174,6 +177,10 @@ private Q_SLOTS:
     void capacityWarningAppearsOverBudget();
     void exportWritesExactBytesAndNeverOverwrites();
     void projectSavesAndReopensTheSession();
+    void banksEAndFNeedTheMe1AndSurviveAProject();
+    void multisShowWhatEachSectionPlays();
+    void bankWritingIsOffUntilEnabledAndWritesNewFiles();
+    void anImageIsBuiltFromTheWorkspaceBanks();
     void unsavedChangesAreOfferedBeforeTheyAreLost();
     void undoBackToTheSavedPointIsUnmodified();
     void missingSourcesOpenAsPlaceholders();
@@ -184,6 +191,7 @@ private Q_SLOTS:
     void cancellingCloseKeepsAnImportRunning();
     void diskImageOpensReadOnlyAndExtracts();
     void aDamagedImageIsShownAndKeepsThePreviousOne();
+    void deepExtractImportsTheImagesPresetsFromExtractedFiles();
     void aNewImageIsBuiltEditedAndSavedAsANewFile();
     void aDamagedImageIsReadOnly();
     void unsavedImageEditsAreOfferedBeforeTheyAreLost();
@@ -694,7 +702,7 @@ void GuiTest::inspectorShowsTheSelectedPreset() {
     QCOMPARE(inspector->value(QStringLiteral("Workspace slot")), QStringLiteral("not placed (Library)"));
     // Derived from the format descriptor, not typed into the GUI.
     QCOMPARE(inspector->value(QStringLiteral("Format support")),
-             QStringLiteral("KAA: reading GoldenTested, writing Unsupported"));
+             QStringLiteral("KAA: reading GoldenTested, writing Experimental"));
 
     selectLibraryRows(s.window.libraryPanel(), {"BadSum"});
     QVERIFY(inspector->value(QStringLiteral("Checksum")).endsWith(QStringLiteral("MISMATCH")));
@@ -1007,6 +1015,185 @@ struct ScriptedPrompts {
 
 } // namespace
 
+void GuiTest::banksEAndFNeedTheMe1AndSurviveAProject() {
+    Session s(false);
+    s.window.controller().importBlocking(s.corpus.inputs());
+    s.window.setBankLayout(BankLayout::Single);
+    QVERIFY(!s.window.me1Enabled());
+    QVERIFY(!s.window.addToBankEAction->isVisible());
+    s.window.showBank(BankId::E); // not available: falls back to A
+    QVERIFY(s.window.bankPanel(BankId::A)->isVisible());
+    QVERIFY(!s.window.bankPanel(BankId::E)->isVisible());
+
+    s.window.me1Action->trigger();
+    QVERIFY(s.window.me1Enabled());
+    selectLibraryRows(s.window.libraryPanel(), {"Bass"});
+    QVERIFY(s.window.addToBankEAction->isEnabled());
+    s.window.addToBankEAction->trigger();
+    QCOMPARE(nameAt(s.window, BankId::E, 0), QStringLiteral("Bass"));
+    s.window.showBank(BankId::E);
+    QVERIFY(s.window.bankPanel(BankId::E)->isVisible());
+    QVERIFY(!s.window.bankPanel(BankId::A)->isVisible());
+
+    // Dual layout shows the pair the bank belongs to.
+    s.window.setBankLayout(BankLayout::Dual);
+    QVERIFY(s.window.bankPanel(BankId::E)->isVisible());
+    QVERIFY(s.window.bankPanel(BankId::F)->isVisible());
+    QVERIFY(!s.window.bankPanel(BankId::A)->isVisible());
+
+    // E and F cannot be hidden while they hold a preset.
+    s.window.me1Action->trigger();
+    QVERIFY(s.window.me1Enabled());
+
+    // A saved project reopens with the ME-1 banks on and the preset in E.
+    ScriptedPrompts prompts;
+    prompts.attach(s.window);
+    const QString file = qpath(s.corpus.dir.path() / "me1.k5kproj");
+    QVERIFY(s.window.saveProjectTo(file));
+    MainWindow other;
+    ScriptedPrompts otherPrompts;
+    otherPrompts.attach(other);
+    QVERIFY(other.openProjectFile(file));
+    QVERIFY(other.me1Enabled());
+    QCOMPARE(nameAt(other, BankId::E, 0), QStringLiteral("Bass"));
+
+    // Emptied, the banks can be switched off again.
+    selectSlots(s.window.bankPanel(BankId::E), {0});
+    s.window.clearAction->trigger();
+    s.window.me1Action->trigger();
+    QVERIFY(!s.window.me1Enabled());
+    QVERIFY(!s.window.bankPanel(BankId::E)->isVisible());
+
+    // An Undo that puts the preset back into E brings the banks back too.
+    s.window.undoAction->trigger();
+    QCOMPARE(nameAt(s.window, BankId::E, 0), QStringLiteral("Bass"));
+    QVERIFY(s.window.me1Enabled());
+}
+
+namespace {
+
+std::vector<std::uint8_t> makeKca(int firstInstrument) {
+    std::vector<std::uint8_t> bank;
+    for (int i = 0; i < 64; ++i) {
+        std::vector<std::uint8_t> m(103, 0x10);
+        const std::string name = "Multi" + std::to_string(i);
+        for (std::size_t c = 0; c < 8; ++c) {
+            m[39 + c] = c < name.size() ? static_cast<std::uint8_t>(name[c]) : ' ';
+        }
+        m[48] = 0x0F;
+        for (std::size_t sec = 0; sec < 4; ++sec) {
+            const int number = firstInstrument + static_cast<int>(sec);
+            m[55 + 12 * sec] = static_cast<std::uint8_t>(number >> 7);
+            m[56 + 12 * sec] = static_cast<std::uint8_t>(number & 0x7F);
+        }
+        m[0] = kc1::computeChecksum(m).value();
+        bank.insert(bank.end(), m.begin(), m.end());
+    }
+    return bank;
+}
+
+} // namespace
+
+void GuiTest::multisShowWhatEachSectionPlays() {
+    Session s;
+    TempDir dir;
+    // Sections 1..4 of every Multi refer to A001..A004.
+    const auto kca = dir.write("MULTI.KCA", makeKca(256));
+    s.window.multiFilesPrompt = [&] { return QStringList{qpath(kca)}; };
+    QVERIFY(!s.window.closeMultisAction->isEnabled());
+    s.window.openMultisAction->trigger();
+    QVERIFY(s.window.destination() == MainWindow::Destination::Multis);
+    QTableWidget* table = s.window.multisPanel()->table();
+    QCOMPARE(table->rowCount(), 64);
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Multi0"));
+    QVERIFY(table->item(0, 4)->text().startsWith(QStringLiteral("A001")));
+    QVERIFY(table->item(0, 4)->text().contains(QStringLiteral("empty")));
+
+    // Placing presets changes what the sections play, and says so.
+    selectLibraryRows(s.window.libraryPanel(), {"Bass"});
+    s.window.addToBankAAction->trigger();
+    QCOMPARE(table->item(0, 4)->text(), QStringLiteral("A001 Bass"));
+    QVERIFY(s.window.statusBar()->currentMessage().contains(QStringLiteral("Multi")));
+    QVERIFY(s.window.multisPanel()->summary()->text().contains(QStringLiteral("192 active section")));
+
+    s.window.closeMultisAction->trigger();
+    QCOMPARE(table->rowCount(), 0);
+}
+
+void GuiTest::bankWritingIsOffUntilEnabledAndWritesNewFiles() {
+    Session s;
+    TempDir out;
+    selectLibraryRows(s.window.libraryPanel(), {"Bass", "Lead"});
+    s.window.addToBankAAction->trigger();
+    selectSlots(s.window.bankPanel(BankId::A), {0});
+    QVERIFY(!s.window.controller().bankWritingEnabled());
+    QVERIFY(!s.window.saveBankKaaAction->isEnabled());
+    QVERIFY(!s.window.exportSlotSyxAction->isEnabled());
+    QVERIFY(!s.window.controller().saveBankAsKaa(BankId::A, qpath(out.path() / "X.KAA")).ok());
+
+    s.window.enableBankWritingAction->trigger();
+    QVERIFY(s.window.saveBankKaaAction->isEnabled());
+    QVERIFY(s.window.exportSlotSyxAction->isEnabled());
+    QStringList suggestions;
+    s.window.newFilePrompt = [&](const QString&, const QString& suggestion, const QString&, const QString&) {
+        suggestions << suggestion;
+        return qpath(out.path() / suggestion.toStdString());
+    };
+    s.window.saveBankKaaAction->trigger();
+    s.window.channelPrompt = [](int) { return std::optional<int>(5); };
+    s.window.sysexChannelAction->trigger();
+    QCOMPARE(int{s.window.controller().sysexChannel()}, 4);
+    s.window.saveBankSyxAction->trigger();
+    s.window.exportSlotSyxAction->trigger();
+    QCOMPARE(suggestions, (QStringList{QStringLiteral("BANKA.KAA"), QStringLiteral("BANKA.SYX"),
+                                       QStringLiteral("A001_Bass.SYX")}));
+
+    const auto kaaBytes = k5000::test::readAll(out.path() / "BANKA.KAA");
+    const auto parsed = kaa::parseBank(kaaBytes);
+    QCOMPARE(parsed.bank.occupiedSlotCount(), 2);
+    const auto syx = k5000::test::readAll(out.path() / "BANKA.SYX");
+    QCOMPARE(int{syx[2]}, 4); // unit channel 5
+    QCOMPARE(sysex::decodeSingles(syx).singles.size(), std::size_t{2});
+    const auto one = sysex::decodeSingles(k5000::test::readAll(out.path() / "A001_Bass.SYX"));
+    QCOMPARE(one.singles.size(), std::size_t{1});
+    QCOMPARE(one.singles[0].single.trimmedName(), std::string("Bass"));
+    QVERIFY(s.window.statusBar()->currentMessage().contains(QStringLiteral("Experimental")));
+
+    // A bank holding a damaged preset is not written.
+    selectLibraryRows(s.window.libraryPanel(), {"BadSum"});
+    s.window.addToBankDAction->trigger();
+    QVERIFY(!s.window.controller().saveBankAsKaa(BankId::D, qpath(out.path() / "D.KAA")).ok());
+    QVERIFY(!std::filesystem::exists(out.path() / "D.KAA"));
+}
+
+void GuiTest::anImageIsBuiltFromTheWorkspaceBanks() {
+    Session s;
+    selectLibraryRows(s.window.libraryPanel(), {"Bass"});
+    s.window.addToBankAAction->trigger();
+    selectLibraryRows(s.window.libraryPanel(), {"Lead"});
+    s.window.addToBankDAction->trigger();
+    QVERIFY(!s.window.imageFromWorkspaceAction->isEnabled());
+    s.window.enableBankWritingAction->trigger();
+    QVERIFY(s.window.imageFromWorkspaceAction->isEnabled());
+    s.window.imageFromWorkspaceAction->trigger();
+    QVERIFY(s.window.destination() == MainWindow::Destination::DiskImages);
+    const library::OpenedImage* image = s.window.controller().diskImage();
+    QVERIFY(image != nullptr);
+    QStringList names;
+    for (const auto& file : image->image.files) {
+        names << QString::fromStdString(file.name);
+    }
+    QCOMPARE(names, (QStringList{QStringLiteral("BANKA.KAA"), QStringLiteral("BANKD.KAA")}));
+    QVERIFY(s.window.controller().imageModified());
+    // Each file is a bank holding the workspace's preset.
+    const auto bytes = fat12::readFile(image->bytes, image->image.files[1]);
+    QVERIFY(bytes.has_value());
+    const auto bank = kaa::parseBank(*bytes);
+    const auto x = kaa::extractAll(bank.bank, *bytes);
+    QCOMPARE(x.patches.size(), std::size_t{1});
+    QCOMPARE(x.patches[0].single.trimmedName(), std::string("Lead"));
+}
+
 void GuiTest::projectSavesAndReopensTheSession() {
     Session s;
     ScriptedPrompts prompts;
@@ -1318,6 +1505,46 @@ void GuiTest::diskImageOpensReadOnlyAndExtracts() {
     s.window.closeImageAction->trigger();
     QCOMPARE(panel->table()->rowCount(), 0);
     QVERIFY(!s.window.extractAllAction->isEnabled());
+}
+
+void GuiTest::deepExtractImportsTheImagesPresetsFromExtractedFiles() {
+    Session s(false);
+    TempDir dir;
+    const auto bank =
+        makeBank({{0, makeSingle("Organ", {{false}}), 0, {}}, {5, makeSingle("Bell", {{true}}), 0, {}}});
+    const auto single = makeSingle("Solo", {{false}});
+    const auto other = k5000::test::patternBytes(300, 7);
+    const auto built = k5000::test::makeImage(
+        {{"BANKA.KAA", bank.bytes, {}}, {"SOLO.KA1", single, {}}, {"README.TXT", other, {}}});
+    const auto img = dir.write("DISK.IMG", built.bytes);
+    const auto imageBefore = k5000::test::readAll(img);
+
+    QVERIFY(!s.window.deepExtractAction->isEnabled());
+    QVERIFY(s.window.controller().openDiskImage(qpath(img)));
+    QVERIFY(s.window.deepExtractAction->isEnabled());
+
+    TempDir out;
+    s.window.extractDirectoryPrompt = [&out] { return qpath(out.path()); };
+    s.window.extractionReport = [](const QString&, const QStringList&) {};
+    QSignalSpy finished(&s.window.controller(), &AppController::importFinished);
+    s.window.deepExtractAction->trigger();
+    QVERIFY(finished.wait(5000));
+
+    // Every file was copied out; only the K5000 files were imported.
+    QCOMPARE(k5000::test::readAll(out.path() / "BANKA.KAA"), bank.bytes);
+    QCOMPARE(k5000::test::readAll(out.path() / "SOLO.KA1"), single);
+    QVERIFY(std::filesystem::exists(out.path() / "README.TXT"));
+    const LibraryPanel* library = s.window.libraryPanel();
+    QCOMPARE(library->model()->rowCount(), 3);
+    for (const char* name : {"Organ", "Bell", "Solo"}) {
+        const int row = rowOf(library, QString::fromLatin1(name));
+        QVERIFY2(row >= 0, name);
+        const PresetPtr preset = library->proxy()->presetAt(library->proxy()->index(row, 0));
+        // The Library refers to the extracted file, not into the image.
+        QCOMPARE(qpath(preset->sourceFile.parent_path()), qpath(out.path()));
+    }
+    // The image itself was only read.
+    QCOMPARE(k5000::test::readAll(img), imageBefore);
 }
 
 void GuiTest::aDamagedImageIsShownAndKeepsThePreviousOne() {

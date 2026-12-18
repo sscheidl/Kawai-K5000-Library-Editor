@@ -105,8 +105,9 @@ BuiltBank makeBank(const std::vector<BankEntry>& entries, std::uint32_t baseAddr
             if (wave == ka1::kAdditiveWaveKit) {
                 const std::uint32_t kitPointer =
                     pointer + static_cast<std::uint32_t>(ka1::addWaveKitOffset(sourceCount, kitIndex));
-                writeBigEndian32(built.bytes, rowOffset + static_cast<std::size_t>(kitIndex + 1) * 4,
-                                 kitPointer);
+                // Pointer 1 + i belongs to source i (Observed on a public bank,
+                // docs/FORMAT_NOTES.md); a PCM source's pointer stays zero.
+                writeBigEndian32(built.bytes, rowOffset + static_cast<std::size_t>(i + 1) * 4, kitPointer);
                 ++kitIndex;
             }
         }

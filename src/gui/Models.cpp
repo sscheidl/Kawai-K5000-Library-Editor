@@ -77,8 +77,8 @@ std::vector<SlotRef> decodeSlots(const QByteArray& data, quint64 instance) {
         quint8 bank = 0;
         qint32 slot = 0;
         stream >> bank >> slot;
-        const SlotRef ref{bank == 0 ? BankId::A : BankId::D, slot};
-        if (stream.status() != QDataStream::Ok || bank > 1 || !ref.valid()) {
+        const SlotRef ref{static_cast<BankId>(bank < kBankCount ? bank : 0), slot};
+        if (stream.status() != QDataStream::Ok || bank >= kBankCount || !ref.valid()) {
             return {};
         }
         slots.push_back(ref);
@@ -177,7 +177,9 @@ QVariant LibraryModel::data(const QModelIndex& index, int role) const {
     if (role == Qt::ToolTipRole) {
         QString tip = toQString(preset->sourceFile);
         if (preset->sourceSlot) {
-            tip += tr("\nSlot %1 of the bank file").arg(toQString(preset->sourceSlotLabel()));
+            tip += preset->container == library::ContainerKind::SyxDump
+                       ? tr("\nSlot %1 of the SysEx dump").arg(toQString(preset->sourceSlotLabel()))
+                       : tr("\nSlot %1 of the bank file").arg(toQString(preset->sourceSlotLabel()));
         }
         if (preset->sourceState == SourceState::Missing) {
             tip += tr("\nThe source could not be found when the project was opened. Placeholder only.");

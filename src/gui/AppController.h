@@ -8,6 +8,7 @@
 // particular input device (specification sections 15 and 33).
 
 #include "k5000/core/CommandStack.h"
+#include "k5000/kc1/Multi.h"
 #include "k5000/library/DiskImage.h"
 #include "k5000/library/Exporter.h"
 #include "k5000/library/Importer.h"
@@ -153,6 +154,39 @@ public:
     [[nodiscard]] std::vector<library::ExportResult>
     exportToDirectory(const std::vector<library::ExportItem>& items, const QString& directory);
 
+    // --- bank writing (stages E2c, E4) ---------------------------------------
+    /// Writing banks as KAA or SysEx, and presets as SysEx, is Experimental
+    /// (decision Q4): off until the user turns it on, for this session only.
+    [[nodiscard]] bool bankWritingEnabled() const noexcept { return bankWritingEnabled_; }
+    void setBankWritingEnabled(bool enabled);
+    /// SysEx unit channel used when writing dumps, 0..15 (shown as 1..16).
+    [[nodiscard]] std::uint8_t sysexChannel() const noexcept { return sysexChannel_; }
+    void setSysexChannel(std::uint8_t channel) { sysexChannel_ = channel <= 15 ? channel : sysexChannel_; }
+    library::ExportResult saveBankAsKaa(library::BankId bank, const QString& file);
+    library::ExportResult saveBankAsSyx(library::BankId bank, const QString& file);
+    library::ExportResult exportSlotAsSyx(library::SlotRef slot, const QString& file);
+    /// A new, unsaved disk image holding one KAA per non-empty workspace bank
+    /// (BANKA.KAA ...). Needs bank writing; saving it needs image writing.
+    bool newImageFromWorkspace();
+
+    // --- Multis (stage E2d, read-only) ----------------------------------------
+    struct MultiFile {
+        std::filesystem::path path;
+        std::vector<kc1::Multi> multis;
+        std::vector<int> numbers; ///< the Multi number of each, 0..63
+        QString message;
+    };
+    /// Read a KCA, a KC1 or a .SYX with Multi dumps for display. Nothing is
+    /// written and the file is not kept open.
+    bool openMultiFile(const QString& path);
+    void closeMultiFiles();
+    [[nodiscard]] const std::vector<MultiFile>& multiFiles() const noexcept { return multiFiles_; }
+    /// What a section would play with the current workspace: "A001 Bass",
+    /// "A001 - empty in the workspace", "B003 - ROM bank, not in the workspace".
+    [[nodiscard]] QString sectionTarget(const kc1::Section& section, bool* problem = nullptr) const;
+    /// How many sections of the open Multis refer to one of `slots`.
+    [[nodiscard]] int sectionsReferring(const std::vector<library::SlotRef>& slots) const;
+
     // --- preset renaming (stage E2b) ---------------------------------------
     /// Writing a renamed KA1 is Experimental (decision Q4): off until the user
     /// turns it on, for this session only.
@@ -183,6 +217,8 @@ Q_SIGNALS:
     void projectStateChanged();
     void diskImageChanged();
     void presetRenamingChanged();
+    void bankWritingChanged();
+    void multisChanged();
 
 private:
     bool applyPlan(const library::Plan& plan);
@@ -219,6 +255,9 @@ private:
     bool imageModified_ = false;
     bool imageWritingEnabled_ = false;
     bool presetRenamingEnabled_ = false;
+    bool bankWritingEnabled_ = false;
+    std::uint8_t sysexChannel_ = 0;
+    std::vector<MultiFile> multiFiles_;
 
     QString projectPath_;
     bool libraryDirty_ = false;

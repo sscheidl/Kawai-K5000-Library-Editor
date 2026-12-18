@@ -32,10 +32,10 @@ TEST_CASE("writing is disabled below GoldenTested", "[verification]") {
 
 TEST_CASE("no format currently claims write support", "[verification]") {
     // Phase stop condition: no mutating writer is enabled by default until it
-    // reaches GoldenTested. KA1 has a name-only writer (stage E2b), which is
-    // Experimental; KAA has none.
+    // reaches GoldenTested. KA1 has a name-only writer (stage E2b) and KAA a
+    // bank builder (stage E2c), both Experimental.
     CHECK(ka1::support().writing == VerificationLevel::Experimental);
-    CHECK(kaa::support().writing == VerificationLevel::Unsupported);
+    CHECK(kaa::support().writing == VerificationLevel::Experimental);
     CHECK_FALSE(isSupportedForWriting(ka1::support().writing));
     CHECK_FALSE(isSupportedForWriting(kaa::support().writing));
 }

@@ -55,18 +55,18 @@ behind it.
 | Format | V1 scope | Evidence | Parsing | Writing | Conversion |
 | --- | --- | --- | --- | --- | --- |
 | KA1 (single) | required | `GoldenTested` | `GoldenTested` | `Experimental` (name only) | `Unsupported` |
-| KAA (single bank) | required | `GoldenTested` | `GoldenTested` | `Unsupported` | `Unsupported` |
+| KAA (single bank) | required | `GoldenTested` | `GoldenTested` | `Experimental` (bank builder) | `Unsupported` |
 | KAA → KA1 extraction | required | `GoldenTested` | n/a | n/a | byte-exact copy, reported under parsing |
-| Single SysEx | required | `Hypothesis` | `Unsupported` | `Unsupported` | `Unsupported` |
-| Bank SysEx | only if verifiable | none | `Unsupported` | `Unsupported` | `Unsupported` |
-| KC1 / KCA (multi) | required, after Single/IMG core | none | `Unsupported` | `Unsupported` | `Unsupported` |
-| Multi SysEx | only if verifiable | none | `Unsupported` | `Unsupported` | `Unsupported` |
-| KRA (arpeggio) | pass-through only | none | `Unsupported` | `Unsupported` | n/a |
+| Single SysEx (one and bank dump) | required | `Observed` (third-party captures) | `Experimental` | `Experimental` | `Experimental` (KA1/KAA ↔ SysEx, framing only) |
+| KC1 / KCA (multi) | required | `Hypothesis` | `Experimental` | `Unsupported` (KC1 = byte-exact slice of a KCA) | `Unsupported` |
+| Multi SysEx | only if verifiable | `Hypothesis` | `Experimental` | `Experimental` (wraps KC1/KCA bytes) | n/a |
+| K5000 dump protocol | E4 codecs + fake transport | `Hypothesis` / `Observed` | `Experimental` | `Experimental` | n/a — no real MIDI port |
+| KRA (arpeggio) | pass-through only | `Observed` (3 public files, 1824 bytes) | `Unsupported` | `Unsupported` | n/a |
 | FAT12 / 1.44 MB IMG | required | `Observed` | `Experimental` | `Experimental` | n/a |
 | Bank capacity model | required | `VerifiedAgainstCorpus` | `Unsupported` | n/a | n/a |
 
-No write path is `GoldenTested`, so none is on by default. See
-[Stop conditions](#stop-conditions).
+No write path is `GoldenTested`, so none is on by default: each writer sits
+behind its own per-session switch. See [Stop conditions](#stop-conditions).
 
 ## Sources
 
@@ -80,9 +80,20 @@ No write path is `GoldenTested`, so none is on by default. See
   behind the KAA pointer-table model. Not read directly.
 - Kawai K5000 user manual, page 119 — the file-type list.
 
-Still to consult for SysEx: the Kawai MIDI implementation document itself,
-Edisyn's K5000 support, KSynthLib / k5ktool. Where two sources disagree, the
-disagreement is recorded rather than resolved by preference.
+Consulted on 2026-12-18 for stages E2c, E2d and E4 (facts only - no code was
+copied; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)):
+
+| Id | Source | Revision | Licence |
+| --- | --- | --- | --- |
+| ED | Edisyn, `edisyn/synth/kawaik5000/` | `d17e899` | Apache-2.0 |
+| KK | KnobKraft-orm, `adaptations/KawaiK5000.py`, its tests and three captured K5000R bank dumps | `523a10c` | AGPL-3.0 (repository) |
+| KT | coniferprod/k5ktools | `66c9984` | MIT |
+| KS | coniferprod/KSynthLib (same author as KT - one line of evidence) | `a3729f5` | MIT |
+| JG | Jens Groh's 1999 tools `kaatoka1`, `kaanalyz` 1.0/1.1 (forum archives) | - | non-commercial / none stated |
+
+The official Kawai MIDI implementation document could not be obtained; KS
+quotes its table 5.2. Where sources disagree, the disagreement is recorded
+below rather than resolved by preference.
 
 ## Reference corpus
 
@@ -432,6 +443,30 @@ Two permanent regression tests cover this, in
 
 Both would fail if pointer-delta sizing were reintroduced.
 
+## KAA writing (stage E2c) — `Experimental`, off by default
+
+`kaa::buildBank` (`src/formats/kaa/Writer.cpp`) builds a new bank from whole
+patches; it never edits a bank in place.
+
+| Rule | Evidence |
+| --- | --- |
+| Patches packed back to back from the base, in slot order, no gaps | the order of a Single bank SysEx dump, `Observed` on three captures (KK). Real KAA files are *not* always in slot order (`SFXLib.KAA`, a public bank) - whether the instrument cares is unknown |
+| ADD-kit pointer `1+i` set exactly for additive source `i`, pointing at that source's kit | `Observed` on one public bank, 38 of 38 slots. **The corpus test checks every live slot of the 76 corpus banks** |
+| Unused slot: all seven pointers zero | `Observed` (JG's writer; corpus) |
+| End-of-data pointer = base + bytes used | `GoldenTested` reading rule |
+| Data region after the end filled with zeros | **this writer's choice**; real banks hold leftover data there |
+| Base address: `0x00344E70` unless the caller chooses | seen in the corpus; banks use different bases (`0x00344E70`, `0x00344E74`, `0x0032407C`), which suggests the instrument relocates - unconfirmed |
+| At least one patch | an empty bank is reported to corrupt the instrument's memory (JG, OS 3.01 on a K5000R; Edisyn's "clear bank" keeps one patch) |
+| Only `Valid` patches; at most 131 072 bytes | project rule; the data region is physical |
+
+Every built bank is parsed by the reader and each slot compared byte for byte
+before it is returned. JG's own writer sized patches from the kit-pointer count
+and copied stale pointers of unused slots - both avoided here.
+
+Corpus run: `tests/golden/test_formats_corpus.cpp` rebuilds every clean corpus
+bank from its own patches and base, verifies it, and checks that each kit
+pointer lands at the same distance from its patch as in the original.
+
 ## Preservation
 
 **`GoldenTested`.** Extraction is byte preservation, not serialization. Nothing
@@ -446,20 +481,96 @@ independent edits sharing a name, not extraction errors.
 
 # Single SysEx
 
-**`Hypothesis`.** The patch payload is entirely 7-bit and the digitalsynth
-source states that KAA patches are in the same format as the SysEx files, so a
-Single SysEx message is expected to carry the same payload inside standard
-framing.
+**`Observed` on third-party captures; `Experimental` here.** Three implementations
+(ED, KK, KT/KS) agree, and the layout reproduces three captured K5000R bank
+dumps exactly (KK test data: bank A 98 patches, D 40, E 51). That check was made
+by the research pass on 2026-12-18 with a throw-away script; the captures are
+third-party data and are not committed, so nothing in this repository re-runs
+it. Not yet checked against the 42 corpus `.SYX` files.
 
-Nothing is verified. Manufacturer ID, model ID, framing, length encoding,
-bank/slot metadata and the checksum's placement in the message all remain
-unexamined. The corpus has 42 `.SYX` files to check against. No support is
-claimed (§30).
+| Message | Bytes |
+| --- | --- |
+| Header | `F0 40 cc ff 00 0A kk ...` - `40` Kawai, `cc` unit channel 0..15, `ff` function, `00` group, `0A` K5000, `kk` kind (`00` Single, `20` Multi, `10`/`11` K5000W drums) |
+| One Single dump | `F0 40 cc 20 00 0A 00 BB NN <KA1 bytes> F7` - length = KA1 + 10; checksum at message offset 9, name at 49..56 |
+| Single bank dump | `F0 40 cc 21 00 0A 00 BB <tone map 19> <KA1 images in slot order> F7` - no per-patch header, no padding, no bank checksum |
+| Tone map | 19 bytes, 7 slots per byte, least significant bit first (`slot = 7·byte + bit`); byte 18 uses bits 0-1 only |
+| Requests | one Single `F0 40 cc 00 00 0A 00 BB NN F7`; bank `F0 40 cc 01 00 0A 00 BB 00 F7` (trailing `00` in ED and KK) |
+| Bank byte `BB` | `00` A, `01` B (K5000W ROM/PCM), `02` D, `03` E, `04` F; there is no bank C |
+| Write replies | `F0 40 cc rr 00 0A F7`: `40` complete, `41` error, `42` protected, `44` memory full, `45` no expansion - **`Hypothesis`**: KK and KS only, synthetic tests only |
+| Identity | request `F0 7E cc 06 01 F7`; reply `F0 7E cc 06 02 40 00 00 0A ii vv rr ss ee F7`, `ii` 1 W / 2 S / 3 R, `ee` 1 = ME-1 - **`Hypothesis`**: KK only, no captured reply |
+
+The payload of a Single dump is exactly the KA1 bytes: no nibbling, no extra
+checksum. Conversion KA1/KAA ↔ SysEx is therefore framing only.
+
+Behaviour (`Hypothesis`, ED): a request for an empty slot gets no reply; dumps
+go to RAM only; making RAM permanent is a separate remote "backup" command
+that acts on all patches. **This version sends no backup, reset, mode change or
+parameter message.** A bank dump carrying a bad ADD-kit checksum was observed in
+the captures (one patch), so the decoder reports it per patch rather than
+rejecting the dump.
+
+Contradictions recorded: ED's Multi request has an extra `00` before the number
+that its Multi dump lacks (this version follows ED); ED never mentions write
+replies, KK and KS do; ED says an overfull bank fails silently, KK/KS list a
+memory-full reply; the GM bank is "C" in ED and "G" elsewhere; KS's Single
+checksum code omits the common bytes and its Multi checksum lacks `& 0x7F`
+(not followed).
+
+Corpus run: `tests/golden/test_sysex_corpus.cpp` (header survey) and
+`test_formats_corpus.cpp` (every dump decodes, follows the layout, and
+re-encodes byte for byte).
+
+# Multi SysEx
+
+**`Hypothesis`.** One Multi `F0 40 cc 20 00 0A 20 NN <103> F7` (112 bytes, no
+bank byte, NN 0..63); Multi bank `F0 40 cc 21 00 0A 20 <64 × 103> F7` (6600
+bytes, no tone map). Three implementations agree; there is no capture.
 
 # KC1 / KCA — multi
 
-Not examined. Sequenced after the Single/IMG core by
-[decision Q1](OPEN_QUESTIONS.md).
+**`Hypothesis`; parsing `Experimental`.** No public KC1 or KCA exists; the 13
+corpus KCA files are the first real test.
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | checksum = `(sum(bytes 1..102) + 0xA5) & 0x7F` (KT, ED; ED calls it "unclear") |
+| 1..38 | 38 | effects - preserved, not interpreted |
+| 39..46 | 8 | name, ASCII |
+| 47 | 1 | volume |
+| 48 | 1 | section mute bits, bit n = section n+1, 1 = active |
+| 49..54 | 6 | effect controls - preserved |
+| 55..102 | 4 × 12 | sections: instrument MSB, LSB, volume, pan, effect path, transpose, tune, zone low, zone high, velocity switch type and value, receive channel |
+
+A KCA is 64 consecutive KC1 records, 6592 bytes, no header, no pointer table,
+no bank checksum (KT/KS only). A section refers to a Single by a global
+instrument number `(MSB << 7) | LSB`: 0-127 GM (K5000W), 128-255 B, 256-383 A,
+384-511 D, 512-639 E, 640-767 F. **A Multi refers to a slot, not to a sound**:
+moving a preset in a bank changes what a Multi plays. The Multis page shows
+every section against the current workspace and the status bar says when a
+change touches one.
+
+Contradictions recorded: KT writes the effect-algorithm byte +1, ED 0-3; KT's
+multi reader is off by one against its own writer; KS reads 10 of the 12 section
+bytes. None is followed where they disagree with ED.
+
+Not implemented: a Multi writer (no evidence beyond code), KRA (three public
+files, 1824 bytes each, not 7-bit, no parser anywhere - pass-through only).
+
+# Banks and the ME-1
+
+| Fact | Evidence |
+| --- | --- |
+| K5000S/R single banks A and D; K5000W A, B (ROM/PCM) and GM | ED, KT, KS, KK |
+| The optional ME-1 adds banks E and F on W, S and R | ED, KK (identity byte), forum archives |
+| 128 slots and 131 072 bytes (`0x20000`) per bank, A/D/E/F alike | KAA layout (`GoldenTested`); a replacement board "ME-256k-16" = 256 KiB for two banks; no source gives a different limit |
+| Without an ME-1, writing to E/F answers `45` (no expansion) | KK, KS (`Hypothesis`) |
+
+The application cannot detect an ME-1 (there is no MIDI port); the user says
+whether one is installed, and only then are banks E and F shown. The PCM wave
+numbers 341..511 seen in A/D/E/F patches match ED's statement that bank B uses
+0-340.
+
+---
 
 # FAT12 / 1.44 MB IMG
 
@@ -544,10 +655,14 @@ Currently in force:
 - **No KA1 writer beyond the name.** The name-only writer (stage E2b) is
   `Experimental` and off by default; nothing else in a patch is written.
   `tests/unit/test_verification.cpp` asserts the level.
-- **No KAA writer or rebuilder.** Patch boundaries are proven for reading;
-  allocation, padding semantics and whether the instrument requires
-  address-ordered patches are not.
-- **No bank or Multi SysEx conversion.** Field similarity is not evidence.
+- **The KAA builder, the SysEx writers and the dump protocol are
+  `Experimental`.** They follow observed files and third-party captures; the
+  corpus tests have not been run and nothing has been loaded on a K5000. Each is
+  off until enabled for the session.
+- **No Multi writer, no KRA parser.** Only byte-exact slices and SysEx framing
+  of existing Multi bytes.
+- **No real MIDI port.** The protocol runs against a fake transport only; a port
+  adapter waits for the owner's decision (issue 3, E4).
 - **Nothing is `HardwareVerified`.** No generated file has been loaded on a real
   K5000S.
 
@@ -566,8 +681,15 @@ Currently in force:
   the writer uses; whether `0x00` padding is accepted by the hardware is
   unknown. `0x7F` glyphs are preserved by every copy and export; a rename
   replaces the whole name, and the GUI says so when the old name holds one.
-- The PCM wave kit numbering (observed range 341..511) is unexplained. Not
-  needed for V1: only the `== 512` test matters.
+- The PCM wave kit numbering (observed range 341..511): ED says banks A/D/E/F
+  use PCM waves from 341 up and bank B uses 0-340, which fits. Not needed for
+  V1: only the `== 512` test matters.
+- Are the KA1 files with trailing bytes text-mode copies (a `0D` inserted
+  before each `0A`)? JG's repair tool suggests so; the corpus probe in
+  `test_formats_corpus.cpp` counts how many that explains. They stay
+  `Malformed` either way - nothing is repaired.
+- ED's source control runs 2..6, and JG's size table has no one-source sizes;
+  the parser accepts 1..6 as the corpus does.
 
 **KAA**
 
@@ -576,7 +698,9 @@ Currently in force:
 - What occupies the gaps in a fragmented bank — stale data or defined padding?
   It must be preserved either way.
 - Does the instrument require patches to be sorted by address? The published
-  `WIZOO.KAA` listing shows slots badly out of address order, which suggests
-  not, but this must be settled **before any bank is rebuilt**.
+  `WIZOO.KAA` listing and `SFXLib.KAA` show slots out of address order, which
+  suggests not. The builder packs in slot order, which is address order too,
+  so it holds either way; whether it accepts a *re-based* bank is the open
+  point for the hardware log.
 - Does anything mark a bank as "A" or "D", or is that purely the load
   destination?

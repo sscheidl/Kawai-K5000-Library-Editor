@@ -281,6 +281,47 @@ TEST_CASE("a placeholder is saved again with its original reference", "[project]
     CHECK(nameAt(again, BankId::A, 0) == "Lead");
 }
 
+TEST_CASE("banks E and F are saved and reopened; an unknown bank is refused", "[project][me1]") {
+    Session s;
+    s.place("Bass", BankId::E, 0);
+    s.place("Lead", BankId::F, 127);
+    const auto file = s.dir.path() / "me1.k5kproj";
+    REQUIRE(saveProject(file, s.library, s.workspace, {}).ok);
+    const std::string text = readText(file);
+    CHECK(text.find("\"E\"") != std::string::npos);
+    CHECK(text.find("\"F\"") != std::string::npos);
+
+    const LoadedProject loaded = loadProject(file);
+    REQUIRE(loaded.ok);
+    CHECK(nameAt(loaded, BankId::E, 0) == "Bass");
+    CHECK(nameAt(loaded, BankId::F, 127) == "Lead");
+
+    for (const char* bad : {"\"B\"", "\"C\"", "\"e\"", "\"EF\""}) {
+        std::string changed = text;
+        changed.replace(changed.find("\"E\""), 3, bad);
+        CHECK_FALSE(parseProject(changed).ok);
+    }
+
+    // A project without E or F still writes only A and D.
+    Session plain;
+    plain.place("Bass", BankId::A, 0);
+    const auto other = plain.dir.path() / "plain.k5kproj";
+    REQUIRE(saveProject(other, plain.library, plain.workspace, {}).ok);
+    CHECK(readText(other).find("\"E\"") == std::string::npos);
+}
+
+TEST_CASE("bank letters map both ways", "[workspace][me1]") {
+    for (const BankId bank : kAllBanks) {
+        CHECK(bankFromLetter(bankLetter(bank)) == bank);
+    }
+    CHECK(bankFromLetter('d') == BankId::D);
+    CHECK_FALSE(bankFromLetter('B'));
+    CHECK_FALSE(bankFromLetter('C'));
+    CHECK(needsMe1(BankId::E));
+    CHECK_FALSE(needsMe1(BankId::D));
+    CHECK(SlotRef{BankId::F, 127}.label() == "F128");
+}
+
 TEST_CASE("damaged or foreign project files are refused whole", "[project][errors]") {
     Session s;
     s.place("Bass", BankId::A, 0);

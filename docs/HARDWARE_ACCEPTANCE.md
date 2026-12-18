@@ -64,3 +64,19 @@ Renamed singles from stage E2b add these checks:
   lower case, if the panel lacks them): how the display shows it.
 
 Until these rows exist, KA1 writing stays `Experimental`.
+
+Stages E2c-E4 add these checks (owner's go-ahead needed for each; keep a
+backup of the instrument's banks first - a bank load replaces RAM):
+
+- a bank built by *Save Bank as KAA* from presets of an existing bank loads on
+  the K5000S through FlashFloppy, every slot sounds and is named as before;
+- the same for a bank at a different base address than the original;
+- a bank on E or F with an ME-1 fitted, and the error shown without one;
+- a KCA from the corpus loads, and its Multis play the sections the Multis page
+  predicts;
+- once a MIDI backend is decided: a one-Single request and a bank request
+  answer as the fake transport expects (dump layout, empty slot = no reply); a
+  sent Single reaches RAM; whether write replies (`0x40`...) are sent at all;
+  the identity reply and its ME-1 byte.
+
+Until these rows exist, KAA, SysEx and Multi handling stays `Experimental`.

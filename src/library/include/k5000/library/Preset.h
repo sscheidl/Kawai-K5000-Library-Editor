@@ -33,7 +33,8 @@ std::string_view toString(SourceState state) noexcept;
 
 enum class ContainerKind {
     Ka1File, ///< a standalone .KA1 file
-    KaaBank  ///< a slot inside a .KAA bank
+    KaaBank, ///< a slot inside a .KAA bank
+    SyxDump  ///< a Single inside a .SYX file (one-Single or bank dump)
 };
 
 std::string_view toString(ContainerKind kind) noexcept;
@@ -52,6 +53,10 @@ struct Preset {
     /// in a KAA says whether it was Bank A or Bank D (docs/FORMAT_NOTES.md), so
     /// this is a number without a bank letter.
     std::optional<int> sourceSlot;
+
+    /// For a Single from a SysEx dump: the bank letter the dump names ('A',
+    /// 'D', 'E', 'F'). Zero for KA1 and KAA, which do not record one.
+    char sourceBank = 0;
 
     SourceState sourceState = SourceState::Present;
 

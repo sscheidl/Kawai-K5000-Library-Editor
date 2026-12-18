@@ -25,12 +25,24 @@
 
 namespace k5000::library {
 
-enum class BankId { A = 0, D = 1 };
+/// The K5000S/R single banks that can hold user data. A and D exist on every
+/// K5000S/R. E and F are added by the ME-1 memory expansion, which not every
+/// instrument has: the workspace holds them always, the GUI shows them only
+/// when the user says an ME-1 is installed (docs/FORMAT_NOTES.md, "Banks").
+/// B (and C on a K5000W) are ROM/PCM banks and are not offered.
+enum class BankId { A = 0, D = 1, E = 2, F = 3 };
 
-inline constexpr int kBankCount = 2;
+inline constexpr int kBankCount = 4;
 inline constexpr int kSlotsPerBank = kaa::kSlotCount; // 128
+inline constexpr std::array<BankId, kBankCount> kAllBanks{BankId::A, BankId::D, BankId::E, BankId::F};
 
 [[nodiscard]] char bankLetter(BankId bank) noexcept;
+/// 'A', 'D', 'E' or 'F' (either case); nullopt otherwise.
+[[nodiscard]] std::optional<BankId> bankFromLetter(char letter) noexcept;
+/// True for E and F, which need an ME-1.
+[[nodiscard]] constexpr bool needsMe1(BankId bank) noexcept {
+    return bank == BankId::E || bank == BankId::F;
+}
 
 struct SlotRef {
     BankId bank = BankId::A;
@@ -67,8 +79,8 @@ public:
 
     [[nodiscard]] int occupiedCount(BankId bank) const noexcept;
     /// Sum of the payload sizes in a bank. Compared against the 131072-byte
-    /// KAA data region as a WARNING only (decision Q3): the capacity model is
-    /// not verified end to end, and no bank is written from here.
+    /// KAA data region as a WARNING while arranging (decision Q3). Writing a
+    /// bank (BankExport) refuses more than the region holds, which is physical.
     [[nodiscard]] std::size_t usedBytes(BankId bank) const noexcept;
     [[nodiscard]] bool overByteBudget(BankId bank) const noexcept {
         return usedBytes(bank) > kaa::kPatchDataBudget;

@@ -5,6 +5,7 @@
 
 #include <QMainWindow>
 
+#include <array>
 #include <functional>
 #include <optional>
 
@@ -30,12 +31,16 @@ public:
     [[nodiscard]] AppController& controller() noexcept { return controller_; }
     [[nodiscard]] LibraryPanel* libraryPanel() const noexcept { return library_; }
     [[nodiscard]] BankPanel* bankPanel(library::BankId bank) const noexcept {
-        return bank == library::BankId::A ? bankA_ : bankD_;
+        return banks_[static_cast<std::size_t>(bank)];
     }
+    /// Whether the user said an ME-1 is installed, which adds banks E and F.
+    [[nodiscard]] bool me1Enabled() const noexcept { return me1_; }
+    void setMe1Enabled(bool enabled);
     [[nodiscard]] InspectorPanel* inspector() const noexcept { return inspector_; }
+    [[nodiscard]] MultisPanel* multisPanel() const noexcept { return multisPanel_; }
 
     void setBankLayout(BankLayout layout);
-    /// True when Bank A and Bank D are shown side by side.
+    /// True when two banks (A and D, or E and F) are shown side by side.
     [[nodiscard]] bool dualBankShown() const noexcept { return dualShown_; }
     void setDensity(Density density);
     [[nodiscard]] Density density() const noexcept { return density_; }
@@ -60,6 +65,9 @@ public:
     QAction* renameAction = nullptr;
     QAction* addToBankAAction = nullptr;
     QAction* addToBankDAction = nullptr;
+    QAction* addToBankEAction = nullptr;
+    QAction* addToBankFAction = nullptr;
+    QAction* me1Action = nullptr;
     QAction* sortBankAction = nullptr;
     QAction* compactBankAction = nullptr;
     QAction* findAction = nullptr;
@@ -74,6 +82,15 @@ public:
     QAction* removeFromImageAction = nullptr;
     QAction* saveImageAsAction = nullptr;
     QAction* enableImageWritingAction = nullptr;
+    QAction* deepExtractAction = nullptr;
+    QAction* openMultisAction = nullptr;
+    QAction* closeMultisAction = nullptr;
+    QAction* enableBankWritingAction = nullptr;
+    QAction* saveBankKaaAction = nullptr;
+    QAction* saveBankSyxAction = nullptr;
+    QAction* exportSlotSyxAction = nullptr;
+    QAction* sysexChannelAction = nullptr;
+    QAction* imageFromWorkspaceAction = nullptr;
     QAction* enablePresetRenamingAction = nullptr;
     QAction* newProjectAction = nullptr;
     QAction* openProjectAction = nullptr;
@@ -114,6 +131,15 @@ public:
     std::function<std::optional<QString>(const QString& current, const QString& prompt)> presetNamePrompt;
     /// Replaceable for tests: where to write the renamed copy; empty means cancelled.
     std::function<QString(const QString& suggestion)> renamedCopyPrompt;
+    /// Replaceable for tests: a new file to write, given a dialog title, a
+    /// suggested name, a filter and the default suffix; empty means cancelled.
+    std::function<QString(const QString& title, const QString& suggestion, const QString& filter,
+                          const QString& suffix)>
+        newFilePrompt;
+    /// Replaceable for tests: the SysEx unit channel 1..16; nullopt means cancelled.
+    std::function<std::optional<int>(int current)> channelPrompt;
+    /// Replaceable for tests: Multi files to open; empty means cancelled.
+    std::function<QStringList()> multiFilesPrompt;
     /// Replaceable for tests: asks whether to save unsaved image edits.
     std::function<UnsavedChoice()> unsavedImagePrompt;
 
@@ -126,7 +152,7 @@ public:
     /// Replaceable for tests: shows files that could not be extracted.
     std::function<void(const QString& summary, const QStringList& details)> extractionReport;
 
-    enum class Destination { Singles = 0, DiskImages = 1 };
+    enum class Destination { Singles = 0, DiskImages = 1, Multis = 2 };
     void showDestination(Destination destination);
     [[nodiscard]] Destination destination() const noexcept { return destination_; }
     [[nodiscard]] DiskImagePanel* diskImagePanel() const noexcept { return diskPanel_; }
@@ -144,7 +170,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    enum class Pane { Library, BankA, BankD };
+    enum class Pane { Library, Bank };
 
     void createActions();
     void createMenus();
@@ -187,20 +213,21 @@ private:
 
     AppController controller_;
     DiskImagePanel* diskPanel_ = nullptr;
+    MultisPanel* multisPanel_ = nullptr;
     QStackedWidget* stack_ = nullptr;
     QList<QPushButton*> navTabs_;
     Destination destination_ = Destination::Singles;
     LibraryPanel* library_ = nullptr;
-    BankPanel* bankA_ = nullptr;
-    BankPanel* bankD_ = nullptr;
+    std::array<BankPanel*, library::kBankCount> banks_{};
     InspectorPanel* inspector_ = nullptr;
-    QPushButton* switchA_ = nullptr;
-    QPushButton* switchD_ = nullptr;
+    std::array<QPushButton*, library::kBankCount> switches_{};
     QWidget* bankSwitch_ = nullptr;
     QProgressBar* progress_ = nullptr;
     QPushButton* cancelImport_ = nullptr;
 
     Pane activePane_ = Pane::Library;
+    library::BankId activeBank_ = library::BankId::A; ///< meaningful while activePane_ is Bank
+    bool me1_ = false;
     library::BankId shownBank_ = library::BankId::A;
     BankLayout bankLayout_ = BankLayout::Automatic;
     bool dualShown_ = false;
