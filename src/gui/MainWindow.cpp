@@ -196,10 +196,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         return ok ? std::optional<QString>(name) : std::nullopt;
     };
     renamedCopyPrompt = [this](const QString& suggestion) {
-        // No overwrite prompt: an existing file is refused by the writer.
-        return QFileDialog::getSaveFileName(this, tr("Save Renamed Copy (a new file)"), suggestion,
-                                            tr("K5000 single (*.KA1)"), nullptr,
-                                            QFileDialog::DontConfirmOverwrite);
+        QFileDialog dialog(this, tr("Save Renamed Copy (a new file)"), {}, tr("K5000 single (*.KA1)"));
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setDefaultSuffix(QStringLiteral("KA1"));
+        dialog.selectFile(suggestion);
+        dialog.setOption(QFileDialog::DontConfirmOverwrite, true); // an existing file is refused anyway
+        return dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty()
+                   ? dialog.selectedFiles().first()
+                   : QString();
     };
     saveImageAsPrompt = [this] {
         QFileDialog dialog(this, tr("Save Image As (a new file; existing files are never replaced)"), {},
@@ -855,11 +859,13 @@ void MainWindow::renameSelection() {
                         "the original stays as it is.")
                          .arg(current);
     const auto& raw = preset->single.rawName;
+    QString name = current;
     if (std::any_of(raw.begin(), raw.end(), [](std::uint8_t b) { return b < 0x20 || b > 0x7E; })) {
         prompt += tr("\n\nThe current name holds a K5000 display character shown here as \"?\". It cannot be "
                      "written back; the new name replaces it.");
+        // Not pre-filled: accepting it would store a literal "?" in its place.
+        name.clear();
     }
-    QString name = current;
     for (;;) {
         const std::optional<QString> answer = presetNamePrompt(name, prompt);
         if (!answer) {

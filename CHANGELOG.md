@@ -23,13 +23,20 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   only after *Edit → Enable Experimental Preset Renaming*, for that session.
 - **CLI**: `k5000cli ka1-rename --experimental <in.KA1> <new.KA1> <name>`.
 - **Tests**: unit tests check every printable character in every name
-  position against an independent fixture checksum, 200 random patches with
-  randomised unidentified bytes, and every refusal; five corpus-gated golden
+  position against an independent fixture checksum, 200 random patches in
+  which every byte except the checksums, the source count, the wave kit
+  numbers and the name is random, and every refusal; five corpus-gated golden
   tests (`tests/golden/test_rename_corpus.cpp`) rename every `Valid` corpus
   preset (loose KA1 and every bank slot), compare byte for byte, rename back,
   write each through the exporter and re-import it, and report the name
   character set and the presets the corpus itself holds under several names.
   They skip without a corpus and have been run here only on a synthetic one.
+- After an independent review: a renamed copy must be saved as `.KA1` (the
+  save dialog adds it), so it can always be imported again; a name in UTF-8 is
+  reported as a character problem instead of a miscounted length; a name that
+  holds a K5000 display glyph is not pre-filled, so accepting the prompt cannot
+  store a literal `?`; an all-blank raw name is refused by the writer too;
+  `ka1-rename` takes a file only. Codex found no issues.
 - The *Format Support* dialog now also lists disk images, and no longer
   claims that no preset can be renamed.
 

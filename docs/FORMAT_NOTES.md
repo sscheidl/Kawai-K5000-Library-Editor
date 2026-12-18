@@ -262,7 +262,8 @@ none of the unidentified bytes, which are copied.
 | --- | --- |
 | Only a patch that parses as `Valid` on its own is renamed | §5: re-checksumming a damaged patch would make it look healthy |
 | Name: 1-8 characters `0x20..0x7E`, right-padded with `0x20`; trailing spaces are padding | space padding `Observed`; the corpus test re-types every printable name and must get the same bytes |
-| `0x7F` is never written | it is a display glyph read from the corpus; whether the panel can enter it is unknown |
+| `0x7F` is never written | it is a display glyph read from the corpus; whether the panel can enter it is unknown. The GUI does not pre-fill a name that holds one |
+| A renamed copy is saved as `.KA1` | the importer recognises a single by its extension |
 | Checksum recomputed over common + source descriptors, as the parser does | `VerifiedAgainstCorpus` (937/937); the corpus test cross-checks each renamed checksum by the delta of the name bytes |
 | After writing: only `0x00` and `0x28..0x2F` differ, and the result parses `Valid` with the same structure | project rule (§25) |
 
@@ -271,8 +272,9 @@ Corpus run: `tests/golden/test_rename_corpus.cpp` renames every `Valid` preset
 to the original, writes each through the exporter and imports it again, checks
 that every non-`Valid` preset is refused, reports the name characters the
 corpus uses, and counts presets the corpus holds under several names with
-nothing but name and checksum changed - evidence from the instrument's side
-that a rename touches no other byte.
+nothing but name and checksum changed. That count shows how often the corpus
+contains such renames - made by a K5000 or by editor software, which the files
+do not say. It cannot prove that no rename ever changes another byte.
 
 ```
 cmake -S . -B build/corpus -G Ninja -DK5000_BUILD_GUI=OFF -DK5000_REFERENCE_CORPUS=<corpus>

@@ -290,6 +290,11 @@ int commandKa1Rename(const std::vector<std::string>& args) {
     }
     const std::filesystem::path source(args[1]);
     const std::filesystem::path target(args[2]);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(source, ec)) {
+        std::cerr << source.string() << ": not a file\n";
+        return 1;
+    }
     const k5000::library::ImportResult imported = k5000::library::importPaths({source});
     if (imported.presets.size() != 1 || imported.presets.front().sourceSlot.has_value()) {
         std::cerr << source.filename().string()

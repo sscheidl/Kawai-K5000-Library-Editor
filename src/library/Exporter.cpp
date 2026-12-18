@@ -127,6 +127,17 @@ ExportResult exportRenamedKa1(const Preset& preset, std::string_view newName, co
     if (auto refusal = refuseUnexportable(preset, target)) {
         return *refusal;
     }
+    // The copy must be importable again, and the importer recognises a single
+    // by its extension alone.
+    std::string extension = target.extension().string();
+    for (char& c : extension) {
+        if (c >= 'a' && c <= 'z') {
+            c = static_cast<char>(c - 'a' + 'A');
+        }
+    }
+    if (extension != ".KA1") {
+        return result(ExportOutcome::NotExportable, target, "a renamed copy must be saved as a .KA1 file");
+    }
     std::string error;
     const auto raw = ka1::encodeName(newName, &error);
     if (!raw) {

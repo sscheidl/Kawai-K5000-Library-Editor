@@ -52,7 +52,7 @@ struct ExportResult {
 [[nodiscard]] ExportResult exportKa1(const Preset& preset, const std::filesystem::path& target);
 
 /// Write a copy of `preset` renamed to `newName` to `target`, which must not
-/// exist. Only a preset that reads as Valid is renamed; the source file and the
+/// exist and must end in .KA1. Only a preset that reads as Valid is renamed; the source file and the
 /// preset in the library are not touched. Experimental (decision Q4).
 [[nodiscard]] ExportResult exportRenamedKa1(const Preset& preset, std::string_view newName,
                                             const std::filesystem::path& target);

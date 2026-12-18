@@ -168,6 +168,7 @@ private Q_SLOTS:
     void renameIsOffUntilEnabledAndOnlyForHealthyPresets();
     void renameWritesANewKa1AndAddsItToTheLibrary();
     void renameFromABankSlotSuggestsTheSlotPrefix();
+    void renameOfAGlyphNameIsNotPrefilled();
     void bankLayoutFollowsWidthAndDensity();
     void controlWheelChangesDensityOnly();
     void capacityWarningAppearsOverBudget();
@@ -836,6 +837,31 @@ void GuiTest::renameFromABankSlotSuggestsTheSlotPrefix() {
              makeSingle("Sub Bass", {{true}, {false}}));
     // The workspace slot still holds the original preset.
     QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
+}
+
+void GuiTest::renameOfAGlyphNameIsNotPrefilled() {
+    Session s;
+    TempDir extra;
+    auto glyph = makeSingle("Gly", {{false}});
+    glyph[ka1::kNameOffset + 3] = 0x7F; // a K5000 display glyph, shown as '?'
+    k5000::test::refreshChecksum(glyph);
+    extra.write("Glyph.KA1", glyph);
+    s.window.controller().importBlocking({qpath(extra.path())});
+
+    s.window.enablePresetRenamingAction->trigger();
+    selectLibraryRows(s.window.libraryPanel(), {"Gly?"});
+    QVERIFY(s.window.renameAction->isEnabled());
+    QString offered = QStringLiteral("unset");
+    QString asked;
+    s.window.presetNamePrompt = [&](const QString& current, const QString& prompt) {
+        offered = current;
+        asked = prompt;
+        return std::optional<QString>();
+    };
+    s.window.renameAction->trigger();
+    // Accepting a pre-filled "Gly?" would store a literal '?' for the glyph.
+    QVERIFY(offered.isEmpty());
+    QVERIFY(asked.contains(QStringLiteral("display character")));
 }
 
 void GuiTest::bankLayoutFollowsWidthAndDensity() {

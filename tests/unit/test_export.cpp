@@ -257,3 +257,16 @@ TEST_CASE("a renamed copy is refused for a damaged preset, a bad name or an exis
     CHECK_FALSE(std::filesystem::exists(target));
     CHECK(entryCount(dir.path()) == 0);
 }
+
+TEST_CASE("a renamed copy must be saved as .KA1, so it can be imported again", "[export][rename]") {
+    TempDir dir;
+    const Preset preset = presetFrom(makeSingle("Ext", {{false}}));
+    for (const char* name : {"NoExtension", "Copy.txt", "Copy.KAA", "Copy.KA1.bak"}) {
+        const ExportResult result = exportRenamedKa1(preset, "New", dir.path() / name);
+        CHECK(result.outcome == ExportOutcome::NotExportable);
+        CHECK(result.message.find(".KA1") != std::string::npos);
+    }
+    CHECK(entryCount(dir.path()) == 0);
+    CHECK(exportRenamedKa1(preset, "New", dir.path() / "lower.ka1").ok());
+    CHECK(exportRenamedKa1(preset, "New", dir.path() / "Mixed.Ka1").ok());
+}

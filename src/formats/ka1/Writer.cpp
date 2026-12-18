@@ -2,6 +2,8 @@
 
 #include "k5000/ka1/Parser.h"
 
+#include <algorithm>
+
 namespace k5000::ka1 {
 namespace {
 
@@ -45,20 +47,23 @@ std::optional<RawName> encodeName(std::string_view name, std::string* error) {
     if (name.empty()) {
         return fail("the name is empty");
     }
-    if (name.size() > kNameLength) {
-        return fail("the name has " + std::to_string(name.size()) +
-                    " characters; a K5000 name holds at most " + std::to_string(kNameLength));
-    }
-    RawName raw;
-    raw.fill(0x20);
+    // The character check comes first: before it, the input may be UTF-8, in
+    // which bytes are not characters and a length would be miscounted. Up to
+    // the first non-ASCII byte, position i is character i.
     for (std::size_t i = 0; i < name.size(); ++i) {
         const auto c = static_cast<unsigned char>(name[i]);
         if (c < 0x20 || c > 0x7E) {
             return fail("character " + std::to_string(i + 1) +
                         " is not printable ASCII; only characters 0x20..0x7E can be written");
         }
-        raw[i] = c;
     }
+    if (name.size() > kNameLength) {
+        return fail("the name has " + std::to_string(name.size()) +
+                    " characters; a K5000 name holds at most " + std::to_string(kNameLength));
+    }
+    RawName raw;
+    raw.fill(0x20);
+    std::copy(name.begin(), name.end(), raw.begin());
     return raw;
 }
 
@@ -76,6 +81,9 @@ RenameResult rename(std::span<const std::uint8_t> patch, const RawName& newName)
         if (b < 0x20 || b > 0x7E) {
             return refuse(RenameOutcome::InvalidName, "the name holds a byte outside 0x20..0x7E");
         }
+    }
+    if (std::all_of(newName.begin(), newName.end(), [](std::uint8_t b) { return b == 0x20; })) {
+        return refuse(RenameOutcome::InvalidName, "the name is empty");
     }
 
     // --- precondition: a complete, healthy standalone patch ---------------

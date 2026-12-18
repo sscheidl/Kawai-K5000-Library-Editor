@@ -59,6 +59,12 @@ TEST_CASE("names that cannot be stored are refused with a reason", "[ka1][writer
     CHECK_FALSE(ka1::encodeName("Gl\x7F", &error));      // the K5000 glyph is read, not written
     CHECK_FALSE(ka1::encodeName("Caf\xC3\xA9", &error)); // UTF-8 is not ASCII
     CHECK_FALSE(ka1::encodeName(std::string_view("A\0B", 3), &error));
+
+    // UTF-8 is reported as a character problem, not as a miscounted length.
+    CHECK_FALSE(ka1::encodeName("\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84", &error));
+    CHECK(error.find("character 1 is not printable ASCII") != std::string::npos);
+    CHECK_FALSE(ka1::encodeName("Ab\xC3\xA9", &error));
+    CHECK(error.find("character 3") != std::string::npos);
 }
 
 TEST_CASE("renaming changes exactly the name and the checksum", "[ka1][writer]") {
@@ -113,7 +119,7 @@ TEST_CASE("every printable name round-trips through the checksum", "[ka1][writer
     // every name position.
     const auto original = test::makeSingle("Base", {pcm, add});
     for (std::size_t position = 0; position < ka1::kNameLength; ++position) {
-        for (int c = 0x21; c <= 0x7E; ++c) {
+        for (int c = 0x20; c <= 0x7E; ++c) {
             std::string name(ka1::kNameLength, 'x');
             name[position] = static_cast<char>(c);
             const auto result = ka1::rename(original, name);
@@ -180,6 +186,8 @@ TEST_CASE("a raw name outside printable ASCII is refused", "[ka1][writer]") {
     CHECK(ka1::rename(original, raw).outcome == ka1::RenameOutcome::InvalidName);
     raw[0] = 0x80;
     CHECK(ka1::rename(original, raw).outcome == ka1::RenameOutcome::InvalidName);
+    raw.fill(0x20); // blank, as encodeName forbids
+    CHECK(ka1::rename(original, raw).outcome == ka1::RenameOutcome::InvalidName);
 }
 
 TEST_CASE("random healthy patches rename and restore exactly", "[ka1][writer]") {
@@ -196,9 +204,35 @@ TEST_CASE("random healthy patches rename and restore exactly", "[ka1][writer]") 
                 coin(rng) != 0 ? add : SourceSpec{false, static_cast<std::uint16_t>(341 + round % 171)});
         }
         auto original = test::makeSingle("Seed", layout);
-        // Randomise the unidentified common bytes: they must survive untouched.
-        for (std::size_t i = 1; i < 0x27; ++i) {
-            original[i] = static_cast<std::uint8_t>(byte(rng));
+        // Randomise every byte the writer must not touch, keeping only what
+        // defines the structure: the source count and each wave kit number.
+        // The name is randomised below, the checksums are recomputed.
+        const auto structural = [&](std::size_t i) {
+            if (i == ka1::kChecksumOffset || i == ka1::kSourceCountOffset ||
+                (i >= ka1::kNameOffset && i < ka1::kNameOffset + ka1::kNameLength)) {
+                return true;
+            }
+            for (int s = 0; s < count; ++s) {
+                const std::size_t wave = ka1::sourceDescriptorOffset(s) + ka1::kWaveKitOffsetInSource;
+                if (i == wave || i == wave + 1) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (std::size_t i = 0; i < original.size(); ++i) {
+            if (!structural(i)) {
+                original[i] = static_cast<std::uint8_t>(byte(rng));
+            }
+        }
+        const int addCount = ka1::parse(original).single.addSourceCount;
+        for (int kit = 0; kit < addCount; ++kit) {
+            const std::size_t start = ka1::addWaveKitOffset(count, kit);
+            std::uint32_t total = ka1::kChecksumSeed;
+            for (std::size_t i = 1; i < ka1::kAddWaveKitSize; ++i) {
+                total += original[start + i];
+            }
+            original[start] = static_cast<std::uint8_t>(total & 0x7F);
         }
         test::refreshChecksum(original);
         REQUIRE(ka1::parse(original).state() == ValidationState::Valid);
@@ -214,6 +248,10 @@ TEST_CASE("random healthy patches rename and restore exactly", "[ka1][writer]") 
                          original.begin() + 1));
         CHECK(std::equal(renamed.payload.begin() + ka1::kNameOffset + ka1::kNameLength, renamed.payload.end(),
                          original.begin() + ka1::kNameOffset + ka1::kNameLength));
+        auto expected = original;
+        std::copy(name.begin(), name.end(), expected.begin() + ka1::kNameOffset);
+        test::refreshChecksum(expected); // the fixtures' own checksum code
+        CHECK(renamed.payload == expected);
 
         auto restoredName = std::string(original.begin() + ka1::kNameOffset,
                                         original.begin() + ka1::kNameOffset + ka1::kNameLength);

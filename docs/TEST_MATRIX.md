@@ -51,9 +51,9 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 160 |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 161 |
 | Golden (Catch2, private corpus) | `tests/golden` | **no - all 26 skip** | 26 (8 parser, 8 library, 5 disk image, 5 KA1 rename) |
-| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 44 cases in one CTest entry |
+| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 45 cases in one CTest entry |
 
 The skipped golden tests are listed by name at the end of every `ctest`
 run. A green public run says nothing about the corpus.
