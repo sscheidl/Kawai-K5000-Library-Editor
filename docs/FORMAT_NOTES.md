@@ -483,8 +483,10 @@ independent edits sharing a name, not extraction errors.
 
 **`Observed` on third-party captures; `Experimental` here.** Three implementations
 (ED, KK, KT/KS) agree, and the layout reproduces three captured K5000R bank
-dumps exactly (KK test data: bank A 98 patches, D 40, E 51). Not yet checked
-against the 42 corpus `.SYX` files.
+dumps exactly (KK test data: bank A 98 patches, D 40, E 51). That check was made
+by the research pass on 2026-12-18 with a throw-away script; the captures are
+third-party data and are not committed, so nothing in this repository re-runs
+it. Not yet checked against the 42 corpus `.SYX` files.
 
 | Message | Bytes |
 | --- | --- |

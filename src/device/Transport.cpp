@@ -137,6 +137,11 @@ WaitResult Receiver::collect(const std::function<Verdict(const sysex::Frame&)>& 
             for (auto& report : assembler.takeReports()) {
                 result.streamProblems.push_back(report);
             }
+            // Progress follows the bytes, so a large single-message dump
+            // reports while it arrives, not only once it is complete.
+            if (progress) {
+                progress(Progress{result.accepted.size(), result.bytesReceived});
+            }
         }
         while (assembler.hasFrame()) {
             sysex::Frame frame = assembler.takeFrame();
@@ -149,9 +154,6 @@ WaitResult Receiver::collect(const std::function<Verdict(const sysex::Frame&)>& 
                 continue;
             }
             result.accepted.push_back(std::move(frame));
-            if (progress) {
-                progress(Progress{result.accepted.size(), result.bytesReceived});
-            }
             if (verdict == Verdict::Finish) {
                 return finish(WaitOutcome::Finished);
             }

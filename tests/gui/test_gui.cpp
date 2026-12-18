@@ -1063,6 +1063,11 @@ void GuiTest::banksEAndFNeedTheMe1AndSurviveAProject() {
     s.window.me1Action->trigger();
     QVERIFY(!s.window.me1Enabled());
     QVERIFY(!s.window.bankPanel(BankId::E)->isVisible());
+
+    // An Undo that puts the preset back into E brings the banks back too.
+    s.window.undoAction->trigger();
+    QCOMPARE(nameAt(s.window, BankId::E, 0), QStringLiteral("Bass"));
+    QVERIFY(s.window.me1Enabled());
 }
 
 namespace {

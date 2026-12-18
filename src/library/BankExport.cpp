@@ -1,5 +1,6 @@
 #include "k5000/library/BankExport.h"
 
+#include "k5000/kaa/Bank.h"
 #include "k5000/kaa/Writer.h"
 #include "k5000/library/DiskImage.h"
 
@@ -58,6 +59,13 @@ BankContent bankContent(const Workspace& workspace, BankId bank) {
         }
         content.bytes += preset->single.rawPayload.size();
         content.slots.emplace_back(slot, preset->single.rawPayload);
+    }
+    if (content.bytes > kaa::kDataRegionSize) {
+        content.slots.clear();
+        content.message = std::string("Bank ") + bankLetter(bank) + " needs " +
+                          std::to_string(content.bytes) + " bytes; a bank holds " +
+                          std::to_string(kaa::kDataRegionSize);
+        return content;
     }
     if (content.slots.empty()) {
         content.message = std::string("Bank ") + bankLetter(bank) +

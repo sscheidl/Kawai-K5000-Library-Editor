@@ -667,6 +667,12 @@ void MainWindow::connectViews() {
     connect(&controller_, &AppController::undoStateChanged, this, &MainWindow::updateActions);
     connect(&controller_, &AppController::clipboardChanged, this, &MainWindow::updateActions);
     connect(&controller_, &AppController::workspaceChanged, this, [this] {
+        // An Undo can put presets back into E or F after the ME-1 banks were
+        // hidden; they must never sit there unseen.
+        if (!me1_ && (controller_.workspace().occupiedCount(BankId::E) > 0 ||
+                      controller_.workspace().occupiedCount(BankId::F) > 0)) {
+            setMe1Enabled(true);
+        }
         updateActions();
         updateInspector();
     });

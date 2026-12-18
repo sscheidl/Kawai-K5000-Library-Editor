@@ -60,8 +60,9 @@ struct WaitResult {
     [[nodiscard]] bool finished() const noexcept { return outcome == WaitOutcome::Finished; }
 };
 
+/// Reported whenever bytes arrive.
 struct Progress {
-    std::size_t acceptedFrames = 0;
+    std::size_t acceptedFrames = 0; ///< messages accepted before this report
     std::size_t bytesReceived = 0;
 };
 

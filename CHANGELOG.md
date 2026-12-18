@@ -24,7 +24,7 @@ tests are prepared and skip without it.
 - **KC1/KCA reader** (`kc1`): names, mute bits, the Single each section refers
   to, checksums reported. Multis page (read-only) resolving every section
   against the workspace; status-bar notice when a change touches a referenced
-  slot. `k5000cli kca` lists and slices a KCA into KC1 files.
+  slot. `k5000cli kca` lists a KCA; `kca-extract --experimental` slices it into KC1 files.
 - **K5000 SysEx codecs** (`sysex`): framing on a byte stream, one-Single and
   bank dumps with the tone map, Multi dumps, requests, write replies, identity.
   The importer reads Singles from `.SYX` files; *Save Bank as SysEx*, *Export
@@ -39,6 +39,24 @@ tests are prepared and skip without it.
   tests (bank rebuild and kit-pointer placement, KCA checksums, SysEx layout and
   byte-exact re-encoding, header survey, a text-mode probe for the malformed KA1
   files).
+
+### Fixed (independent review of the collected pull request)
+
+- The library corpus tests treated `.SYX` as unsupported and would have failed
+  on the real corpus once SysEx was importable; SYX files are now a category of
+  their own, and the pinned KA1/KAA figures count native presets only.
+- `to-syx` converted a bank with an unreadable slot, or a `.SYX` holding several
+  banks or one slot twice, by leaving parts out; it now refuses the whole input.
+- A SysEx bank dump had no size limit; it is now held to the bank's 131 072
+  bytes, like the KAA builder (also for Save Bank as SysEx).
+- The CLI tests for `kaa-build` and `to-syx` were never registered; they are,
+  together with a new one for `kca-extract`, which now needs `--experimental`.
+- The corpus tests for the new formats now fail when they find nothing to
+  check.
+- An Undo that refills bank E or F turns the ME-1 banks back on; the inspector
+  and tool tips name SysEx dumps as such; the protocol refuses a unit channel
+  above 16; progress is reported as bytes arrive; the stale-reply wording says
+  what cannot be told apart; an unused diagnostic code was removed.
 
 ### Changed
 

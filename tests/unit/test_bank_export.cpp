@@ -179,6 +179,16 @@ TEST_CASE("bank writing refuses empty banks, damaged presets and wrong extension
     CHECK(refused.message.find("A004") != std::string::npos);
     CHECK_FALSE(exportSyxSingle(*damaged, BankId::A, 0, 0, s.dir.path() / "BAD.SYX").ok());
 
+    // More than a bank holds is refused for both formats.
+    const PresetPtr big = s.add("Big", makeSingle("Big", {add, add, add, add, add, add}));
+    for (int slot = 0; slot < 25; ++slot) {
+        s.place(big, BankId::E, slot);
+    }
+    CHECK(saveBankAsKaa(s.workspace, BankId::E, s.dir.path() / "BIG.KAA").message.find("131072") !=
+          std::string::npos);
+    CHECK(saveBankAsSyx(s.workspace, BankId::E, 0, s.dir.path() / "BIG.SYX").message.find("131072") !=
+          std::string::npos);
+
     const PresetPtr good = s.add("Good", makeSingle("Good", {pcm}));
     s.place(good, BankId::D, 0);
     CHECK(saveBankAsKaa(s.workspace, BankId::D, s.dir.path() / "D.bin").outcome ==

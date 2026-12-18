@@ -157,6 +157,7 @@ TEST_CASE("formats corpus: ADD-kit pointers belong to their source", "[golden][k
     }
     WARN("additive sources: " << addSources << ", pointer by source agrees: " << agree << "; PCM sources: "
                               << pcmSources << ", with a (stale) pointer set: " << pcmPointerSet);
+    CHECK(addSources > 0); // the corpus has thousands; none means nothing was checked
     CHECK(agree == addSources);
 }
 
@@ -223,6 +224,7 @@ TEST_CASE("formats corpus: every clean bank rebuilds and reads back slot for slo
                    << "; identical up to the end of data: " << sameLayout
                    << "; not clean (not rebuilt): " << notClean
                    << "; kit pointers placed differently from the original: " << kitPointerDifferences);
+    CHECK(clean > 0); // otherwise the builder met no real bank at all
     CHECK(rebuilt == clean);
     CHECK(kitPointerDifferences == 0);
 }
@@ -262,6 +264,7 @@ TEST_CASE("formats corpus: every KCA reads as 64 Multis with valid checksums", "
     }
     WARN("KCA files by size:" << text.str() << "; Multis: " << multis << ", checksum OK: " << checksumOk
                               << ", sections out of range: " << outOfRange);
+    CHECK(multis > 0);
     CHECK(sizes.size() == 1);
     CHECK(sizes.begin()->first == kc1::kBankSize);
     CHECK(checksumOk == multis);
@@ -336,6 +339,9 @@ TEST_CASE("formats corpus: K5000 dumps decode and re-encode byte for byte", "[go
                                    << " (Valid: " << validSingles
                                    << "); dumps re-encoded byte for byte: " << reencoded << " of "
                                    << reencodable << "; dumps not following the layout: " << layoutProblems);
+    // A wrong header table would classify every dump as foreign and leave the
+    // checks below with nothing to check.
+    CHECK(reencodable > 0);
     CHECK(layoutProblems == 0);
     CHECK(reencoded == reencodable);
 }

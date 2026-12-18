@@ -136,6 +136,19 @@ TEST_CASE("a bank dump is refused when empty, duplicated, unhealthy or for bank 
     CHECK_FALSE(encodeSingleBlock(0, SingleBank::A, {{0, p}, {1, bad}}).ok);
 }
 
+TEST_CASE("a bank dump larger than a bank's memory is refused", "[sysex][k5000]") {
+    const auto big = makeSingle("Big", {add, add, add, add, add, add}); // 5414 bytes
+    std::vector<BlockEntry> entries;
+    for (int slot = 0; slot < 24; ++slot) {
+        entries.push_back({slot, big}); // 129936 bytes: fits
+    }
+    CHECK(encodeSingleBlock(0, SingleBank::A, entries).ok);
+    entries.push_back({24, big}); // 135350 bytes: does not
+    const EncodeResult over = encodeSingleBlock(0, SingleBank::A, entries);
+    CHECK_FALSE(over.ok);
+    CHECK(over.message.find("131072") != std::string::npos);
+}
+
 TEST_CASE("a damaged bank dump is reported, never repaired", "[sysex][k5000]") {
     const auto p0 = makeSingle("One", {add});
     const auto p1 = makeSingle("Two", {pcm, pcm});

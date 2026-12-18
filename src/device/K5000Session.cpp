@@ -65,6 +65,11 @@ std::string_view toString(SendOutcome outcome) noexcept {
 
 SinglesReply K5000Session::requestSingle(sysex::SingleBank bank, int slot, const CancelToken* cancel) {
     SinglesReply reply;
+    if (options_.channel > 15) {
+        reply.outcome = RequestOutcome::Refused;
+        reply.message = "the unit channel must be 1 to 16";
+        return reply;
+    }
     if (slot < 0 || slot >= sysex::kSinglesPerBank) {
         reply.outcome = RequestOutcome::Refused;
         reply.message = "the slot must be 1 to 128";
@@ -99,6 +104,11 @@ SinglesReply K5000Session::requestSingle(sysex::SingleBank bank, int slot, const
 SinglesReply K5000Session::requestSingleBank(sysex::SingleBank bank, const CancelToken* cancel,
                                              const std::function<void(const Progress&)>& progress) {
     SinglesReply reply;
+    if (options_.channel > 15) {
+        reply.outcome = RequestOutcome::Refused;
+        reply.message = "the unit channel must be 1 to 16";
+        return reply;
+    }
     if (bank == sysex::SingleBank::B) {
         reply.outcome = RequestOutcome::Refused;
         reply.message = "bank B (K5000W ROM) dumps are not read by this version";
@@ -135,6 +145,11 @@ SinglesReply K5000Session::requestSingleBank(sysex::SingleBank bank, const Cance
 
 MultisReply K5000Session::requestMulti(int number, const CancelToken* cancel) {
     MultisReply reply;
+    if (options_.channel > 15) {
+        reply.outcome = RequestOutcome::Refused;
+        reply.message = "the unit channel must be 1 to 16";
+        return reply;
+    }
     if (number < 0 || number >= sysex::kMultisPerBank) {
         reply.outcome = RequestOutcome::Refused;
         reply.message = "the Multi number must be 1 to 64";
@@ -169,6 +184,11 @@ MultisReply K5000Session::requestMulti(int number, const CancelToken* cancel) {
 
 MultisReply K5000Session::requestMultiBank(const CancelToken* cancel) {
     MultisReply reply;
+    if (options_.channel > 15) {
+        reply.outcome = RequestOutcome::Refused;
+        reply.message = "the unit channel must be 1 to 16";
+        return reply;
+    }
     Receiver receiver(transport_, clock_);
     reply.staleDiscarded = receiver.drain(options_.bankDump.maxFrameSize).size();
     const PortStatus sent = transport_.send(sysex::multiBlockRequest(options_.channel));
@@ -257,6 +277,9 @@ SendResult K5000Session::sendSingleBank(sysex::SingleBank bank, std::vector<syse
 }
 
 std::optional<sysex::Identity> K5000Session::identify(const CancelToken* cancel) {
+    if (options_.channel > 15) {
+        return std::nullopt;
+    }
     Receiver receiver(transport_, clock_);
     (void)receiver.drain(options_.oneDump.maxFrameSize);
     if (transport_.send(sysex::identityRequest(options_.channel)) != PortStatus::Ok) {

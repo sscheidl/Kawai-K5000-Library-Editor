@@ -118,9 +118,8 @@ TEST_CASE("cancel stops a wait at its next poll", "[device][transport]") {
     port.deliverAt(50, frame({0x40, 0x02}));
     const WaitResult r = receiver.collect(tagged(0x40, 10), WaitOptions{}, &cancel, [&](const Progress& p) {
         ++calls;
-        if (p.acceptedFrames == 1) {
-            cancel.cancelled = true;
-        }
+        CHECK(p.bytesReceived > 0);
+        cancel.cancelled = true; // takes effect at the next poll
     });
     CHECK(r.outcome == WaitOutcome::Cancelled);
     CHECK(r.accepted.size() == 1);

@@ -472,9 +472,14 @@ int commandKaaBuild(const std::vector<std::string>& args) {
             return 1;
         }
         const auto preset = std::make_shared<const k5000::library::Preset>(imported.presets.front());
-        if (slot >= k5000::library::kSlotsPerBank ||
-            !workspace.apply(workspace.planPlace({preset}, {k5000::library::BankId::A, slot}), stack)) {
+        if (slot >= k5000::library::kSlotsPerBank) {
             std::cerr << "more than 128 patches\n";
+            return 1;
+        }
+        const auto plan = workspace.planPlace({preset}, {k5000::library::BankId::A, slot});
+        if (!plan.ok || !workspace.apply(plan, stack)) {
+            std::cerr << args[i] << ": " << (plan.message.empty() ? "could not be placed" : plan.message)
+                      << '\n';
             return 1;
         }
         ++slot;
@@ -517,8 +522,16 @@ int commandToSyx(const std::vector<std::string>& args) {
         return 2;
     }
     const auto imported = k5000::library::importPaths({std::filesystem::path(args[1])});
-    if (imported.presets.empty()) {
+    if (imported.presets.empty() || imported.files.size() != 1) {
         std::cerr << args[1] << ": no preset could be read\n";
+        return 1;
+    }
+    // Nothing may be left out quietly: a bank whose slots did not all read
+    // cleanly is refused whole, not converted without them.
+    const auto& report = imported.files.front();
+    if (report.outcome != k5000::library::FileOutcome::Imported || report.occupiedSlotsFailed != 0) {
+        std::cerr << args[1] << ": not converted - " << report.message
+                  << " (every slot must read as Valid; nothing is left out)\n";
         return 1;
     }
     k5000::library::ExportResult written;
@@ -526,15 +539,23 @@ int commandToSyx(const std::vector<std::string>& args) {
         written = k5000::library::exportSyxSingle(imported.presets.front(), *bank, *slot - 1,
                                                   static_cast<std::uint8_t>(*channel - 1), args[2]);
     } else {
-        // A bank: every slot keeps its number.
+        // A bank: every slot keeps its number. A .SYX holding several banks or
+        // the same slot twice cannot become one bank dump.
+        const char firstBank = imported.presets.front().sourceBank;
         k5000::library::Workspace workspace;
         k5000::CommandStack stack;
         for (const auto& preset : imported.presets) {
-            if (!preset.sourceSlot) {
-                continue;
+            if (!preset.sourceSlot || preset.sourceBank != firstBank) {
+                std::cerr << args[1] << ": holds more than one bank; convert one bank at a time\n";
+                return 1;
             }
             const auto shared = std::make_shared<const k5000::library::Preset>(preset);
-            (void)workspace.apply(workspace.planPlace({shared}, {*bank, *preset.sourceSlot}), stack);
+            const auto plan = workspace.planPlace({shared}, {*bank, *preset.sourceSlot});
+            if (!plan.ok || !workspace.apply(plan, stack)) {
+                std::cerr << args[1] << ": slot " << *preset.sourceSlot + 1
+                          << " appears more than once; nothing was written\n";
+                return 1;
+            }
         }
         written =
             k5000::library::saveBankAsSyx(workspace, *bank, static_cast<std::uint8_t>(*channel - 1), args[2]);
@@ -559,7 +580,8 @@ int usage() {
                  "  k5000cli ka1-rename --experimental <in.KA1> <new.KA1> <name>\n"
                  "  k5000cli syx <file.SYX>\n"
                  "  k5000cli syx-extract <file.SYX> <output-directory>\n"
-                 "  k5000cli kca <file.KCA|file.KC1> [output-directory]\n"
+                 "  k5000cli kca <file.KCA|file.KC1>\n"
+                 "  k5000cli kca-extract --experimental <file.KCA> <output-directory>\n"
                  "  k5000cli kaa-build --experimental <new.KAA> <in.KA1>...\n"
                  "  k5000cli to-syx --experimental <in.KA1|in.KAA> <new.SYX> <A|D|E|F> [slot] [channel]\n\n"
                  "Input files are never modified. Extraction never overwrites.\n";
@@ -587,9 +609,18 @@ int main(int argc, char** argv) {
     if (args[0] == "syx-extract" && args.size() == 3) {
         return commandSyxExtract(std::filesystem::path(args[1]), std::filesystem::path(args[2]));
     }
-    if (args[0] == "kca" && (args.size() == 2 || args.size() == 3)) {
-        return commandKca(std::filesystem::path(args[1]),
-                          args.size() == 3 ? std::optional<std::filesystem::path>(args[2]) : std::nullopt);
+    if (args[0] == "kca" && args.size() == 2) {
+        return commandKca(std::filesystem::path(args[1]), std::nullopt);
+    }
+    if (args[0] == "kca-extract") {
+        // The KC1 boundaries come from the Hypothesis-level Multi layout, so a
+        // slice is written only on request (decision Q4).
+        if (args.size() != 4 || args[1] != "--experimental") {
+            std::cerr << "kca-extract relies on the Multi layout, which is Experimental (decision Q4).\n"
+                         "Run it as: k5000cli kca-extract --experimental <file.KCA> <output-directory>\n";
+            return 2;
+        }
+        return commandKca(std::filesystem::path(args[2]), std::filesystem::path(args[3]));
     }
     if (args[0] == "kaa-build") {
         return commandKaaBuild(std::vector<std::string>(args.begin() + 1, args.end()));

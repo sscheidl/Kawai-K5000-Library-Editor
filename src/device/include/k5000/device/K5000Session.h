@@ -13,8 +13,12 @@
 //   * There is no flash write, backup, reset or retry here. Making RAM
 //     permanent is a separate, destructive step on the instrument that this
 //     version does not offer.
-//   * Replies from another unit channel, other models and stale replies to
-//     earlier requests are ignored and counted, never adopted.
+//   * Replies from another unit channel, for another bank or slot, and
+//     messages that had already arrived before a request are ignored and
+//     counted. A late reply to an earlier request for the SAME bank and slot
+//     that arrives during a new wait cannot be told apart from the answer and
+//     is taken as it.
+//   * A unit channel above 15 is refused before anything is sent.
 
 #include "k5000/device/Receiver.h"
 #include "k5000/sysex/K5000.h"
@@ -29,7 +33,7 @@
 namespace k5000::device {
 
 struct SessionOptions {
-    std::uint8_t channel = 0; ///< unit channel, 0..15 (shown as 1..16)
+    std::uint8_t channel = 0; ///< unit channel, 0..15 (shown as 1..16); anything else is refused
     WaitOptions oneDump{2000, 1000, 5, 16 * 1024, 64};
     WaitOptions bankDump{60000, 3000, 5, 256 * 1024, 64};
     WaitOptions writeReply{5000, 5000, 5, 64, 64};

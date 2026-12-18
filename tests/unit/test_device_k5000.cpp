@@ -158,7 +158,7 @@ TEST_CASE("a large bank dump arrives in pieces, with progress, and can be cancel
     REQUIRE(r.outcome == RequestOutcome::Received);
     CHECK(r.decoded.validationState == ValidationState::Valid);
     CHECK(r.decoded.singles.size() == 20);
-    CHECK(progressCalls == 1);
+    CHECK(progressCalls > 10); // reported while the bytes arrive, not once at the end
 
     CancelToken cancel;
     cancel.cancelled = true;
@@ -211,6 +211,13 @@ TEST_CASE("invalid data is refused before anything is sent", "[device][k5000]") 
           SendOutcome::Refused);
     CHECK(session.sendSingleBank(SingleBank::A, {}, false).outcome == SendOutcome::Refused);
     CHECK(session.requestSingle(SingleBank::A, 128).outcome == RequestOutcome::Refused);
+    K5000Session badChannel(k.port, k.clock, SessionOptions{16});
+    CHECK(badChannel.requestSingle(SingleBank::A, 0).outcome == RequestOutcome::Refused);
+    CHECK(badChannel.requestSingleBank(SingleBank::A).outcome == RequestOutcome::Refused);
+    CHECK(badChannel.requestMultiBank().outcome == RequestOutcome::Refused);
+    CHECK(badChannel.sendSingle(SingleBank::A, 0, makeSingle("C", {pcm}), false).outcome ==
+          SendOutcome::Refused);
+    CHECK_FALSE(badChannel.identify());
     CHECK(session.requestMulti(64).outcome == RequestOutcome::Refused);
     CHECK(k.received.empty());
 }

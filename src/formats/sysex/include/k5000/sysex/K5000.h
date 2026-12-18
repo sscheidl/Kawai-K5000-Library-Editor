@@ -43,6 +43,9 @@ inline constexpr std::uint8_t kMachineK5000 = 0x0A;
 inline constexpr std::size_t kToneMapSize = 19;
 inline constexpr int kSinglesPerBank = 128;
 inline constexpr int kMultisPerBank = 64;
+/// Memory per Single bank: the 131072-byte KAA data region. That the same
+/// limit applies to a bank dump is a Hypothesis (docs/FORMAT_NOTES.md).
+inline constexpr std::size_t kBankMemory = 0x20000;
 
 /// Byte 3 of a K5000 message.
 enum class Function : std::uint8_t {
@@ -134,7 +137,8 @@ struct BlockEntry {
 };
 
 /// A Single block dump: at least one entry (an empty bank is refused), slots
-/// unique and 0..127, each patch Valid on its own. Written in slot order.
+/// unique and 0..127, each patch Valid on its own, at most kBankMemory bytes
+/// of patches. Written in slot order.
 [[nodiscard]] EncodeResult encodeSingleBlock(std::uint8_t channel, SingleBank bank,
                                              std::vector<BlockEntry> entries);
 

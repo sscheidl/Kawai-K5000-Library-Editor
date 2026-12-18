@@ -22,7 +22,7 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | Bank capacity validation | partial | yes | — | — | Slot and byte budget shown per workspace bank; over budget warns (Q3). Writing a bank refuses more than 131072 bytes, the physical region |
 | KC1 | partial (read) | yes | — | — | Layout from three implementations, no public file; `Experimental`. No writer |
 | KCA | partial (read) | yes | prepared, not yet run | — | 64 × 103 bytes; checksum checked and reported. 13 corpus files are the first real test |
-| KCA mass export | yes | yes | — | — | `k5000cli kca <file> <dir>`: byte-exact KC1 slices |
+| KCA mass export | yes, `Experimental` | yes | — | — | `k5000cli kca-extract --experimental <file> <dir>`: byte-exact KC1 slices |
 | Multi reference management | partial | yes | n/a | — | Multis page resolves every section against the workspace; changes to referenced slots are announced. Not enforced, not persisted |
 | Single SysEx | yes, `Experimental` | yes | prepared | — | Decode, encode, re-encode byte for byte (corpus test). Matches three third-party captures |
 | Bank SysEx | yes, `Experimental` | yes | prepared | — | Tone map + KA1 images in slot order. Bank B (K5000W ROM) not read |
@@ -54,7 +54,7 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 215 |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 216 |
 | Golden (Catch2, private corpus) | `tests/golden` | **no - all 33 skip** | 33 (8 parser, 8 library, 5 disk image, 5 KA1 rename, 2 SysEx survey, 5 bank builder / Multi / SysEx) |
 | GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 50 cases in one CTest entry |
 

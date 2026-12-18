@@ -82,6 +82,14 @@ presets as SysEx (stages E2c, E4).
   changes what it plays - shown on the Multis page and in the status bar, not
   prevented. Multis are not saved in a project.
 - **KRA files** are recognised by extension only.
+- **What needs `--experimental` on the command line:** every command that
+  writes something new in a format below `GoldenTested` (`img-create`,
+  `ka1-rename`, `kaa-build`, `to-syx`, `kca-extract`). `syx-extract` does not:
+  it writes each Single as a byte-exact KA1 through the same exporter as
+  `extract`, which re-parses every file with the `GoldenTested` KA1 parser
+  before it gets its name; the SysEx layout only decides where the bytes start.
+- **A bank dump is limited to 131 072 bytes of patches**, like a KAA. That
+  the instrument enforces the same limit for SysEx is a Hypothesis.
 
 **Projects store references, not presets.** A `.k5kproj` file holds, per
 Library entry, the source path (absolute and relative to the project), the slot,

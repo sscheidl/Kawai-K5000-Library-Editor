@@ -177,7 +177,9 @@ QVariant LibraryModel::data(const QModelIndex& index, int role) const {
     if (role == Qt::ToolTipRole) {
         QString tip = toQString(preset->sourceFile);
         if (preset->sourceSlot) {
-            tip += tr("\nSlot %1 of the bank file").arg(toQString(preset->sourceSlotLabel()));
+            tip += preset->container == library::ContainerKind::SyxDump
+                       ? tr("\nSlot %1 of the SysEx dump").arg(toQString(preset->sourceSlotLabel()))
+                       : tr("\nSlot %1 of the bank file").arg(toQString(preset->sourceSlotLabel()));
         }
         if (preset->sourceState == SourceState::Missing) {
             tip += tr("\nThe source could not be found when the project was opened. Placeholder only.");

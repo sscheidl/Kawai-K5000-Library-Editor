@@ -79,8 +79,8 @@ public:
 
     [[nodiscard]] int occupiedCount(BankId bank) const noexcept;
     /// Sum of the payload sizes in a bank. Compared against the 131072-byte
-    /// KAA data region as a WARNING only (decision Q3): the capacity model is
-    /// not verified end to end, and no bank is written from here.
+    /// KAA data region as a WARNING while arranging (decision Q3). Writing a
+    /// bank (BankExport) refuses more than the region holds, which is physical.
     [[nodiscard]] std::size_t usedBytes(BankId bank) const noexcept;
     [[nodiscard]] bool overByteBudget(BankId bank) const noexcept {
         return usedBytes(bank) > kaa::kPatchDataBudget;

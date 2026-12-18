@@ -318,9 +318,10 @@ void InspectorPanel::showPreset(const PresetPtr& preset, std::optional<SlotRef> 
     setValue(tr("Source file"), toQString(preset->sourceFile));
     setValue(tr("Container"), toQString(library::toString(preset->container)));
     setValue(tr("Source slot"),
-             preset->sourceSlot
-                 ? tr("%1 (bank letter not stored in a KAA)").arg(toQString(preset->sourceSlotLabel()))
-                 : tr("none - a standalone KA1 has no slot"));
+             !preset->sourceSlot ? tr("none - a standalone KA1 has no slot")
+             : preset->container == library::ContainerKind::SyxDump
+                 ? tr("%1 (bank and slot named by the SysEx dump)").arg(toQString(preset->sourceSlotLabel()))
+                 : tr("%1 (bank letter not stored in a KAA)").arg(toQString(preset->sourceSlotLabel())));
     setValue(tr("Sources"), tr("%1  (%2)").arg(single.sourceCount).arg(toQString(preset->composition())));
 
     QStringList kits;

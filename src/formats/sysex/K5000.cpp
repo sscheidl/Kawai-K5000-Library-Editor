@@ -277,6 +277,7 @@ EncodeResult encodeSingleBlock(std::uint8_t channel, SingleBank bank, std::vecto
     std::sort(entries.begin(), entries.end(),
               [](const BlockEntry& a, const BlockEntry& b) { return a.slot < b.slot; });
     ToneMap map;
+    std::size_t total = 0;
     for (std::size_t i = 0; i < entries.size(); ++i) {
         const BlockEntry& e = entries[i];
         if (e.slot < 0 || e.slot >= kSinglesPerBank) {
@@ -289,6 +290,13 @@ EncodeResult encodeSingleBlock(std::uint8_t channel, SingleBank bank, std::vecto
             return refuse("slot " + std::to_string(e.slot + 1) + ": " + *why);
         }
         map.set(static_cast<std::size_t>(e.slot));
+        total += e.patch.size();
+    }
+    if (total > kBankMemory) {
+        // A bank's memory is 131072 bytes (the KAA data region); an overfull
+        // bank dump is reported to fail without a word (docs/FORMAT_NOTES.md).
+        return refuse("the patches need " + std::to_string(total) + " bytes; a bank holds " +
+                      std::to_string(kBankMemory));
     }
     EncodeResult r;
     r.frame = header(channel, Function::BlockDump);
@@ -464,10 +472,10 @@ DecodedMultis decodeMultis(const Frame& f) {
     const std::size_t expected =
         one ? kOneMultiHeader + kc1::kMultiSize + 1 : kBlockMultiHeader + kc1::kBankSize + 1;
     if (f.size() != expected) {
-        sink.add(makeDiagnostic(DiagnosticCode::SysexMessageTooShort,
-                                f.size() < expected ? ValidationState::Truncated : ValidationState::Malformed,
-                                std::nullopt, static_cast<std::int64_t>(expected),
-                                static_cast<std::int64_t>(f.size())));
+        sink.add(makeDiagnostic(
+            f.size() < expected ? DiagnosticCode::SysexMessageTooShort : DiagnosticCode::SysexTrailingBytes,
+            f.size() < expected ? ValidationState::Truncated : ValidationState::Malformed, std::nullopt,
+            static_cast<std::int64_t>(expected), static_cast<std::int64_t>(f.size())));
         return finish();
     }
     const std::span<const std::uint8_t> body(f.data(), f.size() - 1);
