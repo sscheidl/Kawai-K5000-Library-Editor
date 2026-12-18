@@ -54,7 +54,7 @@ behind it.
 
 | Format | V1 scope | Evidence | Parsing | Writing | Conversion |
 | --- | --- | --- | --- | --- | --- |
-| KA1 (single) | required | `GoldenTested` | `GoldenTested` | `Unsupported` | `Unsupported` |
+| KA1 (single) | required | `GoldenTested` | `GoldenTested` | `Experimental` (name only) | `Unsupported` |
 | KAA (single bank) | required | `GoldenTested` | `GoldenTested` | `Unsupported` | `Unsupported` |
 | KAA → KA1 extraction | required | `GoldenTested` | n/a | n/a | byte-exact copy, reported under parsing |
 | Single SysEx | required | `Hypothesis` | `Unsupported` | `Unsupported` | `Unsupported` |
@@ -65,7 +65,7 @@ behind it.
 | FAT12 / 1.44 MB IMG | required | `Observed` | `Experimental` | `Experimental` | n/a |
 | Bank capacity model | required | `VerifiedAgainstCorpus` | `Unsupported` | n/a | n/a |
 
-Writing is `Unsupported` everywhere on purpose. See
+No write path is `GoldenTested`, so none is on by default. See
 [Stop conditions](#stop-conditions).
 
 ## Sources
@@ -250,6 +250,38 @@ The ambiguous file deserves note: its length implies three additive sources
 while its descriptors imply two, and its **patch checksum is correct**. It is
 self-consistent and still wrong, which is exactly the case that a "looks fine,
 ship it" reader would mis-extract. The parser refuses to choose.
+
+## Name-only writer (stage E2b) — `Experimental`, off by default
+
+`src/formats/ka1/Writer.cpp`. The single mutation: the 8-byte name at `0x28`
+and the patch checksum at `0x00`. It rests on two facts already
+`GoldenTested` above - the name's position and the checksum's scope - and on
+none of the unidentified bytes, which are copied.
+
+| Rule | Source / evidence |
+| --- | --- |
+| Only a patch that parses as `Valid` on its own is renamed | §5: re-checksumming a damaged patch would make it look healthy |
+| Name: 1-8 characters `0x20..0x7E`, right-padded with `0x20`; trailing spaces are padding | space padding `Observed`; the corpus test re-types every printable name and must get the same bytes |
+| `0x7F` is never written | it is a display glyph read from the corpus; whether the panel can enter it is unknown |
+| Checksum recomputed over common + source descriptors, as the parser does | `VerifiedAgainstCorpus` (937/937); the corpus test cross-checks each renamed checksum by the delta of the name bytes |
+| After writing: only `0x00` and `0x28..0x2F` differ, and the result parses `Valid` with the same structure | project rule (§25) |
+
+Corpus run: `tests/golden/test_rename_corpus.cpp` renames every `Valid` preset
+(loose KA1 and every bank slot), checks the bytes and the checksum, renames back
+to the original, writes each through the exporter and imports it again, checks
+that every non-`Valid` preset is refused, reports the name characters the
+corpus uses, and counts presets the corpus holds under several names with
+nothing but name and checksum changed - evidence from the instrument's side
+that a rename touches no other byte.
+
+```
+cmake -S . -B build/corpus -G Ninja -DK5000_BUILD_GUI=OFF -DK5000_REFERENCE_CORPUS=<corpus>
+cmake --build build/corpus --target k5000_golden_tests
+build/corpus/bin/k5000_golden_tests "[rename]" -s
+```
+
+Not known from evidence: whether any other byte is meant to change with the
+name, and how the K5000 displays characters its panel does not offer.
 
 ## Validation states
 
@@ -507,9 +539,9 @@ Both are checks for the corpus images and the hardware log.
 
 Currently in force:
 
-- **No mutating KA1 writer.** The checksum rule is now verified, but no
-  serializer exists and no round-trip test covers one. Writing stays
-  `Unsupported`, which `tests/unit/test_verification.cpp` asserts.
+- **No KA1 writer beyond the name.** The name-only writer (stage E2b) is
+  `Experimental` and off by default; nothing else in a patch is written.
+  `tests/unit/test_verification.cpp` asserts the level.
 - **No KAA writer or rebuilder.** Patch boundaries are proven for reading;
   allocation, padding semantics and whether the instrument requires
   address-ordered patches are not.
@@ -525,11 +557,13 @@ Currently in force:
 - Internal layout of the 86-byte source descriptor beyond the wave kit number.
 - Internal layout of the 806-byte ADD wave kit. Not needed for V1 — it is
   carried verbatim — but needed to validate rather than merely checksum it.
-- Which bytes are reserved and must survive a rename untouched. **This blocks
-  rename**, which is otherwise the simplest possible mutation.
-- Name character set and padding rule. Space padding is observed; whether `0x00`
-  padding is accepted by the hardware is unknown, and `0x7F` glyphs must be
-  preserved rather than sanitized.
+- Whether any byte other than the name and the checksum is meant to change
+  with a rename. The writer copies every other byte (stage E2b); the corpus
+  test reports how often the corpus itself shows a pure rename.
+- Name character set and padding rule. Space padding is observed and is what
+  the writer uses; whether `0x00` padding is accepted by the hardware is
+  unknown. `0x7F` glyphs are preserved by every copy and export; a rename
+  replaces the whole name, and the GUI says so when the old name holds one.
 - The PCM wave kit numbering (observed range 341..511) is unexplained. Not
   needed for V1: only the `== 512` test matters.
 

@@ -22,7 +22,7 @@ the specification; it records how far the code has come.
 | Card model and three densities, `Ctrl + Wheel` | implemented |
 | Capacity on the bank header, warning when exceeded (Q3) | implemented as a warning; there is no export to gate |
 | Format confidence wording from `VerificationLevel` (Q4) | Inspector and Help → Format Support read the descriptors |
-| Keyboard | `Ctrl+N` `Ctrl+O` `Ctrl+S` `Ctrl+Shift+S` (project), `Ctrl+I` `Ctrl+Shift+I` (import), `Ctrl+E` `Ctrl+F` `Ctrl+C/X/V` `Ctrl+Z/Y/Shift+Z` `Ctrl+A` `Delete` `Esc`. `F2` is present and disabled (rename is blocked). `Delete` clears bank slots, or removes Library entries when the Library has focus |
+| Keyboard | `Ctrl+N` `Ctrl+O` `Ctrl+S` `Ctrl+Shift+S` (project), `Ctrl+I` `Ctrl+Shift+I` (import), `Ctrl+E` `Ctrl+F` `Ctrl+C/X/V` `Ctrl+Z/Y/Shift+Z` `Ctrl+A` `Delete` `Esc`. `F2` renames the selected preset as a new KA1 (experimental, off until enabled). `Delete` clears bank slots, or removes Library entries when the Library has focus |
 | Project files (E2a) | New / Open / Open Recent / Save / Save As; `*` in the title for unsaved work; Save / Discard / Cancel before anything is lost; a report listing presets that open as placeholders |
 | Selection: Ctrl-click, Shift-click, lasso | provided by the views (extended selection, rubber band) |
 | Mouse 4 / 5 navigation history | not implemented - there is one destination |
@@ -30,7 +30,7 @@ the specification; it records how far the code has come.
 | File-manager drop on the Library | implemented |
 | File-manager drop on a bank | imports into the Library; it does not place into slots |
 | Dropping a KAA offers "open as bank / insert / add to Library" | not implemented - a KAA is always added to the Library. Opening as a bank needs bank semantics that do not exist yet |
-| Rename | not available (KA1 writing is `Unsupported`) |
+| Rename (E2b) | *Edit → Rename as New KA1...* (`F2`, Library context menu): one preset that reads as `Valid`; asks for a name (1-8 printable ASCII characters, asked again with the reason when refused) and a new file; writes a copy in which only the name and the checksum differ and adds it to the Library. Off until *Edit → Enable Experimental Preset Renaming* for the session |
 | Disk Images workspace (E3a, E3b) | one image at a time: file table (name, bytes, clusters, fragmented, start, status), used/free space, diagnostics; Extract Selected / Extract All; New, Add Files (also by drop from the file manager), Replace, Rename, Remove, Save Image As (new file only, behind *Enable Experimental Image Writing*). The title shows unsaved changes or why an image is read-only |
 | Multis, SysEx, Settings workspaces | not started |
 

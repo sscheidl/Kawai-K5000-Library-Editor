@@ -2,10 +2,11 @@
 
 // Byte-exact KA1 export to NEW files.
 //
-// This is byte preservation, not serialization: the payload that was imported
-// is written out unchanged. There is no KA1 serializer, so `ka1::support()`
-// keeps writing at Unsupported and nothing here can rename, repair or
-// re-checksum a patch.
+// exportKa1 is byte preservation, not serialization: the payload that was
+// imported is written out unchanged. exportRenamedKa1 is the one exception and
+// goes through the name-only writer (k5000/ka1/Writer.h), which is Experimental
+// (decision Q4): callers offer it only when the user has enabled it. Nothing
+// here repairs or re-checksums a damaged patch.
 //
 // Safety contract (specification sections 24 and 25):
 //   * an existing file is never overwritten or replaced - not even when another
@@ -22,17 +23,19 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace k5000::library {
 
 enum class ExportOutcome {
     Written,
-    TargetExists,      ///< refused: the destination already exists
-    NotExportable,     ///< the preset's extent is not known well enough to reproduce
-    DirectoryMissing,  ///< the destination directory does not exist
-    WriteFailed,       ///< creating, writing, closing or renaming failed
-    VerificationFailed ///< what was read back is not what was meant to be written
+    TargetExists,       ///< refused: the destination already exists
+    NotExportable,      ///< the preset's extent is not known well enough to reproduce
+    DirectoryMissing,   ///< the destination directory does not exist
+    WriteFailed,        ///< creating, writing, closing or renaming failed
+    VerificationFailed, ///< what was read back is not what was meant to be written
+    InvalidName         ///< exportRenamedKa1: the new name cannot be stored
 };
 
 std::string_view toString(ExportOutcome outcome) noexcept;
@@ -47,6 +50,12 @@ struct ExportResult {
 
 /// Write `preset`'s payload to `target`, which must not exist.
 [[nodiscard]] ExportResult exportKa1(const Preset& preset, const std::filesystem::path& target);
+
+/// Write a copy of `preset` renamed to `newName` to `target`, which must not
+/// exist. Only a preset that reads as Valid is renamed; the source file and the
+/// preset in the library are not touched. Experimental (decision Q4).
+[[nodiscard]] ExportResult exportRenamedKa1(const Preset& preset, std::string_view newName,
+                                            const std::filesystem::path& target);
 
 /// Replace characters that are invalid in Windows file names, strip trailing
 /// dots and spaces, and defuse reserved device names (CON, NUL, COM1, ...).

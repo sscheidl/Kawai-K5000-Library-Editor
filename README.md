@@ -20,18 +20,21 @@ Since stage E3a 1.44 MB FAT12 disk images (`.IMG`, as used with a Gotek) can be
 opened, checked, and their files copied out byte for byte. Since E3b images can
 be created and edited and saved as new files - an experimental feature that is
 off until switched on, and not yet tried on a Gotek.
+Since E2b a preset can be renamed: a copy is written to a new KA1 in which only
+the 8-character name and the checksum differ. KA1 writing is `Experimental`,
+off until switched on for the session (Edit menu, or `k5000cli ka1-rename
+--experimental`), and a damaged preset is never renamed.
 
-What it does **not** do yet: write or rebuild a KAA bank, rename a preset,
-read SysEx or Multi (KC1/KCA), or talk MIDI. No
-serializer exists; writing is `Unsupported` for every format and stays that way
-until each rule behind it is verified. Nothing has been tested on a real K5000.
+What it does **not** do yet: write or rebuild a KAA bank, change any other part
+of a preset, read SysEx or Multi (KC1/KCA), or talk MIDI. Every write path below
+`GoldenTested` is off by default. Nothing has been tested on a real K5000.
 See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 Work proceeds in the stages fixed by [decision Q8](docs/OPEN_QUESTIONS.md),
 each in its own small pull request:
 
 ```
-E1 offline library  →  E2a projects  →  E3a/E3b disk images (this)  →  E2 bank/preset formats, KC1/KCA, ME-1 banks
+E1 offline library  →  E2a projects  →  E3a/E3b disk images  →  E2b KA1 rename (this)  →  E2 bank formats, KC1/KCA, ME-1 banks
 →  E3 Gotek / FAT12 disk images  →  E4 K5000 SysEx protocol  →  E5 integration
 ```
 

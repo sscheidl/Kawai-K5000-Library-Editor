@@ -19,11 +19,14 @@
 #include <QMimeData>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStatusBar>
 #include <QTableWidget>
+
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUrl>
 #include <QWheelEvent>
+#include <optional>
 
 using namespace k5000;
 using namespace k5000::gui;
@@ -162,7 +165,9 @@ private Q_SLOTS:
     void deleteClearsSlotsAndUndoRestores();
     void swapNeedsExactlyTwoSlots();
     void inspectorShowsTheSelectedPreset();
-    void renameIsVisiblyUnavailable();
+    void renameIsOffUntilEnabledAndOnlyForHealthyPresets();
+    void renameWritesANewKa1AndAddsItToTheLibrary();
+    void renameFromABankSlotSuggestsTheSlotPrefix();
     void bankLayoutFollowsWidthAndDensity();
     void controlWheelChangesDensityOnly();
     void capacityWarningAppearsOverBudget();
@@ -702,14 +707,135 @@ void GuiTest::inspectorShowsTheSelectedPreset() {
     QCOMPARE(inspector->value(QStringLiteral("Name")), QStringLiteral("\u2014"));
 }
 
-void GuiTest::renameIsVisiblyUnavailable() {
+void GuiTest::renameIsOffUntilEnabledAndOnlyForHealthyPresets() {
     Session s;
+    selectLibraryRows(s.window.libraryPanel(), {"WarmPad"});
+    // KA1 writing is Experimental: off at the start of every session.
+    QVERIFY(!s.window.controller().presetRenamingEnabled());
+    QVERIFY(!s.window.enablePresetRenamingAction->isChecked());
+    QVERIFY(!s.window.renameAction->isEnabled());
+    QVERIFY(s.window.renameAction->toolTip().contains(QStringLiteral("Enable Experimental Preset Renaming")));
+
+    s.window.enablePresetRenamingAction->trigger();
+    QVERIFY(s.window.controller().presetRenamingEnabled());
+    QVERIFY(s.window.renameAction->isEnabled());
+
+    // A damaged preset is never renamed: re-checksumming would hide the damage.
+    selectLibraryRows(s.window.libraryPanel(), {"BadSum"});
+    QVERIFY(!s.window.renameAction->isEnabled());
+    QVERIFY(s.window.renameAction->toolTip().contains(QStringLiteral("Valid")));
+    selectLibraryRows(s.window.libraryPanel(), {"Extra"});
+    QVERIFY(!s.window.renameAction->isEnabled());
+    // One preset at a time.
+    selectLibraryRows(s.window.libraryPanel(), {"WarmPad", "Lead"});
+    QVERIFY(!s.window.renameAction->isEnabled());
+
+    // The controller refuses on its own as well, whatever the menu shows.
+    const LibraryPanel* library = s.window.libraryPanel();
+    const PresetPtr bad = library->proxy()->presetAt(library->proxy()->index(rowOf(library, "BadSum"), 0));
+    TempDir out;
+    QVERIFY(!s.window.controller()
+                 .exportRenamedCopy(bad, QStringLiteral("Fixed"), qpath(out.path() / "F.KA1"))
+                 .ok());
+    s.window.enablePresetRenamingAction->trigger();
+    QVERIFY(!s.window.controller().presetRenamingEnabled());
+    const PresetPtr pad = library->proxy()->presetAt(library->proxy()->index(rowOf(library, "WarmPad"), 0));
+    QVERIFY(!s.window.controller()
+                 .exportRenamedCopy(pad, QStringLiteral("New"), qpath(out.path() / "N.KA1"))
+                 .ok());
+    QVERIFY(std::filesystem::is_empty(out.path()));
+}
+
+void GuiTest::renameWritesANewKa1AndAddsItToTheLibrary() {
+    Session s;
+    TempDir out;
+    const LibraryPanel* library = s.window.libraryPanel();
+    const int before = library->model()->rowCount();
+    const auto reportBefore = s.window.controller().lastImportReport().size();
+
+    QStringList prompts;
+    QList<std::optional<QString>> names{QStringLiteral("Too Long Name"), QStringLiteral("Pad 2")};
+    s.window.presetNamePrompt = [&](const QString& current, const QString& prompt) {
+        prompts << current + QLatin1Char('|') + prompt;
+        return names.isEmpty() ? std::optional<QString>() : names.takeFirst();
+    };
+    QString suggestion;
+    s.window.renamedCopyPrompt = [&](const QString& suggested) {
+        suggestion = suggested;
+        return qpath(out.path() / "Pad 2.KA1");
+    };
+
+    s.window.enablePresetRenamingAction->trigger();
+    selectLibraryRows(s.window.libraryPanel(), {"WarmPad"});
+    QVERIFY(s.window.renameAction->isEnabled());
+    s.window.renameAction->trigger();
+
+    // The over-long name was refused with the reason and asked for again.
+    QCOMPARE(prompts.size(), 2);
+    QVERIFY(prompts[0].startsWith(QStringLiteral("WarmPad|")));
+    QVERIFY(prompts[1].startsWith(QStringLiteral("Too Long Name|")));
+    QVERIFY(prompts[1].contains(QStringLiteral("at most 8")));
+    QCOMPARE(suggestion, QStringLiteral("Pad 2.KA1"));
+
+    // Exactly the name and the checksum differ from the original.
+    QCOMPARE(k5000::test::readAll(out.path() / "Pad 2.KA1"), makeSingle("Pad 2", {{true}, {true}}));
+    QCOMPARE(k5000::test::readAll(s.corpus.dir.path() / "WarmPad.KA1"), s.corpus.padPayload);
+
+    // The copy is in the library, healthy, from its own file; the original
+    // entry and the last import report are unchanged.
+    QCOMPARE(library->model()->rowCount(), before + 1);
+    const int row = rowOf(library, QStringLiteral("Pad 2"));
+    QVERIFY(row >= 0);
+    const PresetPtr copy = library->proxy()->presetAt(library->proxy()->index(row, 0));
+    QVERIFY(copy->single.validationState == ValidationState::Valid);
+    QCOMPARE(qpath(copy->sourceFile), qpath(out.path() / "Pad 2.KA1"));
+    QVERIFY(rowOf(library, QStringLiteral("WarmPad")) >= 0);
+    QCOMPARE(s.window.controller().lastImportReport().size(), reportBefore);
+    QVERIFY(s.window.statusBar()->currentMessage().contains(QStringLiteral("Experimental")));
+
+    // The same target again is refused; nothing is overwritten or added.
+    names = {QStringLiteral("Other")};
+    selectLibraryRows(s.window.libraryPanel(), {"WarmPad"});
+    s.window.renameAction->trigger();
+    QCOMPARE(k5000::test::readAll(out.path() / "Pad 2.KA1"), makeSingle("Pad 2", {{true}, {true}}));
+    QCOMPARE(library->model()->rowCount(), before + 1);
+    QVERIFY(s.window.statusBar()->currentMessage().contains(QStringLiteral("not overwritten")));
+
+    // Cancelling the name prompt writes nothing.
+    names.clear();
+    int asked = 0;
+    s.window.renamedCopyPrompt = [&](const QString&) {
+        ++asked;
+        return qpath(out.path() / "Never.KA1");
+    };
+    s.window.renameAction->trigger();
+    QCOMPARE(asked, 0);
+    QVERIFY(!std::filesystem::exists(out.path() / "Never.KA1"));
+}
+
+void GuiTest::renameFromABankSlotSuggestsTheSlotPrefix() {
+    Session s;
+    TempDir out;
     selectLibraryRows(s.window.libraryPanel(), {"Bass"});
     s.window.addToBankAAction->trigger();
+    s.window.enablePresetRenamingAction->trigger();
     selectSlots(s.window.bankPanel(BankId::A), {0});
-    // KA1 writing is Unsupported, so rename stays off whatever is selected.
-    QVERIFY(!s.window.renameAction->isEnabled());
-    QVERIFY(s.window.renameAction->toolTip().contains(QStringLiteral("not verified")));
+    QVERIFY(s.window.renameAction->isEnabled());
+
+    s.window.presetNamePrompt = [](const QString&, const QString&) {
+        return std::optional<QString>(QStringLiteral("Sub Bass"));
+    };
+    QString suggestion;
+    s.window.renamedCopyPrompt = [&](const QString& suggested) {
+        suggestion = suggested;
+        return qpath(out.path() / suggested.toStdString());
+    };
+    s.window.renameAction->trigger();
+    QCOMPARE(suggestion, QStringLiteral("A001_Sub Bass.KA1"));
+    QCOMPARE(k5000::test::readAll(out.path() / "A001_Sub Bass.KA1"),
+             makeSingle("Sub Bass", {{true}, {false}}));
+    // The workspace slot still holds the original preset.
+    QCOMPARE(nameAt(s.window, BankId::A, 0), QStringLiteral("Bass"));
 }
 
 void GuiTest::bankLayoutFollowsWidthAndDensity() {

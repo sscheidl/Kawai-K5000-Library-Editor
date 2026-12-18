@@ -1,6 +1,7 @@
 #include "AppController.h"
 
 #include "Convert.h"
+#include "k5000/ka1/Parser.h"
 
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -692,6 +693,57 @@ ExportResult AppController::exportToFile(const PresetPtr& preset, const QString&
             ? tr("Exported %1 (%2).").arg(toQString(result.target.filename()), toQString(result.message))
             : tr("Not exported: %1.").arg(toQString(result.message)),
         !result.ok());
+    return result;
+}
+
+void AppController::setPresetRenamingEnabled(bool enabled) {
+    presetRenamingEnabled_ = enabled;
+    Q_EMIT presetRenamingChanged();
+}
+
+bool AppController::renamable(const PresetPtr& preset) {
+    return preset && preset->usable() && preset->single.validationState == ValidationState::Valid;
+}
+
+ExportResult AppController::exportRenamedCopy(const PresetPtr& preset, const QString& newName,
+                                              const QString& file) {
+    ExportResult result;
+    result.target = toPath(file);
+    if (!presetRenamingEnabled_) {
+        result.outcome = ExportOutcome::NotExportable;
+        result.message = "renaming presets is experimental and turned off - enable it in the Edit menu first";
+    } else if (!renamable(preset)) {
+        result.outcome = ExportOutcome::NotExportable;
+        result.message = "only a preset that reads as Valid, with its source present, can be renamed";
+    } else {
+        result = exportRenamedKa1(*preset, newName.toStdString(), toPath(file));
+    }
+    if (!result.ok()) {
+        Q_EMIT statusMessage(tr("Renamed copy not written: %1.").arg(toQString(result.message)), true);
+        return result;
+    }
+
+    // The copy is a file of its own, so it enters the library like any import:
+    // from disk, read back and parsed again. The import report of the last
+    // real import is left alone.
+    QString added = tr("It could not be added to the library; import it to use it.");
+    if (!importRunning()) {
+        ImportResult imported = importPaths({result.target}, importOptions());
+        if (imported.presets.size() == 1 && imported.presets.front().usable()) {
+            const int first = static_cast<int>(library_.size());
+            library_.add(std::move(imported.presets));
+            Q_EMIT presetsAdded(first, first);
+            libraryDirty_ = true;
+            Q_EMIT projectStateChanged();
+            added = tr("Added to the library.");
+        }
+    }
+    // The level is part of the message, as Q4 asks of every write below
+    // GoldenTested.
+    Q_EMIT statusMessage(tr("Wrote renamed copy %1 (%2; KA1 writing: %3). %4")
+                             .arg(toQString(result.target.filename()), toQString(result.message),
+                                  toQString(k5000::toString(ka1::support().writing)), added),
+                         false);
     return result;
 }
 

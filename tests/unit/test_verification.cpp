@@ -31,10 +31,10 @@ TEST_CASE("writing is disabled below GoldenTested", "[verification]") {
 }
 
 TEST_CASE("no format currently claims write support", "[verification]") {
-    // Phase stop condition: no mutating writer until the rules behind it are
-    // verified. The checksum rule is now verified, but no serializer exists and
-    // no round-trip test covers one, so writing stays Unsupported.
-    CHECK(ka1::support().writing == VerificationLevel::Unsupported);
+    // Phase stop condition: no mutating writer is enabled by default until it
+    // reaches GoldenTested. KA1 has a name-only writer (stage E2b), which is
+    // Experimental; KAA has none.
+    CHECK(ka1::support().writing == VerificationLevel::Experimental);
     CHECK(kaa::support().writing == VerificationLevel::Unsupported);
     CHECK_FALSE(isSupportedForWriting(ka1::support().writing));
     CHECK_FALSE(isSupportedForWriting(kaa::support().writing));

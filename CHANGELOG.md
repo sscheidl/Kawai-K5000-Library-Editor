@@ -6,6 +6,33 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added — stage E2b, renaming a preset (experimental)
+
+- **A name-only KA1 writer** (`k5000/ka1/Writer.h`). It replaces the 8 bytes
+  at `0x28` and stores the recomputed patch checksum; every other byte,
+  including all unidentified ones, is copied, and the result is checked to
+  differ only there and to read back as `Valid` with the same structure. Names
+  are 1-8 printable ASCII characters, padded with spaces. Only a patch that
+  reads as `Valid` is renamed: a wrong checksum, a damaged ADD wave kit,
+  trailing bytes or an ambiguous length are refused, never re-checksummed.
+- **KA1 writing is now `Experimental`** (was `Unsupported`), and off by
+  default as Q4 requires.
+- **GUI**: *Edit → Rename as New KA1...* (`F2`, also in the Library's context
+  menu) writes a renamed copy to a new file and adds it to the Library. The
+  preset, its source file and the workspace are not changed. It is available
+  only after *Edit → Enable Experimental Preset Renaming*, for that session.
+- **CLI**: `k5000cli ka1-rename --experimental <in.KA1> <new.KA1> <name>`.
+- **Tests**: unit tests check every printable character in every name
+  position against an independent fixture checksum, 200 random patches with
+  randomised unidentified bytes, and every refusal; five corpus-gated golden
+  tests (`tests/golden/test_rename_corpus.cpp`) rename every `Valid` corpus
+  preset (loose KA1 and every bank slot), compare byte for byte, rename back,
+  write each through the exporter and re-import it, and report the name
+  character set and the presets the corpus itself holds under several names.
+  They skip without a corpus and have been run here only on a synthetic one.
+- The *Format Support* dialog now also lists disk images, and no longer
+  claims that no preset can be renamed.
+
 ### Tested — disk images against the reference corpus (prepared)
 
 - Five golden tests (`tests/golden/test_image_corpus.cpp`) for the corpus

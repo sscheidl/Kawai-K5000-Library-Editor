@@ -1,6 +1,7 @@
 #include "k5000/library/Exporter.h"
 
 #include "k5000/ka1/Parser.h"
+#include "k5000/ka1/Writer.h"
 
 #include "FileWrite.h"
 
@@ -37,23 +38,19 @@ std::string_view toString(ExportOutcome outcome) noexcept {
         return "Write failed";
     case ExportOutcome::VerificationFailed:
         return "Verification failed";
+    case ExportOutcome::InvalidName:
+        return "Invalid name";
     }
     return "Write failed";
 }
 
-ExportResult exportKa1(const Preset& preset, const fs::path& target) {
-    if (preset.sourceState != SourceState::Present) {
-        return result(ExportOutcome::NotExportable, target,
-                      "the preset's source is missing or has changed since the project was saved - only its "
-                      "reference is known");
-    }
-    if (!preset.usable()) {
-        return result(
-            ExportOutcome::NotExportable, target,
-            "the preset's structure is unknown or damaged, so its exact bytes cannot be reproduced");
-    }
-    const std::vector<std::uint8_t>& payload = preset.single.rawPayload;
+namespace {
 
+/// Write `payload` to the new file `target` and verify it: read back byte for
+/// byte, then parsed as a Valid-or-as-before patch with the expected name.
+ExportResult writeVerified(const std::vector<std::uint8_t>& payload, const fs::path& target,
+                           std::size_t expectedSize, ValidationState expectedState,
+                           const ka1::RawName& expectedName) {
     std::error_code ec;
     const fs::path directory = target.has_parent_path() ? target.parent_path() : fs::path(".");
     if (!fs::is_directory(directory, ec) || ec) {
@@ -72,21 +69,20 @@ ExportResult exportKa1(const Preset& preset, const fs::path& target) {
                       "the output file could not be created or written (disk full or removed?)");
     }
 
-    // The bytes on disk must be the bytes that were imported...
+    // The bytes on disk must be the bytes that were meant...
     std::vector<std::uint8_t> onDisk;
     if (!readBack(temporary, onDisk) || onDisk != payload) {
         removeQuietly(temporary);
         return result(ExportOutcome::VerificationFailed, target,
                       "the file read back from disk differs from the preset - nothing was kept");
     }
-    // ...and must read as the same patch (specification section 25).
+    // ...and must read as the intended patch (specification section 25).
     const ka1::ParseResult reparsed = ka1::parse(onDisk);
-    if (!reparsed.structureKnown || reparsed.single.structuralSize != preset.single.structuralSize ||
-        reparsed.single.validationState != preset.single.validationState ||
-        reparsed.single.rawName != preset.single.rawName) {
+    if (!reparsed.structureKnown || reparsed.single.structuralSize != expectedSize ||
+        reparsed.single.validationState != expectedState || reparsed.single.rawName != expectedName) {
         removeQuietly(temporary);
         return result(ExportOutcome::VerificationFailed, target,
-                      "the written file does not parse as the same preset - nothing was kept");
+                      "the written file does not parse as the intended preset - nothing was kept");
     }
 
     switch (renameNoReplace(temporary, target)) {
@@ -101,6 +97,53 @@ ExportResult exportKa1(const Preset& preset, const fs::path& target) {
     }
     removeQuietly(temporary);
     return result(ExportOutcome::WriteFailed, target, "the output file could not be given its final name");
+}
+
+std::optional<ExportResult> refuseUnexportable(const Preset& preset, const fs::path& target) {
+    if (preset.sourceState != SourceState::Present) {
+        return result(ExportOutcome::NotExportable, target,
+                      "the preset's source is missing or has changed since the project was saved - only its "
+                      "reference is known");
+    }
+    if (!preset.usable()) {
+        return result(
+            ExportOutcome::NotExportable, target,
+            "the preset's structure is unknown or damaged, so its exact bytes cannot be reproduced");
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+ExportResult exportKa1(const Preset& preset, const fs::path& target) {
+    if (auto refusal = refuseUnexportable(preset, target)) {
+        return *refusal;
+    }
+    return writeVerified(preset.single.rawPayload, target, preset.single.structuralSize,
+                         preset.single.validationState, preset.single.rawName);
+}
+
+ExportResult exportRenamedKa1(const Preset& preset, std::string_view newName, const fs::path& target) {
+    if (auto refusal = refuseUnexportable(preset, target)) {
+        return *refusal;
+    }
+    std::string error;
+    const auto raw = ka1::encodeName(newName, &error);
+    if (!raw) {
+        return result(ExportOutcome::InvalidName, target, error);
+    }
+    const ka1::RenameResult renamed = ka1::rename(preset.single.rawPayload, *raw);
+    switch (renamed.outcome) {
+    case ka1::RenameOutcome::Renamed:
+        break;
+    case ka1::RenameOutcome::InvalidName:
+        return result(ExportOutcome::InvalidName, target, renamed.message);
+    case ka1::RenameOutcome::NotRenamable:
+        return result(ExportOutcome::NotExportable, target, renamed.message);
+    case ka1::RenameOutcome::VerificationFailed:
+        return result(ExportOutcome::VerificationFailed, target, renamed.message);
+    }
+    return writeVerified(renamed.payload, target, preset.single.structuralSize, ValidationState::Valid, *raw);
 }
 
 std::string sanitizeFileName(std::string_view name) {
