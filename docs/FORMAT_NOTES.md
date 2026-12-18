@@ -463,10 +463,13 @@ parses banks and singles found inside, compares every file with what mtools
 extracts and the free space with `mdir`, rebuilds every editable image and
 compares names, attributes, times, entry bytes 12-19 and contents with the
 original (and runs `fsck.fat` on the rebuild), saves each as a new file, and
-checks that no source image changed. **Install mtools and dosfstools on the
-machine that runs it**: without them the independent checks skip, and a
-mutation that reads the wrong cluster is then caught by nothing else. Until
-it has run on the corpus, both reading and writing stay `Experimental`.
+checks that no file anywhere under the corpus root changed (path, size and
+SHA-256). No writer is pointed at a corpus path and tools only see copies.
+**Install mtools and dosfstools on the machine that runs it, and set
+`K5000_REQUIRE_FAT_TOOLS=1`**: then a missing tool fails the run instead of
+skipping the independent checks, which are the only ones that catch some
+reader defects (a misread cluster in a non-bank file, a miscounted FAT).
+Until it has run on the corpus, both reading and writing stay `Experimental`.
 
 Cross-check: a unit test builds an image with **mtools** (`mformat`, `mcopy`,
 `mdel`, `mmd`) - including a file fragmented by a deletion and a
