@@ -1,8 +1,8 @@
 // Golden tests of the FAT12 disk-image reader and builder (stages E3a, E3b)
 // against the private reference corpus.
 //
-// Until now the reader and the builder had met only synthetic images and
-// images made by mtools / mkfs.fat in the unit tests. The corpus holds real
+// The unit tests use synthetic images and images made by mtools / mkfs.fat.
+// The corpus holds real
 // floppy images from K5000 users (FORMAT_NOTES.md: 15 files, all 1,474,560
 // bytes). These tests read every one of them, check the contents against the
 // K5000 parsers and against independent FAT implementations (mtools,
@@ -500,6 +500,16 @@ TEST_CASE("image corpus: every editable image rebuilds without losing anything",
             CHECK(ours.status == original.status);
             CHECK(ours.text == original.text);
             ++(original.status == 0 ? fsckClean : fsckInherited);
+            // The one inherited defect known is the boot sector's copy of the
+            // label. With that set right, nothing may be left to complain about.
+            std::vector<std::uint8_t> labelled = rebuilt;
+            const std::string noName = "NO NAME    ";
+            std::copy(noName.begin(), noName.end(), labelled.begin() + 0x2B);
+            if (start.edit.model.volumeLabel) {
+                std::copy(start.edit.model.volumeLabel->begin(), start.edit.model.volumeLabel->end(),
+                          labelled.begin() + 0x2B);
+            }
+            CHECK(fsckVerdict(labelled, dir.path()).status == 0);
         }
         if (mtools) {
             std::size_t skipped = 0;
