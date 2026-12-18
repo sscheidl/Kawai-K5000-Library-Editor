@@ -6,15 +6,22 @@
 
 #include "k5000/ka1/Parser.h"
 #include "k5000/kaa/Bank.h"
+#include "k5000/kaa/Writer.h"
+#include "k5000/kc1/Multi.h"
+#include "k5000/library/BankExport.h"
 #include "k5000/library/DiskImage.h"
 #include "k5000/library/Exporter.h"
 #include "k5000/library/Importer.h"
 #include "k5000/sysex/Frames.h"
 
+#include "k5000/core/CommandStack.h"
+
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -349,6 +356,198 @@ int commandSysex(const std::filesystem::path& path) {
     return split.reports.empty() && !split.endsInsideFrame ? 0 : 1;
 }
 
+std::optional<std::vector<std::uint8_t>> readSmallFile(const std::filesystem::path& path) {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec) ||
+        std::filesystem::file_size(path, ec) > 8u * 1024u * 1024u) {
+        std::cerr << path.string() << ": not a file, or larger than 8 MiB\n";
+        return std::nullopt;
+    }
+    bool ok = false;
+    auto bytes = readFile(path, ok);
+    if (!ok) {
+        std::cerr << "cannot read " << path.string() << '\n';
+        return std::nullopt;
+    }
+    return bytes;
+}
+
+int commandKca(const std::filesystem::path& path, const std::optional<std::filesystem::path>& outDir) {
+    const auto bytes = readSmallFile(path);
+    if (!bytes) {
+        return 1;
+    }
+    std::vector<std::vector<std::uint8_t>> records;
+    std::vector<k5000::kc1::Multi> multis;
+    if (bytes->size() == k5000::kc1::kBankSize) {
+        const auto bank = k5000::kc1::parseMultiBank(*bytes);
+        multis = bank.multis;
+    } else {
+        multis.push_back(k5000::kc1::parseMulti(*bytes));
+    }
+    std::cout << path.filename().string() << ": " << multis.size()
+              << " Multi(s) (Multi reading: " << k5000::toString(k5000::kc1::support().parsing) << ")\n";
+    int problems = 0;
+    for (std::size_t i = 0; i < multis.size(); ++i) {
+        const auto& m = multis[i];
+        std::cout << "  " << std::setw(2) << i + 1 << "  " << std::left << std::setw(8) << m.trimmedName()
+                  << std::right << "  " << k5000::toString(m.validationState) << "  sections:";
+        for (const auto& section : m.sections) {
+            std::cout << ' ' << section.instrument.label() << (section.active ? "" : "(muted)");
+        }
+        std::cout << '\n';
+        problems += m.validationState == k5000::ValidationState::Valid ? 0 : 1;
+    }
+    if (!outDir) {
+        return problems == 0 ? 0 : 1;
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_directory(*outDir, ec)) {
+        std::cerr << "the output directory does not exist\n";
+        return 1;
+    }
+    int written = 0;
+    for (std::size_t i = 0; i < multis.size(); ++i) {
+        if (multis[i].rawPayload.size() != k5000::kc1::kMultiSize) {
+            continue;
+        }
+        char prefix[8];
+        std::snprintf(prefix, sizeof(prefix), "M%02zu_", i + 1);
+        const auto target = *outDir / (prefix + sanitize(multis[i].trimmedName()) + ".KC1");
+        // A byte-exact slice of the bank: nothing is recomputed.
+        const auto result = k5000::library::writeNewFileExactly(multis[i].rawPayload, target);
+        if (result.ok()) {
+            ++written;
+        } else {
+            std::cerr << "  " << target.filename().string() << ": " << result.message << '\n';
+        }
+    }
+    std::cout << written << " KC1 file(s) written\n";
+    return written == static_cast<int>(multis.size()) ? 0 : 1;
+}
+
+int commandSyxExtract(const std::filesystem::path& path, const std::filesystem::path& outDir) {
+    const auto imported = k5000::library::importPaths({path});
+    std::error_code ec;
+    if (!std::filesystem::is_directory(outDir, ec)) {
+        std::cerr << "the output directory does not exist\n";
+        return 1;
+    }
+    for (const auto& report : imported.files) {
+        std::cout << report.path.filename().string() << ": " << report.message << '\n';
+    }
+    std::vector<k5000::library::ExportItem> items;
+    for (const auto& preset : imported.presets) {
+        if (preset.usable()) {
+            items.push_back(
+                {std::make_shared<const k5000::library::Preset>(preset),
+                 preset.sourceSlotLabel() + "_" + sanitize(preset.single.trimmedName()) + ".KA1"});
+        }
+    }
+    int failed = 0;
+    for (const auto& result : k5000::library::exportBatch(items, outDir)) {
+        if (!result.ok()) {
+            ++failed;
+            std::cerr << "  " << result.target.filename().string() << ": " << result.message << '\n';
+        }
+    }
+    std::cout << items.size() - static_cast<std::size_t>(failed) << " KA1 file(s) written\n";
+    return failed == 0 && !imported.presets.empty() ? 0 : 1;
+}
+
+int commandKaaBuild(const std::vector<std::string>& args) {
+    // args: --experimental <new.KAA> <in.KA1>...   (slot 1, 2, ... in order)
+    if (args.size() < 3 || args[0] != "--experimental") {
+        std::cerr << "kaa-build writes a bank, which is Experimental (decision Q4).\n"
+                     "Run it as: k5000cli kaa-build --experimental <new.KAA> <in.KA1>...\n";
+        return 2;
+    }
+    k5000::library::Workspace workspace;
+    k5000::CommandStack stack;
+    int slot = 0;
+    for (std::size_t i = 2; i < args.size(); ++i) {
+        const auto imported = k5000::library::importPaths({std::filesystem::path(args[i])});
+        if (imported.presets.size() != 1 || imported.presets.front().sourceSlot) {
+            std::cerr << args[i] << ": not a single KA1 patch\n";
+            return 1;
+        }
+        const auto preset = std::make_shared<const k5000::library::Preset>(imported.presets.front());
+        if (slot >= k5000::library::kSlotsPerBank ||
+            !workspace.apply(workspace.planPlace({preset}, {k5000::library::BankId::A, slot}), stack)) {
+            std::cerr << "more than 128 patches\n";
+            return 1;
+        }
+        ++slot;
+    }
+    const auto saved = k5000::library::saveBankAsKaa(workspace, k5000::library::BankId::A, args[1]);
+    if (!saved.ok()) {
+        std::cerr << "not written: " << saved.message << '\n';
+        return 1;
+    }
+    std::cout << "wrote " << args[1] << " (" << saved.message
+              << "; KAA writing: " << k5000::toString(k5000::kaa::support().writing) << ")\n";
+    return 0;
+}
+
+int commandToSyx(const std::vector<std::string>& args) {
+    // args: --experimental <in.KA1|in.KAA> <new.SYX> <bank A|D|E|F> [slot 1..128] [channel 1..16]
+    if (args.size() < 4 || args[0] != "--experimental") {
+        std::cerr << "to-syx writes SysEx, which is Experimental (decision Q4).\n"
+                     "Run it as: k5000cli to-syx --experimental <in.KA1|in.KAA> <new.SYX> <A|D|E|F> [slot] "
+                     "[channel]\n";
+        return 2;
+    }
+    const auto bank = args[3].size() == 1 ? k5000::library::bankFromLetter(args[3][0]) : std::nullopt;
+    if (!bank) {
+        std::cerr << "the bank must be A, D, E or F\n";
+        return 2;
+    }
+    const auto number = [](const std::string& text, int low, int high) -> std::optional<int> {
+        try {
+            const int value = std::stoi(text);
+            return value >= low && value <= high ? std::optional<int>(value) : std::nullopt;
+        } catch (...) {
+            return std::nullopt;
+        }
+    };
+    const auto slot = args.size() > 4 ? number(args[4], 1, 128) : std::optional<int>(1);
+    const auto channel = args.size() > 5 ? number(args[5], 1, 16) : std::optional<int>(1);
+    if (!slot || !channel) {
+        std::cerr << "the slot must be 1 to 128 and the channel 1 to 16\n";
+        return 2;
+    }
+    const auto imported = k5000::library::importPaths({std::filesystem::path(args[1])});
+    if (imported.presets.empty()) {
+        std::cerr << args[1] << ": no preset could be read\n";
+        return 1;
+    }
+    k5000::library::ExportResult written;
+    if (imported.presets.size() == 1 && !imported.presets.front().sourceSlot) {
+        written = k5000::library::exportSyxSingle(imported.presets.front(), *bank, *slot - 1,
+                                                  static_cast<std::uint8_t>(*channel - 1), args[2]);
+    } else {
+        // A bank: every slot keeps its number.
+        k5000::library::Workspace workspace;
+        k5000::CommandStack stack;
+        for (const auto& preset : imported.presets) {
+            if (!preset.sourceSlot) {
+                continue;
+            }
+            const auto shared = std::make_shared<const k5000::library::Preset>(preset);
+            (void)workspace.apply(workspace.planPlace({shared}, {*bank, *preset.sourceSlot}), stack);
+        }
+        written =
+            k5000::library::saveBankAsSyx(workspace, *bank, static_cast<std::uint8_t>(*channel - 1), args[2]);
+    }
+    if (!written.ok()) {
+        std::cerr << "not written: " << written.message << '\n';
+        return 1;
+    }
+    std::cout << "wrote " << args[2] << " (" << written.message
+              << "; SysEx writing: " << k5000::toString(k5000::sysex::support().writing) << ")\n";
+    return 0;
+}
+
 int usage() {
     std::cerr << "k5000cli - K5000 Librarian diagnostic tool\n\n"
                  "  k5000cli formats\n"
@@ -358,7 +557,11 @@ int usage() {
                  "  k5000cli img-extract <file.IMG> <output-directory>\n"
                  "  k5000cli img-create --experimental <new.IMG> <file>...\n"
                  "  k5000cli ka1-rename --experimental <in.KA1> <new.KA1> <name>\n"
-                 "  k5000cli syx <file.SYX>\n\n"
+                 "  k5000cli syx <file.SYX>\n"
+                 "  k5000cli syx-extract <file.SYX> <output-directory>\n"
+                 "  k5000cli kca <file.KCA|file.KC1> [output-directory]\n"
+                 "  k5000cli kaa-build --experimental <new.KAA> <in.KA1>...\n"
+                 "  k5000cli to-syx --experimental <in.KA1|in.KAA> <new.SYX> <A|D|E|F> [slot] [channel]\n\n"
                  "Input files are never modified. Extraction never overwrites.\n";
     return 2;
 }
@@ -380,6 +583,19 @@ int main(int argc, char** argv) {
     }
     if (args[0] == "img-create") {
         return commandImageCreate(std::vector<std::string>(args.begin() + 1, args.end()));
+    }
+    if (args[0] == "syx-extract" && args.size() == 3) {
+        return commandSyxExtract(std::filesystem::path(args[1]), std::filesystem::path(args[2]));
+    }
+    if (args[0] == "kca" && (args.size() == 2 || args.size() == 3)) {
+        return commandKca(std::filesystem::path(args[1]),
+                          args.size() == 3 ? std::optional<std::filesystem::path>(args[2]) : std::nullopt);
+    }
+    if (args[0] == "kaa-build") {
+        return commandKaaBuild(std::vector<std::string>(args.begin() + 1, args.end()));
+    }
+    if (args[0] == "to-syx") {
+        return commandToSyx(std::vector<std::string>(args.begin() + 1, args.end()));
     }
     if (args[0] == "syx" && args.size() == 2) {
         return commandSysex(std::filesystem::path(args[1]));

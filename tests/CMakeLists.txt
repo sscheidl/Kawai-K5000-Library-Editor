@@ -8,6 +8,13 @@ k5000_provide_catch2(K5000_CATCH2_AVAILABLE)
 if(NOT K5000_CATCH2_AVAILABLE)
     message(STATUS "Tests: skipped (Catch2 unavailable)")
     return()
+    foreach(command kaa-build to-syx)
+        add_test(NAME cli_${command}_requires_experimental
+                 COMMAND k5000cli ${command} "${CMAKE_CURRENT_BINARY_DIR}/never.out" "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt" A)
+        set_tests_properties(cli_${command}_requires_experimental PROPERTIES
+            PASS_REGULAR_EXPRESSION "--experimental"
+            FAIL_REGULAR_EXPRESSION "wrote ")
+    endforeach()
 endif()
 
 include(Catch)
