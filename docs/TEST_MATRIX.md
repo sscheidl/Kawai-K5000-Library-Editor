@@ -10,23 +10,23 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | --- | --- | --- | --- | --- | --- |
 | KA1 import | yes | yes | yes | — | Read-only. Most common-data bytes remain unidentified. Library import path run over the whole corpus (2026-12-17); the GUI on top of it only on synthetic fixtures |
 | KA1 export | partial | yes | yes | — | All 5007 usable corpus presets exported, read back byte-identical and re-imported with the same hashes and states. Byte-exact copy of an imported payload to a new file, read back and reparsed. **Not a serializer**; renaming is the separate row below |
-| KA1 rename (E2b) | yes, `Experimental` | yes | prepared, not yet run | — | Name-only writer: name and checksum change, nothing else. Unit-tested on synthetic patches (every printable character in every position, random unidentified bytes, every refusal); five corpus tests written, run here only on a synthetic corpus. Unknown whether the K5000 expects any other byte to change with the name |
-| KAA import | yes | yes | yes | — | Base = smallest non-zero pointer, validated by checksum on 4072 patches; gap contents unknown |
-| KAA export (E2c) | yes, `Experimental` | yes | prepared, not yet run | — | Bank builder: slot order, kit pointers by source, zero fill, verified by the reader. Corpus test rebuilds every clean bank and compares kit-pointer placement; run here only on a synthetic corpus. Re-based layout untested on a K5000 |
+| KA1 rename (E2b) | yes, `Experimental` | yes | yes (2026-12-18) | — | Name-only writer: name and checksum change, nothing else. Unit-tested on synthetic patches (every printable character in every position, random unidentified bytes, every refusal); all 6301 `Valid` corpus presets renamed and re-imported, 0 failures. Unknown whether the K5000 expects any other byte to change with the name |
+| KAA import | yes | yes | yes | — | Base = smallest non-zero pointer, validated by checksum on 4072 patches; gap contents unknown. In 4 slots of one bank the kits do not follow the header: cut wrongly, shown as `ChecksumMismatch` |
+| KAA export (E2c) | yes, `Experimental` | yes | partial: rebuild passes, pointer rule **fails** on 6 of 6360 sources | — | Bank builder: slot order, kit pointers by source, zero fill, verified by the reader. All 62 clean corpus banks rebuilt with every kit pointer placed as in the original; 14 banks hold damaged patches and are refused. Re-based layout untested on a K5000 |
 | KAA → KA1 mass export | yes | yes | yes | — | Byte-exact extraction; 2210 payloads reproduce a standalone KA1 exactly. GUI batch export uses the same exporter |
-| KAA → SYX mass export | yes, `Experimental` | yes | prepared | — | `to-syx` / Save Bank as SysEx: one bank dump, framing only. Layout matches three third-party captures |
-| KA1/SYX mass import | yes | yes | prepared for SYX | — | KA1, KAA and SYX (one-Single and bank dumps): files, folders (recursive), per-file report, cancel. KA1/KAA: one report per corpus file, re-import adds nothing. SYX import not yet run on the 42 corpus files |
+| KAA → SYX mass export | yes, `Experimental` | yes | partial | — | `to-syx` / Save Bank as SysEx: one bank dump, framing only. Layout matches three third-party captures and 20 of 34 corpus dumps |
+| KA1/SYX mass import | yes | yes | yes | — | KA1, KAA and SYX (one-Single and bank dumps): files, folders (recursive), per-file report, cancel. KA1/KAA: one report per corpus file, re-import adds nothing. The 42 corpus SYX files add 1365 Singles, 1362 of them usable (6369 of 6395 presets in all, every one exported and re-read byte-identical); 8 of them hold only Multis. 307 Singles in irregular dumps are not read |
 | Bank A editing | yes | yes | n/a | n/a | Place, move, copy, swap, clear, compact, sort; persisted in projects; written as KAA/SYX only behind the experimental switch |
 | Bank D editing | yes | yes | n/a | n/a | Same code path as Bank A |
 | Bank E / F editing (ME-1) | yes | yes | n/a | — | Same code path; shown only when the user marks an ME-1 installed. ME-1 cannot be detected without MIDI |
 | Bank capacity validation | partial | yes | — | — | Slot and byte budget shown per workspace bank; over budget warns (Q3). Writing a bank refuses more than 131072 bytes, the physical region |
 | KC1 | partial (read) | yes | — | — | Layout from three implementations, no public file; `Experimental`. No writer |
-| KCA | partial (read) | yes | prepared, not yet run | — | 64 × 103 bytes; checksum checked and reported. 13 corpus files are the first real test |
+| KCA | partial (read) | yes | yes (2026-12-18) | — | 64 × 103 bytes; all 13 corpus files have that size and all 832 checksums hold. Field meanings beyond the instrument number still from code only |
 | KCA mass export | yes, `Experimental` | yes | — | — | `k5000cli kca-extract --experimental <file> <dir>`: byte-exact KC1 slices |
 | Multi reference management | partial | yes | n/a | — | Multis page resolves every section against the workspace; changes to referenced slots are announced. Not enforced, not persisted |
-| Single SysEx | yes, `Experimental` | yes | prepared | — | Decode, encode, re-encode byte for byte (corpus test). Matches three third-party captures |
-| Bank SysEx | yes, `Experimental` | yes | prepared | — | Tone map + KA1 images in slot order. Bank B (K5000W ROM) not read |
-| Multi SysEx | partial, `Experimental` | yes | prepared | — | One and bank Multi dumps, from code only (no capture) |
+| Single SysEx | yes, `Experimental` | yes | — | — | Decode, encode, re-encode byte for byte on synthetic data. The corpus has no one-Single dump |
+| Bank SysEx | yes, `Experimental` | yes | **fails**: 14 of 34 dumps deviate | — | Tone map + KA1 images in slot order. 14 of 14 dumps with only `Valid` patches re-encode byte for byte; 13 dumps hold surplus wave kits and 1 a surplus patch, read only up to there. Bank B (K5000W ROM) not read |
+| Multi SysEx | partial, `Experimental` | yes | yes, reading bank dumps | — | 8 corpus bank dumps have the documented size, 512 of 512 checksums hold. One-Multi dump from code only |
 | SysEx device protocol (E4) | yes, fake transport only | yes | n/a | — | Requests, bank dumps in pieces, stale/late/foreign replies, cancel, port errors, write replies, identity - all against a simulated K5000. No real port adapter |
 | Windows Explorer drag-in | partial | yes | n/a | n/a | Files and folders onto the Library (and onto a bank, which imports to the Library). Tested with synthetic drop events, not with Explorer itself |
 | Internal drag-and-drop | yes | yes | n/a | n/a | Library → slot, slot → slot, across banks; Ctrl copies. Tested through the drop handler and synthetic drop events, not a real mouse drag |
@@ -35,12 +35,12 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | Mouse-wheel behaviour | yes | yes | n/a | n/a | Ctrl+Wheel changes card density only |
 | Mouse Back/Forward | — | — | n/a | n/a | — |
 | Undo/Redo | yes | yes | n/a | n/a | One history for workspace changes and Library removal; same path for menu, keys and drops. Saved point tracked for the unsaved-changes marker |
-| FAT12 reading | yes | yes | — | n/a | Synthetic images plus an mtools cross-check (Linux CI). Not yet run on the 15 corpus images: `Experimental` |
-| FAT12 writing | yes | yes | — | — | `Experimental`, off by default. Every built image is re-read by this reader; tests also run `fsck.fat` and read back through mtools (Linux CI). No corpus or Gotek test |
-| IMG opening | yes | yes | — | n/a | Read-only; wrong size or non-standard BPB refused with a reason |
+| FAT12 reading | yes | yes | yes (2026-12-18) | n/a | 15 corpus images, 1061 files identical to mtools; synthetic images in Linux CI. Still `Experimental` until the owner raises it |
+| FAT12 writing | yes | yes | yes (2026-12-18) | — | `Experimental`, off by default. Every built image is re-read by this reader; tests also run `fsck.fat` and read back through mtools (Linux CI). 6 of 15 corpus images are editable; all 6 rebuild without loss and get the same `fsck.fat` verdict as the original. No Gotek test |
+| IMG opening | yes | yes | yes | n/a | Read-only; wrong size or non-standard BPB refused with a reason |
 | IMG creation | yes | yes | — | — | Fresh boot sector like mkfs.fat; deterministic output |
-| IMG modification | yes | yes | — | — | Rebuild from a model, saved only as a new file; clean flat images only. Round trip open → edit → save → reopen → extract tested byte for byte |
-| IMG Extract All | yes | yes | — | n/a | Byte-exact, new files only, read back before naming; inconsistent chains not extracted |
+| IMG modification | yes | yes | partial | — | Rebuild from a model, saved only as a new file; clean flat images only. Round trip open → edit → save → reopen → extract tested byte for byte |
+| IMG Extract All | yes | yes | yes | n/a | Byte-exact, new files only, read back before naming; inconsistent chains not extracted |
 | IMG Deep Extract | yes | yes | — | n/a | Extracts to a folder, then imports the K5000 files from there |
 | IMG from workspace | yes, `Experimental` | yes | — | — | One KAA per non-empty bank, built by the bank builder, in a new unsaved image |
 | Workspace persistence | partial | yes | yes | n/a | A project over all 5030 corpus presets with both banks filled reopens with every entry present. Library list and Bank A/D saved as references with SHA-256; missing/changed sources reopen as placeholders. Multi and disk-image state do not exist yet |
@@ -60,6 +60,19 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 The skipped golden tests are listed by name at the end of every `ctest`
 run. A green public run says nothing about the corpus.
+
+**Last corpus run: 2026-12-18**, on the corpus machine.
+
+| Environment | Passed | Failed | Skipped |
+| --- | --- | --- | --- |
+| Windows 11, MSVC 19.44, Release | 30 | 2 | 1 (needs mtools / `fsck.fat`) |
+| Ubuntu 24.04 (WSL 2), GCC 13.3, Release, `K5000_REQUIRE_FAT_TOOLS=1` | 31 | 2 | 0 |
+
+The same two tests fail on both: *ADD-kit pointers belong to their source* and
+*K5000 dumps decode and re-encode byte for byte*. Both found real files that
+break a documented rule ([`FORMAT_NOTES.md`](FORMAT_NOTES.md)); they were not
+relaxed. An AddressSanitizer/UBSan build of all 33 reports nothing in this
+project's code.
 
 ## Reference corpus
 

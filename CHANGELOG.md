@@ -6,6 +6,25 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Tested — corpus run 2026-12-18
+
+All 33 golden tests ran against the private corpus, 17 of them for the first
+time, on Windows (MSVC) and Linux (GCC, mtools and `fsck.fat` required): 31 pass,
+2 fail. No verification level was changed.
+
+- **Confirmed:** KA1 rename on 6301 presets; the bank builder on all 62 clean
+  banks; KCA size and checksum (832 of 832); Multi bank dumps (8 of 8); FAT12
+  reading of 1061 files against mtools; lossless rebuild of 6 images; 19 of 21
+  overlong KA1 files are text-mode copies.
+- **Contradicted (tests left red):** 14 of 34 Single bank dumps do not follow
+  the documented layout (13 hold surplus wave kits, 1 a surplus patch), and in 4
+  slots of one bank the wave kits do not follow the patch header.
+- **Changed in the tests:** a rebuilt image must get the same `fsck.fat` verdict
+  as its original, not a clean one: the 6 editable corpus images carry a
+  boot-sector label defect that the rebuild keeps by design. One comparison of
+  whole images now uses hashes, because printing them with `-s` hits an
+  out-of-bounds read in Catch2 3.7.1.
+
 ### Added — stages E2c-E5: banks E/F, KAA and SysEx writing, Multis, the dump protocol
 
 All new writers are `Experimental` and sit behind per-session switches

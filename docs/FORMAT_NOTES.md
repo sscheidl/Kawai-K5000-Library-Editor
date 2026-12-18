@@ -57,12 +57,12 @@ behind it.
 | KA1 (single) | required | `GoldenTested` | `GoldenTested` | `Experimental` (name only) | `Unsupported` |
 | KAA (single bank) | required | `GoldenTested` | `GoldenTested` | `Experimental` (bank builder) | `Unsupported` |
 | KAA → KA1 extraction | required | `GoldenTested` | n/a | n/a | byte-exact copy, reported under parsing |
-| Single SysEx (one and bank dump) | required | `Observed` (third-party captures) | `Experimental` | `Experimental` | `Experimental` (KA1/KAA ↔ SysEx, framing only) |
-| KC1 / KCA (multi) | required | `Hypothesis` | `Experimental` | `Unsupported` (KC1 = byte-exact slice of a KCA) | `Unsupported` |
-| Multi SysEx | only if verifiable | `Hypothesis` | `Experimental` | `Experimental` (wraps KC1/KCA bytes) | n/a |
+| Single SysEx (one and bank dump) | required | `Observed`; the documented bank layout holds for 20 of 34 corpus dumps | `Experimental` | `Experimental` | `Experimental` (KA1/KAA ↔ SysEx, framing only) |
+| KC1 / KCA (multi) | required | size and checksum `GoldenTested`, fields `Hypothesis` | `Experimental` | `Unsupported` (KC1 = byte-exact slice of a KCA) | `Unsupported` |
+| Multi SysEx | only if verifiable | bank dump `GoldenTested`, one-Multi dump `Hypothesis` | `Experimental` | `Experimental` (wraps KC1/KCA bytes) | n/a |
 | K5000 dump protocol | E4 codecs + fake transport | `Hypothesis` / `Observed` | `Experimental` | `Experimental` | n/a — no real MIDI port |
-| KRA (arpeggio) | pass-through only | `Observed` (3 public files, 1824 bytes) | `Unsupported` | `Unsupported` | n/a |
-| FAT12 / 1.44 MB IMG | required | `Observed` | `Experimental` | `Experimental` | n/a |
+| KRA (arpeggio) | pass-through only | `Observed` (3 public and 5 corpus files, all 1824 bytes) | `Unsupported` | `Unsupported` | n/a |
+| FAT12 / 1.44 MB IMG | required | `GoldenTested` (15 corpus images) | `Experimental` | `Experimental` | n/a |
 | Bank capacity model | required | `VerifiedAgainstCorpus` | `Unsupported` | n/a | n/a |
 
 No write path is `GoldenTested`, so none is on by default: each writer sits
@@ -106,9 +106,9 @@ anonymous fixture ids — no payloads, no original filenames.
 | --- | --- | --- |
 | `.KA1` | 963 | 254 – 5434 bytes |
 | `.KAA` | 76 | all exactly 134 660 bytes |
-| `.SYX` | 42 | mixed |
-| `.KCA` | 13 | — |
-| `.KRA` | 5 | — |
+| `.SYX` | 42 | 34 Single bank dumps of 29 598 – 130 420 bytes, 8 Multi bank dumps of 6600 bytes |
+| `.KCA` | 13 | all exactly 6592 bytes |
+| `.KRA` | 5 | all exactly 1824 bytes |
 | `.IMG` | 15 | all exactly 1 474 560 bytes |
 
 ---
@@ -260,7 +260,16 @@ in [`REFERENCE_MANIFEST.csv`](../testdata/REFERENCE_MANIFEST.csv).
 The ambiguous file deserves note: its length implies three additive sources
 while its descriptors imply two, and its **patch checksum is correct**. It is
 self-consistent and still wrong, which is exactly the case that a "looks fine,
-ship it" reader would mis-extract. The parser refuses to choose.
+ship it" reader would mis-extract. The parser refuses to choose. The corpus run
+of 2026-12-18 adds context: the file is exactly one 806-byte kit longer than its
+descriptors say, the same surplus found in 13 corpus bank dumps (see
+[Single SysEx](#single-sysex)).
+
+**Text-mode copies - `GoldenTested`, reported only.** 21 files are longer than
+their structure. For 19 of them, removing every `0D` that precedes a `0A` gives
+exactly the structural length and a `Valid` patch, so they were damaged by a
+text-mode transfer. Of the other two, one is the ambiguous file above and one
+has an out-of-range wave number. Nothing is repaired.
 
 ## Name-only writer (stage E2b) — `Experimental`, off by default
 
@@ -295,6 +304,17 @@ build/corpus/bin/k5000_golden_tests "[rename]" -s
 
 Not known from evidence: whether any other byte is meant to change with the
 name, and how the K5000 displays characters its panel does not offer.
+
+**Corpus run 2026-12-18.** 6301 `Valid` presets (loose files, bank slots and
+SysEx Singles) were renamed, written as new files and imported back as `Valid`,
+with 0 failures. Renaming to the stored name gives identical bytes, and renaming
+back restores the original, for 6034 of them; the other 267 have a name the
+writer does not produce (`0x7F`, blank or non-printable). All 94 presets that
+are not `Valid` are refused. The corpus itself holds 14 groups of presets that
+differ only in name and checksum (40 names, 66 pairs), and the checksum
+difference matches the rule in all 66. All 6395 stored names are 7-bit text;
+`0x7F` occurs 438 times, `-` is the most common character outside letters,
+digits and space (4580).
 
 ## Validation states
 
@@ -400,6 +420,23 @@ Sizing from the pointer count instead of the descriptors produces measurably
 worse results: extraction reproduces 2210 standalone KA1 files byte-for-byte
 when sized structurally, and only 2195 when sized from the pointer table.
 
+### Kits that do not follow their patch header
+
+**`Observed`, 4 slots in one of the 76 banks** (corpus run 2026-12-18). In these
+slots the patch pointer names a complete header (common block and sources, with
+a correct patch checksum), but the ADD wave kits do not follow it. Directly
+behind it lies a *second*, different header with the same source count and a
+correct checksum, and then the kits. The stored kit pointers are exactly one
+header length (`82 + 86 * S`) further on than the structural rule expects, and
+only there do the kit checksums hold.
+
+So "the kits follow the header" holds for 4068 of 4072 slots, not for all. The
+reader still cuts these 4 slots structurally and so returns wrong kit bytes for
+them. It does not hide this: all 4 read as `ChecksumMismatch`. Such a preset can
+still be placed and exported, as any `ChecksumMismatch` preset can. Whether the
+reader should follow the kit pointers when the structural kit fails its
+checksum and the pointed-at kit passes is undecided.
+
 ## Extraction algorithm
 
 ```
@@ -451,7 +488,7 @@ patches; it never edits a bank in place.
 | Rule | Evidence |
 | --- | --- |
 | Patches packed back to back from the base, in slot order, no gaps | the order of a Single bank SysEx dump, `Observed` on three captures (KK). Real KAA files are *not* always in slot order (`SFXLib.KAA`, a public bank) - whether the instrument cares is unknown |
-| ADD-kit pointer `1+i` set exactly for additive source `i`, pointing at that source's kit | `Observed` on one public bank, 38 of 38 slots. **The corpus test checks every live slot of the 76 corpus banks** |
+| ADD-kit pointer `1+i` set exactly for additive source `i`, pointing at that source's kit | `VerifiedAgainstCorpus` with one exception: 6354 of 6360 additive sources agree; the other 6 lie in 4 slots of one bank (see [above](#kits-that-do-not-follow-their-patch-header)). 1 of 4992 PCM sources has a (stale) pointer set |
 | Unused slot: all seven pointers zero | `Observed` (JG's writer; corpus) |
 | End-of-data pointer = base + bytes used | `GoldenTested` reading rule |
 | Data region after the end filled with zeros | **this writer's choice**; real banks hold leftover data there |
@@ -466,6 +503,12 @@ and copied stale pointers of unused slots - both avoided here.
 Corpus run: `tests/golden/test_formats_corpus.cpp` rebuilds every clean corpus
 bank from its own patches and base, verifies it, and checks that each kit
 pointer lands at the same distance from its patch as in the original.
+**Result 2026-12-18:** 62 of 76 banks are clean; all 62 were rebuilt and
+verified, with 0 kit pointers placed differently and 11 banks identical to the
+original up to the end of their data. The other 14 hold at least one patch with
+a wrong checksum, which the builder refuses. The test that checks the pointer
+rule on *every* slot fails on the 6 sources above and stays red until the owner
+decides how such slots are read.
 
 ## Preservation
 
@@ -486,7 +529,32 @@ independent edits sharing a name, not extraction errors.
 dumps exactly (KK test data: bank A 98 patches, D 40, E 51). That check was made
 by the research pass on 2026-12-18 with a throw-away script; the captures are
 third-party data and are not committed, so nothing in this repository re-runs
-it. Not yet checked against the 42 corpus `.SYX` files.
+it.
+
+**Corpus run 2026-12-18: the layout holds for 20 of 34 bank dumps, not for all.**
+All 42 corpus `.SYX` files come from one compilation of unverified origin. Each
+is one whole message, 34 Single bank dumps (all bank A) and 8 Multi bank dumps;
+there is no one-Single dump, and no bank D, E or F dump.
+
+| Group | Dumps | Finding |
+| --- | --- | --- |
+| Follows the layout | 20 | 14 of them hold only `Valid` patches, and all 14 re-encode byte for byte |
+| Surplus wave kits | 13 | one to four whole 806-byte blocks more than the descriptors call for, after one or more patches |
+| Surplus patch | 1 | 85 patches for 84 tone-map bits |
+
+The surplus is not random damage. Allowing whole surplus blocks,
+`tools/research/syx_bank_probe.py` walks all 34 dumps to the exact last byte, with the number of
+patches the tone map gives (one more in the last case) and a correct patch
+checksum on every one. Most surplus blocks pass the ADD-kit checksum, while the
+regular kits of the same patch often fail theirs, which suggests leftover kits
+*in front of* the live ones. No descriptor field was found that announces them.
+Whether a K5000 or the tool that made the compilation wrote them is unknown.
+
+The decoder does not guess: it stops at the first patch it cannot read and
+reports the rest of the dump as unreadable. From the 34 dumps it reads 1365
+Singles (1330 `Valid`) of the 1672 the tone maps announce. In the dump with the
+surplus patch, every patch is read, but the slots behind the extra one may be
+off by one; the dump is reported as `Malformed`.
 
 | Message | Bytes |
 | --- | --- |
@@ -518,22 +586,31 @@ checksum code omits the common bytes and its Multi checksum lacks `& 0x7F`
 
 Corpus run: `tests/golden/test_sysex_corpus.cpp` (header survey) and
 `test_formats_corpus.cpp` (every dump decodes, follows the layout, and
-re-encodes byte for byte).
+re-encodes byte for byte). The second one fails on the 14 dumps above and stays
+red until the owner decides how they are read.
 
 # Multi SysEx
 
 **`Hypothesis`.** One Multi `F0 40 cc 20 00 0A 20 NN <103> F7` (112 bytes, no
 bank byte, NN 0..63); Multi bank `F0 40 cc 21 00 0A 20 <64 × 103> F7` (6600
-bytes, no tone map). Three implementations agree; there is no capture.
+bytes, no tone map). Three implementations agree.
+
+Corpus run 2026-12-18: the bank dump is confirmed (`GoldenTested`). All 8 corpus
+Multi bank dumps are exactly 6600 bytes, and all 512 Multis in them pass the KC1
+checksum. The corpus has no one-Multi dump, so that form stays a `Hypothesis`.
 
 # KC1 / KCA — multi
 
-**`Hypothesis`; parsing `Experimental`.** No public KC1 or KCA exists; the 13
-corpus KCA files are the first real test.
+**Parsing `Experimental`.** No public KC1 or KCA exists. Corpus run 2026-12-18:
+all 13 KCA files are exactly 6592 bytes, all 832 Multis pass the checksum, and
+no section refers outside the valid instrument range (3328 sections: A 2487,
+B 133, D 73, GM 635). That settles the record size, the checksum rule
+(`GoldenTested`) and supports the instrument number and its ranges; the other
+fields stay a `Hypothesis`.
 
 | Offset | Size | Field |
 | --- | --- | --- |
-| 0 | 1 | checksum = `(sum(bytes 1..102) + 0xA5) & 0x7F` (KT, ED; ED calls it "unclear") |
+| 0 | 1 | checksum = `(sum(bytes 1..102) + 0xA5) & 0x7F` (KT, ED; ED calls it "unclear" - the corpus confirms it: 832 of 832, and 512 of 512 in SysEx) |
 | 1..38 | 38 | effects - preserved, not interpreted |
 | 39..46 | 8 | name, ASCII |
 | 47 | 1 | volume |
@@ -585,9 +662,9 @@ images will be cross-validated with an independent FAT tool (§31).
 
 ## Reader (stage E3a) — `Experimental`
 
-`src/disk/fat12`, read-only. Implemented from the public FAT specification;
-the level is `Experimental` because it has not yet been run against the 15
-corpus images.
+`src/disk/fat12`, read-only. Implemented from the public FAT specification and
+run against the 15 corpus images on 2026-12-18 (result below). The level stays
+`Experimental` until the owner agrees to raise it.
 
 | Rule | Source / evidence |
 | --- | --- |
@@ -614,7 +691,22 @@ SHA-256). No writer is pointed at a corpus path and tools only see copies.
 `K5000_REQUIRE_FAT_TOOLS=1`**: then a missing tool fails the run instead of
 skipping the independent checks, which are the only ones that catch some
 reader defects (a misread cluster in a non-bank file, a miscounted FAT).
-Until it has run on the corpus, both reading and writing stay `Experimental`.
+
+**Result 2026-12-18** (Windows, and Linux with both tools required):
+
+- All 15 images have the standard layout: 1113 entries, 1061 extractable files,
+  25 of them fragmented. 13 images are `Valid`; 2 are `UnsupportedVariant`
+  because the reader does not accept 16 of their names as 8.3 names.
+- All 1061 files match mtools byte for byte, and so does the free space.
+- 62 banks with 3463 occupied slots were read from inside images; 1020 files are
+  identical to a loose corpus file.
+- 6 images are editable, and all 6 rebuild without loss. The other 9 are refused
+  for a documented reason: 7 for long file names, 2 for the invalid short names.
+- `fsck.fat` calls 7 of the 15 originals clean. The 6 editable ones are not among
+  them: their boot sector holds a label that the root directory lacks. The
+  rebuild keeps the boot sector verbatim, so it keeps that defect. The test
+  therefore requires the *same* `fsck.fat` verdict for rebuild and original
+  instead of a clean one. A freshly created image is clean.
 
 Cross-check: a unit test builds an image with **mtools** (`mformat`, `mcopy`,
 `mdel`, `mmd`) - including a file fragmented by a deletion and a
@@ -656,8 +748,8 @@ Currently in force:
   `Experimental` and off by default; nothing else in a patch is written.
   `tests/unit/test_verification.cpp` asserts the level.
 - **The KAA builder, the SysEx writers and the dump protocol are
-  `Experimental`.** They follow observed files and third-party captures; the
-  corpus tests have not been run and nothing has been loaded on a K5000. Each is
+  `Experimental`.** They follow observed files and third-party captures. The
+  corpus tests ran on 2026-12-18 and nothing has been loaded on a K5000. Each is
   off until enabled for the session.
 - **No Multi writer, no KRA parser.** Only byte-exact slices and SysEx framing
   of existing Multi bytes.
@@ -685,8 +777,7 @@ Currently in force:
   use PCM waves from 341 up and bank B uses 0-340, which fits. Not needed for
   V1: only the `== 512` test matters.
 - Are the KA1 files with trailing bytes text-mode copies (a `0D` inserted
-  before each `0A`)? JG's repair tool suggests so; the corpus probe in
-  `test_formats_corpus.cpp` counts how many that explains. They stay
+  before each `0A`)? **Answered 2026-12-18:** yes for 19 of 21. They stay
   `Malformed` either way - nothing is repaired.
 - ED's source control runs 2..6, and JG's size table has no one-source sizes;
   the parser accepts 1..6 as the corpus does.

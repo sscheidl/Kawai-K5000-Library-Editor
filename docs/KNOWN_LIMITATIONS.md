@@ -134,11 +134,21 @@ ambiguous ADD count, an unsupported wave kit number, or any slot of a bank whose
 base address is suspect - is shown for inspection only. A wrong stored checksum
 alone does *not* block a preset: it is preserved as found.
 
-**No SysEx.** Single SysEx is a hypothesis with no verified framing. Bank and
-Multi SysEx have not been examined. No MIDI port is ever opened.
+**SysEx bank dumps that break the documented layout are read only in part.** 14
+of the 34 corpus bank dumps do: 13 hold surplus wave kits between patches, 1
+holds one patch more than its tone map says. The decoder stops where it can no
+longer tell where a patch begins and reports the rest, so 307 of 1672 announced
+Singles are not read. In the dump with the surplus patch, slots may be off by
+one. No MIDI port is ever opened.
 
-**No Multi (KC1/KCA), no arpeggio data (KRA).** Such files are named in the
-Import Report as "not read by this version" and otherwise left alone.
+**In rare banks a preset gets the wrong wave kits.** In 4 of 4072 corpus slots,
+all in one bank, the kits do not directly follow the patch header. The reader
+takes the bytes that do. These presets show a checksum mismatch; they can still
+be placed and exported, with the wrong kits.
+
+**Multis (KC1/KCA) are read-only, arpeggio data (KRA) is not read.** KRA files
+are named in the Import Report as "not read by this version" and otherwise left
+alone.
 
 **Disk images (stages E3a, E3b).** A 1.44 MB FAT12 `.IMG` opens on the Disk
 Images page with its files, sizes, clusters, fragmentation, free space and
@@ -148,9 +158,11 @@ files - and saved **as a new file**. Limits, all deliberate:
 
 - **Writing images is `Experimental` and off by default** (decision Q4). It is
   switched on per session with *Disk → Enable Experimental Image Writing*;
-  every start begins with it off. Built images pass `fsck.fat` and read back
-  byte for byte through mtools in the tests, but **nothing has been tried on a
-  Gotek or a K5000**. Keep the original images.
+  every start begins with it off. Newly built images pass `fsck.fat` and read
+  back byte for byte through mtools in the tests, but **nothing has been tried on
+  a Gotek or a K5000**. An edited image keeps its boot sector, and with it any
+  defect there: all 6 editable corpus images have a boot-sector label that the
+  root directory lacks, before and after. Keep the original images.
 - **The opened image is never written to**, and Save Image As never replaces
   any existing file. To update a disk image, save a new one and swap it in.
 - **An image is rebuilt, not patched.** Files are packed contiguously in
@@ -202,11 +214,20 @@ Parsing for KA1 and KAA is `GoldenTested`, but the golden tests are
 extracted copy of the private corpus, and skip in public CI. A clean public
 checkout therefore proves less than a local run does.
 
-**Stage E1 was developed and tested without the corpus.** The library, the
-workspace, the exporter and the GUI are covered by synthetic fixtures only; the
-eight golden tests were skipped in every run made for it. The application has
-not yet been pointed at the real 963 KA1 / 76 KAA files, and it was built and
-run on Linux (GCC, Qt 6.10.3) - the MSVC build is exercised by CI, not by hand.
+**All 33 golden tests ran against the corpus on 2026-12-18**, on Windows 11
+(MSVC 19.44) and on Ubuntu 24.04 under WSL 2 (GCC 13.3, with mtools and
+`fsck.fat` required). 31 pass and 2 fail; the failures are real files that break
+a documented rule (see [`TEST_MATRIX.md`](TEST_MATRIX.md)).
+
+| Checked against the corpus | Not checked |
+| --- | --- |
+| KA1 and KAA reading, import, export, projects | The GUI: synthetic fixtures only |
+| KA1 rename | One-Single and one-Multi dumps; dumps of bank D, E or F: the corpus has none |
+| KAA bank builder on the 62 clean banks | Re-based or reordered banks |
+| KCA size, checksum and instrument numbers; Multi bank dumps | The meaning of the other Multi fields |
+| Single bank dumps: decoding, and re-encoding of 14 | Origin of the 42 `.SYX` files, one compilation of unverified source |
+| FAT12 reading, and rebuilding of 6 images | Rebuilding images with long names or subdirectories: refused |
+| | The device protocol: fake transport only |
 
 **Nothing is `HardwareVerified`.** No file produced or read by this project has
 been loaded on a real K5000S. Until that happens, every claim here is about
