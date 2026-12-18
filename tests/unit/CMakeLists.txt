@@ -1,5 +1,6 @@
 add_executable(k5000_unit_tests
     test_command_stack.cpp
+    test_device_k5000.cpp
     test_device_transport.cpp
     test_export.cpp
     test_fat12.cpp

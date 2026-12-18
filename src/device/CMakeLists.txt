@@ -1,6 +1,7 @@
 # K5000 device protocol over an abstract transport (stage E4). No real MIDI
 # port adapter exists in this tree; see docs/ARCHITECTURE.md.
 add_library(k5000_device STATIC
+    K5000Session.cpp
     Transport.cpp)
 add_library(k5000::device ALIAS k5000_device)
 
