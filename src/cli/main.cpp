@@ -239,13 +239,54 @@ int commandImageExtract(const std::filesystem::path& path, const std::filesystem
     return refused == 0 ? 0 : 1;
 }
 
+int commandImageCreate(const std::vector<std::string>& args) {
+    // args: --experimental <out.IMG> <file>...
+    if (args.size() < 3 || args[0] != "--experimental") {
+        std::cerr << "img-create writes a disk image, which is Experimental (decision Q4).\n"
+                     "Run it as: k5000cli img-create --experimental <new.IMG> <file>...\n";
+        return 2;
+    }
+    const std::filesystem::path target(args[1]);
+    k5000::library::ImageEdit edit;
+    edit.bytes = k5000::fat12::build(edit.model).bytes;
+    for (std::size_t i = 2; i < args.size(); ++i) {
+        const std::filesystem::path source(args[i]);
+        std::string why;
+        const auto name = k5000::fat12::makeShortName(source.filename().string(), why);
+        if (!name) {
+            std::cerr << source.filename().string() << ": " << why << " - rename the file first\n";
+            return 1;
+        }
+        std::vector<std::uint8_t> data;
+        const auto read = k5000::library::readFileForImage(source, data);
+        if (!read.ok) {
+            std::cerr << source.filename().string() << ": " << read.message << '\n';
+            return 1;
+        }
+        const auto added = k5000::library::addFile(edit, *name, std::move(data), 0, 0x0021);
+        if (!added.ok) {
+            std::cerr << source.filename().string() << ": " << added.message << '\n';
+            return 1;
+        }
+    }
+    const auto saved = k5000::library::saveImageAs(edit, target);
+    if (!saved.ok()) {
+        std::cerr << "not written: " << saved.message << '\n';
+        return 1;
+    }
+    std::cout << "wrote " << target.string() << " (" << saved.message
+              << "; image writing: " << k5000::toString(k5000::fat12::support().writing) << ")\n";
+    return 0;
+}
+
 int usage() {
     std::cerr << "k5000cli - K5000 Librarian diagnostic tool\n\n"
                  "  k5000cli formats\n"
                  "  k5000cli info <file.KA1|file.KAA>\n"
                  "  k5000cli extract <file.KAA> <output-directory>\n"
                  "  k5000cli img <file.IMG>\n"
-                 "  k5000cli img-extract <file.IMG> <output-directory>\n\n"
+                 "  k5000cli img-extract <file.IMG> <output-directory>\n"
+                 "  k5000cli img-create --experimental <new.IMG> <file>...\n\n"
                  "Input files are never modified. Extraction never overwrites.\n";
     return 2;
 }
@@ -264,6 +305,9 @@ int main(int argc, char** argv) {
 
     if (args[0] == "img" && args.size() == 2) {
         return commandImage(std::filesystem::path(args[1]));
+    }
+    if (args[0] == "img-create") {
+        return commandImageCreate(std::vector<std::string>(args.begin() + 1, args.end()));
     }
     if (args[0] == "img-extract" && args.size() == 3) {
         return commandImageExtract(std::filesystem::path(args[1]), std::filesystem::path(args[2]));

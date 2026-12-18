@@ -7,6 +7,7 @@
 #include "MainWindow.h"
 #include "TempDir.h"
 #include "Theme.h"
+#include "k5000/fat12/Writer.h"
 #include "k5000/ka1/Layout.h"
 
 #include <QAction>
@@ -177,6 +178,9 @@ private Q_SLOTS:
     void cancellingCloseKeepsAnImportRunning();
     void diskImageOpensReadOnlyAndExtracts();
     void aDamagedImageIsShownAndKeepsThePreviousOne();
+    void aNewImageIsBuiltEditedAndSavedAsANewFile();
+    void aDamagedImageIsReadOnly();
+    void unsavedImageEditsAreOfferedBeforeTheyAreLost();
     void screenshot();
 };
 
@@ -1175,6 +1179,211 @@ void GuiTest::aDamagedImageIsShownAndKeepsThePreviousOne() {
     QVERIFY(!s.window.controller().openDiskImage(qpath(bad)));
     QVERIFY(messages.last().first().toString().contains(QStringLiteral("1.44 MB")));
     QCOMPARE(s.window.diskImagePanel()->table()->rowCount(), 1); // GOOD.IMG is still shown
+}
+
+namespace {
+
+struct ImagePrompts {
+    QStringList addAnswer;
+    QString replaceAnswer;
+    QStringList nameAnswers;
+    QStringList nameReasons;
+    QString saveAnswer;
+    QList<UnsavedChoice> unsavedAnswers;
+    int unsavedAsked = 0;
+    QString report;
+
+    void attach(MainWindow& window) {
+        window.addToImagePrompt = [this] { return addAnswer; };
+        window.replaceInImagePrompt = [this] { return replaceAnswer; };
+        window.imageNamePrompt = [this](const QString&, const QString& reason) {
+            nameReasons << reason;
+            return nameAnswers.isEmpty() ? QString() : nameAnswers.takeFirst();
+        };
+        window.saveImageAsPrompt = [this] { return saveAnswer; };
+        window.unsavedImagePrompt = [this] {
+            ++unsavedAsked;
+            return unsavedAnswers.isEmpty() ? UnsavedChoice::Cancel : unsavedAnswers.takeFirst();
+        };
+        window.extractionReport = [this](const QString& summary, const QStringList&) { report = summary; };
+    }
+};
+
+QStringList imageNames(MainWindow& window) {
+    QStringList names;
+    if (const library::OpenedImage* opened = window.controller().diskImage()) {
+        for (const fat12::FileEntry& f : opened->image.files) {
+            names << QString::fromStdString(f.name);
+        }
+    }
+    return names;
+}
+
+void selectImageRows(MainWindow& window, const QList<int>& rows) {
+    QTableWidget* table = window.diskImagePanel()->table();
+    table->clearSelection();
+    for (const int row : rows) {
+        table->selectionModel()->select(table->model()->index(row, 0),
+                                        QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    }
+}
+
+} // namespace
+
+void GuiTest::aNewImageIsBuiltEditedAndSavedAsANewFile() {
+    Session s(false);
+    ImagePrompts prompts;
+    prompts.attach(s.window);
+    TempDir dir;
+    const auto bank = k5000::test::patternBytes(134660, 1);
+    const auto bankFile = dir.write("Bank A.kaa", bank); // not a valid 8.3 name
+    const auto lead = dir.write("lead.ka1", k5000::test::patternBytes(168, 2));
+    const auto other = dir.write("other.ka1", k5000::test::patternBytes(300, 3));
+
+    QVERIFY(!s.window.addToImageAction->isEnabled());
+    s.window.newImageAction->trigger();
+    QVERIFY(s.window.destination() == MainWindow::Destination::DiskImages);
+    QVERIFY(s.window.addToImageAction->isEnabled());
+    QCOMPARE(imageNames(s.window).size(), 0);
+
+    // The bank file's name needs an 8.3 replacement; the user gives BANKA.KAA.
+    prompts.addAnswer = {qpath(bankFile), qpath(lead)};
+    prompts.nameAnswers = {QStringLiteral("banka.kaa")};
+    s.window.addToImageAction->trigger();
+    QCOMPARE(prompts.nameReasons.size(), 1);
+    QVERIFY(prompts.nameReasons.first().contains(QStringLiteral("Bank A.kaa")));
+    QCOMPARE(imageNames(s.window), QStringList({"BANKA.KAA", "LEAD.KA1"}));
+    QVERIFY(s.window.controller().imageModified());
+    QVERIFY(s.window.diskImagePanel()->findChild<QLabel*>()->text().contains(QStringLiteral("unsaved")));
+
+    // Adding a second file with a taken name is refused, nothing replaced -
+    // and when several are added, every refusal is reported together.
+    s.window.controller().addFileToImage(qpath(other), QStringLiteral("LEAD.KA1"));
+    QCOMPARE(imageNames(s.window).size(), 2);
+    const auto lead2 = dir.write("again/lead.ka1", k5000::test::patternBytes(10, 5));
+    prompts.report.clear();
+    QCOMPARE(s.window.addFilesToImage({qpath(lead2), qpath(dir.path() / "missing.ka1")}), 0);
+    QVERIFY(prompts.report.contains(QStringLiteral("0 of 2 files")));
+
+    // Rename, replace and remove act on the selected row.
+    selectImageRows(s.window, {1});
+    QVERIFY(s.window.renameInImageAction->isEnabled());
+    prompts.nameAnswers = {QStringLiteral("SOLO.KA1")};
+    s.window.renameInImageAction->trigger();
+    QCOMPARE(imageNames(s.window), QStringList({"BANKA.KAA", "SOLO.KA1"}));
+    selectImageRows(s.window, {1});
+    prompts.replaceAnswer = qpath(other);
+    s.window.replaceInImageAction->trigger();
+    selectImageRows(s.window, {0, 1});
+    QVERIFY(!s.window.renameInImageAction->isEnabled()); // two selected
+    QVERIFY(s.window.removeFromImageAction->isEnabled());
+
+    // Writing images is experimental: off until switched on (decision Q4).
+    QVERIFY(!s.window.saveImageAsAction->isEnabled());
+    QVERIFY(!s.window.controller().saveDiskImageAs(qpath(dir.path() / "OFF.IMG")).ok());
+    QVERIFY(!std::filesystem::exists(dir.path() / "OFF.IMG"));
+    s.window.enableImageWritingAction->trigger();
+    QVERIFY(s.window.controller().imageWritingEnabled());
+    QVERIFY(s.window.saveImageAsAction->isEnabled());
+
+    // Save As: a new file, refused onto an existing one.
+    const auto taken = dir.write("TAKEN.IMG", {'x'});
+    prompts.saveAnswer = qpath(taken);
+    s.window.saveImageAsAction->trigger();
+    QVERIFY(prompts.report.contains(QStringLiteral("already exists")));
+    QCOMPARE(k5000::test::readAll(taken), std::vector<std::uint8_t>{'x'});
+    QVERIFY(s.window.controller().imageModified());
+
+    prompts.saveAnswer = qpath(dir.path() / "GOTEK.IMG");
+    s.window.saveImageAsAction->trigger();
+    QVERIFY(!s.window.controller().imageModified());
+
+    // What was saved reads back exactly, including the bank file's bytes.
+    const library::OpenedImage reopened = library::openImage(dir.path() / "GOTEK.IMG");
+    QVERIFY(reopened.usable);
+    QVERIFY(reopened.image.validationState == ValidationState::Valid);
+    QCOMPARE(reopened.image.files.size(), std::size_t{2});
+    QVERIFY(*fat12::readFile(reopened.bytes, reopened.image.files[0]) == bank);
+    QVERIFY(*fat12::readFile(reopened.bytes, reopened.image.files[1]) == k5000::test::patternBytes(300, 3));
+
+    // Removing works too, and marks the image modified again.
+    selectImageRows(s.window, {0});
+    s.window.removeFromImageAction->trigger();
+    QCOMPARE(imageNames(s.window), QStringList({"SOLO.KA1"}));
+    QVERIFY(s.window.controller().imageModified());
+
+    // Files dropped from the file manager are added the same way.
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(qpath(lead))});
+    sendDrop(s.window.diskImagePanel()->table()->viewport(), QPoint(10, 10), &mime);
+    QCOMPARE(imageNames(s.window), QStringList({"SOLO.KA1", "LEAD.KA1"}));
+}
+
+void GuiTest::aDamagedImageIsReadOnly() {
+    Session s(false);
+    TempDir dir;
+    auto built = k5000::test::makeImage({{"A.KA1", k5000::test::patternBytes(1500, 1), {}}});
+    k5000::test::setFat(built.bytes, 3, 0x000);
+    const auto img = dir.write("BAD.IMG", built.bytes);
+    QVERIFY(s.window.controller().openDiskImage(qpath(img)));
+    s.window.showDestination(MainWindow::Destination::DiskImages);
+    QVERIFY(!s.window.controller().imageEditable());
+    QVERIFY(s.window.controller().imageEditBlocker().contains(QStringLiteral("not edited")));
+    QVERIFY(!s.window.addToImageAction->isEnabled());
+    QVERIFY(!s.window.saveImageAsAction->isEnabled());
+    QVERIFY(s.window.extractAllAction->isEnabled()); // reading still works
+    QVERIFY(!s.window.controller().addFileToImage(qpath(img), QStringLiteral("X.KA1")));
+    QCOMPARE(k5000::test::readAll(img), built.bytes);
+}
+
+void GuiTest::unsavedImageEditsAreOfferedBeforeTheyAreLost() {
+    Session s(false);
+    ImagePrompts prompts;
+    prompts.attach(s.window);
+    TempDir dir;
+    const auto lead = dir.write("LEAD.KA1", k5000::test::patternBytes(168, 2));
+    s.window.newImageAction->trigger();
+    QVERIFY(s.window.controller().addFileToImage(qpath(lead), QStringLiteral("LEAD.KA1")));
+
+    prompts.unsavedAnswers = {UnsavedChoice::Cancel};
+    s.window.newImageAction->trigger();
+    QCOMPARE(prompts.unsavedAsked, 1);
+    QCOMPARE(imageNames(s.window), QStringList({"LEAD.KA1"}));
+
+    prompts.unsavedAnswers = {UnsavedChoice::Cancel};
+    QVERIFY(!s.window.close());
+
+    // "Save" while writing is off cannot save - and so discards nothing.
+    prompts.unsavedAnswers = {UnsavedChoice::Save};
+    s.window.newImageAction->trigger();
+    QCOMPARE(imageNames(s.window), QStringList({"LEAD.KA1"}));
+    QVERIFY(prompts.report.contains(QStringLiteral("turned off")));
+
+    // Save from the question: written as a new file, then the new image.
+    s.window.enableImageWritingAction->trigger();
+    prompts.unsavedAnswers = {UnsavedChoice::Save};
+    prompts.saveAnswer = qpath(dir.path() / "KEPT.IMG");
+    s.window.newImageAction->trigger();
+    QVERIFY(std::filesystem::exists(dir.path() / "KEPT.IMG"));
+    QCOMPARE(imageNames(s.window).size(), 0);
+
+    // Closing an image with unsaved edits asks, and Cancel keeps it
+    // (independent review of PR 8: this path was untested).
+    QVERIFY(s.window.controller().addFileToImage(qpath(lead), QStringLiteral("LEAD.KA1")));
+    prompts.unsavedAnswers = {UnsavedChoice::Cancel};
+    s.window.closeImageAction->trigger();
+    QVERIFY(s.window.controller().diskImage() != nullptr);
+    QCOMPARE(imageNames(s.window), QStringList({"LEAD.KA1"}));
+    prompts.unsavedAnswers = {UnsavedChoice::Discard};
+    s.window.closeImageAction->trigger();
+    QVERIFY(s.window.controller().diskImage() == nullptr);
+    s.window.newImageAction->trigger();
+
+    // Nothing unsaved: no question.
+    const int asked = prompts.unsavedAsked;
+    s.window.closeImageAction->trigger();
+    QCOMPARE(prompts.unsavedAsked, asked);
+    QVERIFY(s.window.controller().diskImage() == nullptr);
 }
 
 void GuiTest::screenshot() {

@@ -31,7 +31,7 @@ the specification; it records how far the code has come.
 | File-manager drop on a bank | imports into the Library; it does not place into slots |
 | Dropping a KAA offers "open as bank / insert / add to Library" | not implemented - a KAA is always added to the Library. Opening as a bank needs bank semantics that do not exist yet |
 | Rename | not available (KA1 writing is `Unsupported`) |
-| Disk Images workspace (E3a) | read-only: open one image, file table (name, bytes, clusters, fragmented, start, status), used/free space, diagnostics; Extract Selected / Extract All. No editing, no drag-and-drop yet |
+| Disk Images workspace (E3a, E3b) | one image at a time: file table (name, bytes, clusters, fragmented, start, status), used/free space, diagnostics; Extract Selected / Extract All; New, Add Files (also by drop from the file manager), Replace, Rename, Remove, Save Image As (new file only, behind *Enable Experimental Image Writing*). The title shows unsaved changes or why an image is read-only |
 | Multis, SysEx, Settings workspaces | not started |
 
 Two terms the application keeps apart, because confusing them loses work:

@@ -11,6 +11,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -161,6 +162,50 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         box.exec();
     };
     connect(&controller_, &AppController::diskImageChanged, this, &MainWindow::updateActions);
+    connect(diskPanel_, &DiskImagePanel::filesDropped, this, [this](const QStringList& paths) {
+        if (controller_.imageEditable()) {
+            addFilesToImage(paths);
+        } else if (controller_.diskImage() == nullptr) {
+            statusBar()->showMessage(tr("\u26a0 Open or create a disk image first."));
+        } else {
+            statusBar()->showMessage(
+                tr("\u26a0 This image cannot be edited: %1.").arg(controller_.imageEditBlocker()));
+        }
+    });
+    addToImagePrompt = [this] {
+        return QFileDialog::getOpenFileNames(
+            this, tr("Add Files to the Disk Image"), {},
+            tr("K5000 files (*.ka1 *.KA1 *.kaa *.KAA *.kc1 *.KC1 *.kca *.KCA *.kra "
+               "*.KRA);;All files (*)"));
+    };
+    replaceInImagePrompt = [this] { return QFileDialog::getOpenFileName(this, tr("Replace With File")); };
+    imageNamePrompt = [this](const QString& suggestion, const QString& reason) {
+        bool ok = false;
+        const QString name =
+            QInputDialog::getText(this, tr("8.3 Name"), reason, QLineEdit::Normal, suggestion, &ok);
+        return ok ? name.trimmed() : QString();
+    };
+    saveImageAsPrompt = [this] {
+        QFileDialog dialog(this, tr("Save Image As (a new file; existing files are never replaced)"), {},
+                           tr("1.44 MB floppy images (*.img)"));
+        dialog.setAcceptMode(QFileDialog::AcceptSave);
+        dialog.setDefaultSuffix(QStringLiteral("img"));
+        dialog.setOption(QFileDialog::DontConfirmOverwrite, true); // an existing file is refused anyway
+        return dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty()
+                   ? dialog.selectedFiles().first()
+                   : QString();
+    };
+    unsavedImagePrompt = [this] {
+        const auto answer = QMessageBox::question(
+            this, tr("Unsaved Disk Image"),
+            tr("The disk image has changes that are not saved. Save them as a new image file?\n\nThe image "
+               "that "
+               "was opened is not changed either way."),
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+        return answer == QMessageBox::Save      ? UnsavedChoice::Save
+               : answer == QMessageBox::Discard ? UnsavedChoice::Discard
+                                                : UnsavedChoice::Cancel;
+    };
     connect(diskPanel_->table(), &QTableWidget::itemSelectionChanged, this, &MainWindow::updateActions);
     rebuildRecentMenu();
     updateWindowTitle();
@@ -277,11 +322,67 @@ void MainWindow::createActions() {
         const QString path = QFileDialog::getOpenFileName(
             this, tr("Open Disk Image"), {},
             tr("1.44 MB floppy images (*.img *.IMG *.ima *.IMA);;All files (*)"));
-        if (!path.isEmpty() && controller_.openDiskImage(path)) {
+        if (!path.isEmpty() && maybeSaveImage() && controller_.openDiskImage(path)) {
             showDestination(Destination::DiskImages);
         }
     });
-    closeImageAction = make(tr("Close Disk Image"), {}, [this] { controller_.closeDiskImage(); });
+    closeImageAction = make(tr("Close Disk Image"), {}, [this] {
+        if (maybeSaveImage()) {
+            controller_.closeDiskImage();
+        }
+    });
+    newImageAction = make(tr("&New Disk Image"), {}, [this] {
+        if (maybeSaveImage()) {
+            controller_.newDiskImage();
+            showDestination(Destination::DiskImages);
+        }
+    });
+    addToImageAction =
+        make(tr("Add &Files to Image..."), {}, [this] { addFilesToImage(addToImagePrompt()); });
+    replaceInImageAction = make(tr("&Replace Selected File..."), {}, [this] {
+        const auto indexes = diskPanel_->selectedIndexes();
+        if (indexes.size() == 1) {
+            const QString path = replaceInImagePrompt();
+            if (!path.isEmpty()) {
+                controller_.replaceImageFile(indexes.front(), path);
+            }
+        }
+    });
+    renameInImageAction = make(tr("Re&name Selected File..."), {}, [this] {
+        const auto indexes = diskPanel_->selectedIndexes();
+        const library::OpenedImage* opened = controller_.diskImage();
+        if (indexes.size() == 1 && opened != nullptr) {
+            const QString current = toQString(opened->image.files[indexes.front()].name);
+            const QString name = imageNamePrompt(current, tr("New 8.3 name for %1").arg(current));
+            if (!name.isEmpty()) {
+                controller_.renameImageFile(indexes.front(), name);
+            }
+        }
+    });
+    removeFromImageAction = make(tr("Re&move Selected Files"), {}, [this] {
+        const auto indexes = diskPanel_->selectedIndexes();
+        if (!indexes.empty()) {
+            controller_.removeImageFiles(indexes);
+        }
+    });
+    enableImageWritingAction = make(tr("Enable &Experimental Image Writing"), {}, [this] {
+        // For this session only: every start begins with writing off, so the
+        // choice is made again knowingly (decision Q4).
+        controller_.setImageWritingEnabled(enableImageWritingAction->isChecked());
+    });
+    enableImageWritingAction->setCheckable(true);
+    enableImageWritingAction->setToolTip(
+        tr("Writing 1.44 MB images is checked against independent FAT tools but has not yet been tested on a "
+           "Gotek with a K5000. Keep the original disk images as backups."));
+    saveImageAsAction = make(tr("&Save Image As..."), {}, [this] {
+        const QString path = saveImageAsPrompt();
+        if (!path.isEmpty()) {
+            const library::ExportResult saved = controller_.saveDiskImageAs(path);
+            if (!saved.ok()) {
+                extractionReport(tr("The image was not saved: %1.").arg(toQString(saved.message)), {});
+            }
+        }
+    });
     extractSelectedAction = make(tr("E&xtract Selected Files..."), {}, [this] {
         const QString directory = extractDirectoryPrompt();
         if (!directory.isEmpty()) {
@@ -334,8 +435,18 @@ void MainWindow::createMenus() {
     edit->setToolTipsVisible(true);
 
     QMenu* disk = menuBar()->addMenu(tr("&Disk"));
+    disk->addAction(newImageAction);
     disk->addAction(openImageAction);
+    disk->addAction(saveImageAsAction);
     disk->addAction(closeImageAction);
+    disk->addSeparator();
+    disk->addAction(enableImageWritingAction);
+    disk->setToolTipsVisible(true);
+    disk->addSeparator();
+    disk->addAction(addToImageAction);
+    disk->addAction(replaceInImageAction);
+    disk->addAction(renameInImageAction);
+    disk->addAction(removeFromImageAction);
     disk->addSeparator();
     disk->addAction(extractSelectedAction);
     disk->addAction(extractAllAction);
@@ -589,6 +700,15 @@ void MainWindow::updateActions() {
     extractAllAction->setEnabled(imageOpen);
     extractSelectedAction->setEnabled(imageOpen && destination_ == Destination::DiskImages &&
                                       !diskPanel_->selectedFiles().empty());
+    const bool editable = imageOpen && controller_.imageEditable();
+    const std::size_t selectedInImage =
+        destination_ == Destination::DiskImages ? diskPanel_->selectedIndexes().size() : 0;
+    addToImageAction->setEnabled(editable);
+    replaceInImageAction->setEnabled(editable && selectedInImage == 1);
+    renameInImageAction->setEnabled(editable && selectedInImage == 1);
+    removeFromImageAction->setEnabled(editable && selectedInImage >= 1);
+    saveImageAsAction->setEnabled(editable && controller_.imageWritingEnabled());
+    enableImageWritingAction->setChecked(controller_.imageWritingEnabled());
 
     const bool importing = controller_.importRunning();
     importFilesAction->setEnabled(!importing);
@@ -806,6 +926,67 @@ std::vector<library::ExportResult> MainWindow::extractImageFilesTo(const QString
     return results;
 }
 
+bool MainWindow::maybeSaveImage() {
+    if (!controller_.imageModified()) {
+        return true;
+    }
+    switch (unsavedImagePrompt()) {
+    case UnsavedChoice::Save: {
+        if (!controller_.imageWritingEnabled()) {
+            extractionReport(
+                tr("Image writing is turned off (Disk \u2192 Enable Experimental Image Writing), so the "
+                   "changes cannot be saved. Nothing was discarded."),
+                {});
+            return false;
+        }
+        const QString path = saveImageAsPrompt();
+        return !path.isEmpty() && controller_.saveDiskImageAs(path).ok();
+    }
+    case UnsavedChoice::Discard:
+        return true;
+    case UnsavedChoice::Cancel:
+        break;
+    }
+    return false;
+}
+
+int MainWindow::addFilesToImage(const QStringList& paths) {
+    int added = 0;
+    QStringList refused;
+    for (const QString& path : paths) {
+        const QString fileName = QFileInfo(path).fileName();
+        QString name = fileName;
+        std::string why;
+        // A file whose own name is a valid 8.3 name keeps it (upper-cased).
+        // Otherwise the user picks one - nothing is shortened silently.
+        if (!fat12::makeShortName(name.toStdString(), why)) {
+            name = imageNamePrompt(fileName,
+                                   tr("\"%1\" is not a valid DOS 8.3 name (%2). Enter the name it should "
+                                      "have on the disk:")
+                                       .arg(fileName, toQString(why)));
+            if (name.isEmpty()) {
+                refused << tr("%1: skipped - no 8.3 name given").arg(fileName);
+                continue;
+            }
+        }
+        if (controller_.addFileToImage(path, name)) {
+            ++added;
+        } else {
+            refused << tr("%1: %2").arg(fileName, controller_.lastImageEditError());
+        }
+    }
+    // One message per file would overwrite the last in the status bar; with
+    // anything refused, all of it is shown together.
+    if (!refused.isEmpty()) {
+        extractionReport(tr("%1 of %2 files were added to the image. %3 were not.")
+                             .arg(added)
+                             .arg(paths.size())
+                             .arg(refused.size()),
+                         refused);
+    }
+    return added;
+}
+
 void MainWindow::deleteSelection() {
     if (activePane_ == Pane::Library) {
         removeSelectionFromLibrary();
@@ -987,7 +1168,7 @@ void MainWindow::rebuildRecentMenu() {
 
 void MainWindow::closeEvent(QCloseEvent* event) {
     // Ask first: if the user cancels, the running import must go on.
-    if (!maybeSave()) {
+    if (!maybeSave() || !maybeSaveImage()) {
         event->ignore();
         return;
     }

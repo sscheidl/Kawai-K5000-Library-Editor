@@ -118,6 +118,15 @@ public:
     [[nodiscard]] QLabel* summary() const noexcept { return summary_; }
     /// Files selected in the table, in table order (directories excluded).
     [[nodiscard]] std::vector<const fat12::FileEntry*> selectedFiles() const;
+    /// Positions in Image::files of the selected rows (directories excluded).
+    [[nodiscard]] std::vector<std::size_t> selectedIndexes() const;
+
+Q_SIGNALS:
+    /// Files dropped from the file manager onto the table.
+    void filesDropped(const QStringList& paths);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void refresh();

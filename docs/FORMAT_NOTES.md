@@ -62,7 +62,7 @@ behind it.
 | KC1 / KCA (multi) | required, after Single/IMG core | none | `Unsupported` | `Unsupported` | `Unsupported` |
 | Multi SysEx | only if verifiable | none | `Unsupported` | `Unsupported` | `Unsupported` |
 | KRA (arpeggio) | pass-through only | none | `Unsupported` | `Unsupported` | n/a |
-| FAT12 / 1.44 MB IMG | required | `Observed` | `Experimental` | `Unsupported` | n/a |
+| FAT12 / 1.44 MB IMG | required | `Observed` | `Experimental` | `Experimental` | n/a |
 | Bank capacity model | required | `VerifiedAgainstCorpus` | `Unsupported` | n/a | n/a |
 
 Writing is `Unsupported` everywhere on purpose. See
@@ -462,6 +462,25 @@ Cross-check: a unit test builds an image with **mtools** (`mformat`, `mcopy`,
 subdirectory - and asserts that this reader returns every file byte for byte
 and reports the same free space as `mdir`. It runs in Linux CI and skips where
 mtools is absent.
+
+## Writer (stage E3b) — `Experimental`, off by default
+
+`src/disk/fat12/Writer.cpp`. An image is built from a model (boot sector,
+volume label, root-directory files with their bytes), never patched.
+
+| Rule | Source / evidence |
+| --- | --- |
+| Files laid out contiguously from cluster 2 in directory order; both FAT copies identical; FAT[0] = `0xFF0`, FAT[1] = `0xFFF` | FAT specification; checked by `fsck.fat` in the tests |
+| Fresh boot sector: standard BPB, extended signature `0x29`, fixed volume id, label copied from the root (or `NO NAME`), `FAT12   `, a halt-only boot stub, `0x55AA` | modelled on mkfs.fat's 1.44 MB output; `fsck.fat` requires the two labels to agree |
+| An edited image keeps the original boot sector verbatim; each file's name, every attribute bit but directory/volume, time and date, and entry bytes 12-19 (name-case flags, creation time and date, access date); and the volume label's whole entry and its place among the files | project rule: change only what the edit requires. A rename clears the name-case flags, since the new name is stored as given |
+| Images with lost or bad clusters are not editable; deleted entries are dropped with a notice | a rebuild cannot keep them; dropping them silently is not allowed |
+| 8.3 names: A–Z, 0–9 and ``!#$%&'()-@^_`{}~``; at most 8 + 3; letters upper-cased; device names refused; nothing else changed | DOS rules |
+| An image is editable only when entirely `Valid`, flat, with a boot signature and no long names | otherwise rebuilding would lose information |
+| Before anything is written, the built bytes are parsed by the reader and every file compared with the model; Save As rebuilds once more and must get the same bytes | project rule (§25) |
+
+Not known from evidence: whether the K5000 or FlashFloppy object to a boot
+sector or label written this way. This is the first item for the hardware
+log.
 
 Not known from evidence: how a Kawai K5000 itself formats a disk (label,
 boot code, whether it writes the signature), and what FlashFloppy needs beyond

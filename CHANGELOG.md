@@ -6,6 +6,39 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added — stage E3b, creating and editing disk images
+
+- **New Disk Image**, and editing of opened images: Add Files (by menu or by
+  dropping files from the file manager), Replace, Rename, Remove; **Save
+  Image As** writes a new file. The opened image is never written to, and no
+  existing file is ever replaced.
+- **Experimental and off by default** (decision Q4): saving requires *Disk →
+  Enable Experimental Image Writing*, once per session; the level is named in
+  every save message. `k5000cli img-create --experimental`.
+- Images are built from a model, re-read by the reader and compared file by
+  file before anything is written. Edited images keep their boot sector,
+  label, names, attributes and timestamps. Only clean, flat images can be
+  edited; anything else stays read-only with the reason shown.
+- 8.3 names are checked, never shortened silently; the user is asked.
+- Tests check built images with `fsck.fat` (dosfstools) and read them back
+  through mtools, including an image mtools made and this project edited.
+
+### Fixed (Codex review and independent review of the E3b pull request)
+
+- Save Image As failed on an unedited image whose files were not contiguous:
+  editing now starts from the rebuilt form, which is what a save writes.
+- Editing dropped directory metadata of untouched files - creation time,
+  access date, name-case flags (so mtools/Windows showed `LOW.KA1` instead
+  of `low.ka1`), attribute bits 0x40/0x80 - and moved the volume label to
+  the first slot. All of it is now kept.
+- Images with lost clusters (data belonging to no file) or bad-cluster marks
+  were editable and lost both silently; they are now read-only. Remains of
+  deleted entries are dropped with a notice shown before the first edit.
+- Adding several files reported only the last outcome; refusals are now
+  listed together. `FOO.` was accepted as `FOO`; `CLOCK$` was not reserved.
+  Tests added where mutations went unnoticed (attributes, removing several
+  files, closing with unsaved edits, the CLI's --experimental).
+
 ### Added — stage E3a, reading disk images
 
 - **Disk Images page**: open a 1.44 MB FAT12 `.IMG` read-only and see its

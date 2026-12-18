@@ -491,8 +491,10 @@ const FormatSupport& support() noexcept {
         VerificationLevel::Experimental,
         "FAT12 reading implemented from the public FAT specification and cross-checked against mtools on "
         "synthetic images in the unit tests. Not yet run against the private corpus images.",
-        VerificationLevel::Unsupported,
-        "No image writer exists.",
+        VerificationLevel::Experimental,
+        "Images are built from a model and read back by this reader before they are written; the unit tests "
+        "also check them with fsck.fat (dosfstools) and mtools. Not yet tested on the corpus images or on a "
+        "Gotek with a K5000, so writing stays off until the user enables it (decision Q4).",
         VerificationLevel::Unsupported,
         "Extraction is a byte-exact copy, reported under parsing."};
     return descriptor;

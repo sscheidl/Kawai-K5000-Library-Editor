@@ -21,6 +21,7 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <vector>
 
 class QThread;
@@ -122,6 +123,31 @@ public:
     extractFromImage(const std::vector<const fat12::FileEntry*>& files, const QString& directory,
                      bool keepFolders);
 
+    // --- disk images: editing (in memory until Save As) ----------------------
+    /// Start a new, empty 1.44 MB image. Unsaved image edits are the caller's
+    /// to ask about.
+    void newDiskImage();
+    /// True when the open image can be edited; otherwise imageEditBlocker() says why.
+    [[nodiscard]] bool imageEditable() const noexcept { return imageEdit_.has_value(); }
+    [[nodiscard]] const QString& imageEditBlocker() const noexcept { return imageEditBlocker_; }
+    /// What editing this image would leave behind (deleted entries), shown before the first edit.
+    [[nodiscard]] const QString& imageEditNotice() const noexcept { return imageEditNotice_; }
+    /// Why the last image edit was refused; empty after a successful one.
+    [[nodiscard]] const QString& lastImageEditError() const noexcept { return lastImageEditError_; }
+    /// Edits since the image was opened, created or saved.
+    [[nodiscard]] bool imageModified() const noexcept { return imageModified_; }
+    /// Each returns false, changing nothing, and reports why when refused.
+    bool addFileToImage(const QString& path, const QString& shortName);
+    bool replaceImageFile(std::size_t index, const QString& path);
+    bool renameImageFile(std::size_t index, const QString& shortName);
+    bool removeImageFiles(const std::vector<std::size_t>& indexes);
+    /// Writing images is Experimental (decision Q4): off until the user turns
+    /// it on. Editing in memory is always allowed; saving is not.
+    [[nodiscard]] bool imageWritingEnabled() const noexcept { return imageWritingEnabled_; }
+    void setImageWritingEnabled(bool enabled);
+    /// Save to a NEW file; the opened image and any existing file are never replaced.
+    library::ExportResult saveDiskImageAs(const QString& path);
+
     // --- export -----------------------------------------------------------
     [[nodiscard]] library::ExportResult exportToFile(const library::PresetPtr& preset, const QString& file);
     [[nodiscard]] std::vector<library::ExportResult>
@@ -167,7 +193,16 @@ private:
     std::vector<library::PresetPtr> cutPresets_;
     std::vector<library::PresetPtr> copied_;
 
+    void showEditedImage();
+    [[nodiscard]] static std::pair<std::uint16_t, std::uint16_t> nowForDos();
+
     std::unique_ptr<library::OpenedImage> diskImage_;
+    std::optional<library::ImageEdit> imageEdit_;
+    QString imageEditBlocker_;
+    QString imageEditNotice_;
+    QString lastImageEditError_;
+    bool imageModified_ = false;
+    bool imageWritingEnabled_ = false;
 
     QString projectPath_;
     bool libraryDirty_ = false;

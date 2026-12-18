@@ -40,3 +40,15 @@ correctly.
 6. loads the generated KCA successfully where applicable
 7. can receive a save operation from the K5000
 8. can subsequently be reopened by this application
+
+Images built by stage E3b add these checks, in this order, with a copy of the
+USB stick's contents kept first:
+
+- an image made with *New Disk Image* + Add Files, holding one KAA, loads on
+  the K5000S through FlashFloppy (items 1-5 above);
+- an existing K5000 disk image, opened, one file added, saved as a new image:
+  the K5000S still reads the original files from it;
+- after the K5000S saves to such an image, this application reopens it
+  without problems and the saved file extracts.
+
+Until these rows exist, image writing stays `Experimental`.
