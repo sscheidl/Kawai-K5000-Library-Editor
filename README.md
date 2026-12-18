@@ -34,8 +34,9 @@ Every writer is `Experimental` and off until switched on for the session.
 
 What it does **not** do yet: talk to a real MIDI port (the protocol waits for a
 transport chosen separately), write or edit a Multi, change any part of a preset
-other than its name, or read KRA files. Nothing has been tested on a real K5000;
-the new formats have not yet met the private corpus either.
+other than its name, or read KRA files. Nothing has been tested on a real K5000.
+Against the private corpus, 31 of the 33 golden tests pass; the other two show
+that some SysEx bank dumps and one bank break a documented layout rule.
 See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 Work proceeds in the stages fixed by [decision Q8](docs/OPEN_QUESTIONS.md),

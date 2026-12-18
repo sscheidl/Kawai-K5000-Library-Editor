@@ -50,6 +50,17 @@ The MSVC Debug and Release builds, and the same tests on Windows, run in CI
 (`.github/workflows/ci.yml`, job `windows-gui`). They have not been run by hand
 on the development machine for this stage.
 
+## Third environment: WSL 2, used for the corpus run (2026-12-18)
+
+Ubuntu 24.04 under WSL 2 on the development machine, for the disk-image tests
+that need `fsck.fat` and mtools: GCC 13.3.0, CMake 3.28.3, Ninja, mtools 4.0.43,
+dosfstools 4.2. No Qt, so no GUI build.
+
+On Windows, a configure run that finds no compiler leaves empty
+`CMAKE_CXX_FLAGS` in the cache. A later build from that directory lacks `/EHsc`
+for Catch2, and every skipped test then crashes with `0xC0000409`. Delete the
+build directory and configure again.
+
 ## Missing — action required
 
 Nothing. The toolchain is complete for the work in progress.

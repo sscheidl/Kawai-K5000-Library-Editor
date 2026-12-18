@@ -85,7 +85,8 @@ class Structure:
 
     @property
     def checksum_ok(self) -> bool:
-        return self.checksum_stored == self.checksum_calculated
+        # A failed traversal has no checksum; both fields are 0 then.
+        return self.ok and self.checksum_stored == self.checksum_calculated
 
 
 def analyse(payload: bytes, limit: int | None = None) -> Structure:

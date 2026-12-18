@@ -261,8 +261,8 @@ TEST_CASE("random healthy patches rename and restore exactly", "[ka1][writer]") 
     }
 }
 
-TEST_CASE("KA1 writing is Experimental: implemented, off by default", "[ka1][writer][verification]") {
-    CHECK(ka1::support().writing == VerificationLevel::Experimental);
-    CHECK_FALSE(isSupportedForWriting(ka1::support().writing));
+TEST_CASE("KA1 writing is GoldenTested after the corpus run", "[ka1][writer][verification]") {
+    CHECK(ka1::support().writing == VerificationLevel::GoldenTested);
+    CHECK(isSupportedForWriting(ka1::support().writing));
     CHECK(ka1::support().writingEvidence.find("name") != std::string_view::npos);
 }

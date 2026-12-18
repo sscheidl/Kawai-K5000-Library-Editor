@@ -26,16 +26,16 @@ A native desktop application (Qt 6 Widgets) for an **offline patch library**:
 
 - **Multis (read-only)** — KCA, KC1 and SysEx Multi dumps, each section shown
   with what it plays in the current workspace.
-- **Experimental writers, each behind a per-session switch** — rename a KA1
-  as a new file; save a bank as KAA or as a SysEx bank dump; export a slot as
+- **Writers, each behind a per-session switch** — rename a KA1 as a new file
+  (`GoldenTested` since the corpus run of 2026-12-18; the rest `Experimental`); save a bank as KAA or as a SysEx bank dump; export a slot as
   a SysEx dump; build a disk image from the workspace banks; create and edit
   disk images.
 - **K5000 dump protocol** — codecs and a bounded, cancellable request/send
   protocol, tested against a simulated instrument on a fake transport. There
   is no real MIDI port.
 
-Underneath: the **KA1** parser and **KAA** bank reader (`GoldenTested`), and
-new Experimental readers for KC1/KCA and K5000 SysEx.
+Underneath: the **KA1** parser, **KAA** bank reader, **KC1/KCA** reader and
+**FAT12** reader (`GoldenTested`), and an Experimental reader for K5000 SysEx.
 
 ## What does not work yet
 
@@ -74,8 +74,9 @@ presets as SysEx (stages E2c, E4).
   decision (issue 3, E4). There is no flash write, backup, reset or retry: a
   dump sent to a K5000 would go to its working memory only.
 - **SysEx facts are partly unconfirmed.** The Single dump layouts match three
-  third-party captures; the Multi dumps, the write replies (complete/error)
-  and the identity reply are from code only. A `.SYX` file with Multi dumps is
+  third-party captures but only 20 of 34 corpus bank dumps; the Multi bank dump
+  is confirmed by 8 corpus files. The one-Multi dump, the write replies
+  (complete/error) and the identity reply are from code only. A `.SYX` file with Multi dumps is
   opened on the Multis page, not imported as Singles.
 - **Multis are read-only.** No Multi is written or edited; a KC1 is only a
   byte-exact slice of a KCA. A Multi refers to slots, so moving a preset
@@ -134,11 +135,22 @@ ambiguous ADD count, an unsupported wave kit number, or any slot of a bank whose
 base address is suspect - is shown for inspection only. A wrong stored checksum
 alone does *not* block a preset: it is preserved as found.
 
-**No SysEx.** Single SysEx is a hypothesis with no verified framing. Bank and
-Multi SysEx have not been examined. No MIDI port is ever opened.
+**SysEx bank dumps that break the documented layout are read only in part.** 14
+of the 34 corpus bank dumps do: 13 hold surplus wave kits, 1 holds one patch more
+than its tone map says. Of 1672 announced Singles, 307 are reported as
+unreadable. Worse, the Single just before a surplus gets the wrong kits (11
+cases), and twice the reader took part of a surplus block for a preset, one of
+them usable. Neither of these two is `Valid`. **Treat a preset with a checksum
+mismatch from a SysEx bank dump as unreliable.** No MIDI port is ever opened.
 
-**No Multi (KC1/KCA), no arpeggio data (KRA).** Such files are named in the
-Import Report as "not read by this version" and otherwise left alone.
+**In rare banks a preset gets the wrong wave kits.** In 4 of 4072 corpus slots,
+all in one bank, the kits do not directly follow the patch header. The reader
+takes the bytes that do. These presets show a checksum mismatch; they can still
+be placed and exported, with the wrong kits.
+
+**Multis (KC1/KCA) are read-only, arpeggio data (KRA) is not read.** KRA files
+are named in the Import Report as "not read by this version" and otherwise left
+alone.
 
 **Disk images (stages E3a, E3b).** A 1.44 MB FAT12 `.IMG` opens on the Disk
 Images page with its files, sizes, clusters, fragmentation, free space and
@@ -148,9 +160,11 @@ files - and saved **as a new file**. Limits, all deliberate:
 
 - **Writing images is `Experimental` and off by default** (decision Q4). It is
   switched on per session with *Disk → Enable Experimental Image Writing*;
-  every start begins with it off. Built images pass `fsck.fat` and read back
-  byte for byte through mtools in the tests, but **nothing has been tried on a
-  Gotek or a K5000**. Keep the original images.
+  every start begins with it off. Newly built images pass `fsck.fat` and read
+  back byte for byte through mtools in the tests, but **nothing has been tried on
+  a Gotek or a K5000**. An edited image keeps its boot sector, and with it any
+  defect there: all 6 editable corpus images have a boot-sector label that the
+  root directory lacks, before and after. Keep the original images.
 - **The opened image is never written to**, and Save Image As never replaces
   any existing file. To update a disk image, save a new one and swap it in.
 - **An image is rebuilt, not patched.** Files are packed contiguously in
@@ -202,11 +216,24 @@ Parsing for KA1 and KAA is `GoldenTested`, but the golden tests are
 extracted copy of the private corpus, and skip in public CI. A clean public
 checkout therefore proves less than a local run does.
 
-**Stage E1 was developed and tested without the corpus.** The library, the
-workspace, the exporter and the GUI are covered by synthetic fixtures only; the
-eight golden tests were skipped in every run made for it. The application has
-not yet been pointed at the real 963 KA1 / 76 KAA files, and it was built and
-run on Linux (GCC, Qt 6.10.3) - the MSVC build is exercised by CI, not by hand.
+**All 33 golden tests ran against the corpus on 2026-12-18**, on Windows 11
+(MSVC 19.44) and on Ubuntu 24.04 under WSL 2 (GCC 13.3, with mtools and
+`fsck.fat` required). 31 pass and 2 fail; the failures are real files that break
+a documented rule (see [`TEST_MATRIX.md`](TEST_MATRIX.md)).
+
+| Checked against the corpus | Not checked |
+| --- | --- |
+| KA1 and KAA reading, import, export, projects | The GUI: synthetic fixtures only |
+| KA1 rename | One-Single and one-Multi dumps; dumps of bank D, E or F: the corpus has none |
+| KAA bank builder on the 62 clean banks | Re-based or reordered banks |
+| KCA size, checksum and instrument numbers; Multi bank dumps | The meaning of the other Multi fields |
+| Single bank dumps: decoding, and re-encoding of 14 | Origin of the 42 `.SYX` files, one compilation of unverified source |
+| FAT12 reading, and rebuilding of 6 images | Rebuilding images with long names or subdirectories: refused |
+| | The device protocol: fake transport only |
+
+Some texts in the application (*Format Support*, the rename tooltip) still say
+that a format has not been checked against the corpus. They are older than this
+run and change together with the verification levels.
 
 **Nothing is `HardwareVerified`.** No file produced or read by this project has
 been loaded on a real K5000S. Until that happens, every claim here is about

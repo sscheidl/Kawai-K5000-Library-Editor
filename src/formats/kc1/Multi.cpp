@@ -187,10 +187,12 @@ MultiBank parseMultiBank(std::span<const std::uint8_t> bytes) {
 const FormatSupport& support() noexcept {
     static const FormatSupport descriptor{
         "KC1/KCA",
-        VerificationLevel::Experimental,
-        "Layout from Edisyn and k5ktools/KSynthLib (docs/FORMAT_NOTES.md); not yet "
-        "checked against a real KC1 or KCA. The corpus test in tests/golden has "
-        "not been run and reported.",
+        VerificationLevel::GoldenTested,
+        "Layout from Edisyn and k5ktools/KSynthLib (docs/FORMAT_NOTES.md). Corpus "
+        "run 2026-12-18: all 13 corpus KCA files read as 64 Multis, 832 of 832 "
+        "checksums hold, asserted by the corpus-gated golden tests in tests/golden. "
+        "The corpus holds no standalone KC1; a KC1 is read as one KCA slice. Field "
+        "meanings beyond the instrument number are still from code only.",
         VerificationLevel::Unsupported,
         "No Multi writer. A KC1 taken from a KCA is a byte-exact slice.",
         VerificationLevel::Unsupported,
