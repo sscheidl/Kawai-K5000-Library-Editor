@@ -8,6 +8,7 @@ add_executable(k5000_unit_tests
     test_ka1_writer.cpp
     test_kc1.cpp
     test_kaa_bank.cpp
+    test_kaa_writer.cpp
     test_library_import.cpp
     test_project.cpp
     test_sha256.cpp
