@@ -39,6 +39,12 @@
 // beyond their own source count - left behind by a larger patch that used to
 // occupy the slot. Length comes from the patch structure, nowhere else.
 //
+// KITS AWAY FROM THEIR HEADER. In 4 corpus slots, all in one bank, the ADD wave
+// kits do not follow the patch header. Only where the normal reading fails a kit
+// checksum and the kit pointers lead to a complete, intact set that belongs to
+// no other patch are the kits taken from there; it is reported (BankKitsDisplaced). The pointers then say
+// where the kits are, still not how many.
+//
 // Reproduce with: python tools/research/kaa_pointer_probe.py <corpus>
 
 #include "k5000/core/Diagnostics.h"
@@ -109,6 +115,10 @@ struct ExtractedPatch {
     int slot = 0;
     std::size_t fileOffset = 0;
     ka1::Single single;
+
+    /// Set when the ADD wave kits do not follow the header: where they start.
+    /// The payload is then the header and the kits, joined.
+    std::optional<std::size_t> displacedKitsOffset;
 
     /// Exactly `single.structuralSize` bytes, copied verbatim from the bank.
     /// Extraction is byte preservation: nothing is normalized, recomputed or

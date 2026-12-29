@@ -154,6 +154,7 @@ void importKaa(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
     report.occupiedSlotsFailed = static_cast<int>(extraction.failedSlots.size());
 
     bool allValid = true;
+    int displacedKits = 0;
     for (kaa::ExtractedPatch& patch : extraction.patches) {
         Preset preset;
         preset.single = std::move(patch.single);
@@ -164,6 +165,7 @@ void importKaa(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
         preset.containerSuspect = extraction.baseAddressSuspect;
         preset.payloadSha256 = toHex(sha256(preset.single.rawPayload));
         allValid = allValid && preset.single.validationState == ValidationState::Valid;
+        displacedKits += patch.displacedKitsOffset ? 1 : 0;
         ++report.presetsListed;
         if (preset.usable()) {
             ++report.presetsUsable;
@@ -171,7 +173,8 @@ void importKaa(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
         presets.push_back(std::move(preset));
     }
 
-    const bool clean = allValid && extraction.failedSlots.empty() && !extraction.baseAddressSuspect;
+    const bool clean =
+        allValid && displacedKits == 0 && extraction.failedSlots.empty() && !extraction.baseAddressSuspect;
     report.message = std::to_string(report.presetsListed) + " presets";
     if (clean) {
         report.outcome = FileOutcome::Imported;
@@ -189,6 +192,10 @@ void importKaa(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
         }
         if (!allValid) {
             report.message += "; some presets have validation issues";
+        }
+        if (displacedKits != 0) {
+            report.message += "; " + std::to_string(displacedKits) +
+                              " preset(s) with wave kits stored away from their header";
         }
     }
 }

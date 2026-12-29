@@ -117,6 +117,22 @@ TEST_CASE("formats corpus: ADD-kit pointers belong to their source", "[golden][k
     // The builder sets pointer 1+i for additive source i, at that source's
     // kit. On a live slot of a real bank every additive source's pointer must
     // say the same; a PCM source's pointer may be stale but is reported.
+    //
+    // The one known exception is a slot whose kits lie away from its header. The
+    // reader takes those kits from the pointers, so comparing the two again would
+    // prove nothing. Such a preset must be Valid and exist, byte for byte, in a
+    // SysEx dump - a source that knows nothing of this bank's pointers.
+    std::set<std::vector<std::uint8_t>> dumped;
+    for (const File& file : filesOf(".syx")) {
+        for (const sysex::Frame& frame : sysex::splitFrames(file.bytes, file.bytes.size() + 2).frames) {
+            for (const sysex::DumpSingle& single : sysex::decodeSingles(frame).singles) {
+                dumped.insert(single.single.rawPayload);
+            }
+        }
+    }
+    std::size_t displacedSlots = 0;
+    std::size_t displacedSources = 0;
+    std::size_t displacedDumped = 0;
     std::size_t addSources = 0;
     std::size_t agree = 0;
     std::size_t pcmSources = 0;
@@ -134,6 +150,12 @@ TEST_CASE("formats corpus: ADD-kit pointers belong to their source", "[golden][k
             const std::size_t row = static_cast<std::size_t>(patch.slot) * kaa::kPointersPerSlot * 4;
             const std::uint32_t pointer = get32(file.bytes, row);
             int kit = 0;
+            if (patch.displacedKitsOffset) {
+                ++displacedSlots;
+                displacedSources += static_cast<std::size_t>(patch.single.addSourceCount);
+                displacedDumped += dumped.count(patch.payload());
+                CHECK(patch.single.validationState == ValidationState::Valid);
+            }
             for (const ka1::SourceDescriptor& source : patch.single.sources) {
                 const std::uint32_t stored =
                     get32(file.bytes, row + static_cast<std::size_t>(source.index + 1) * 4);
@@ -144,7 +166,7 @@ TEST_CASE("formats corpus: ADD-kit pointers belong to their source", "[golden][k
                         static_cast<std::uint32_t>(ka1::addWaveKitOffset(patch.single.sourceCount, kit++));
                     if (stored == expected) {
                         ++agree;
-                    } else {
+                    } else if (!patch.displacedKitsOffset) {
                         WARN(file.path.string()
                              << " slot " << patch.slot + 1 << " source " << source.index + 1
                              << ": kit pointer does not follow the source rule");
@@ -156,10 +178,17 @@ TEST_CASE("formats corpus: ADD-kit pointers belong to their source", "[golden][k
             }
         }
     }
+    WARN("slots with kits away from their header: " << displacedSlots
+                                                    << ", also in a SysEx dump: " << displacedDumped);
     WARN("additive sources: " << addSources << ", pointer by source agrees: " << agree << "; PCM sources: "
                               << pcmSources << ", with a (stale) pointer set: " << pcmPointerSet);
     CHECK(addSources > 0); // the corpus has thousands; none means nothing was checked
-    CHECK(agree == addSources);
+    CHECK(agree + displacedSources == addSources);
+    if (filesOf(".kaa").size() == 76 && filesOf(".syx").size() == 42) {
+        CHECK(displacedSlots == 4);
+        CHECK(displacedSources == 6);
+        CHECK(displacedDumped == 4);
+    }
 }
 
 TEST_CASE("formats corpus: every clean bank rebuilds and reads back slot for slot", "[golden][kaa][writer]") {
@@ -169,6 +198,7 @@ TEST_CASE("formats corpus: every clean bank rebuilds and reads back slot for slo
     std::size_t notClean = 0;
     std::size_t sameLayout = 0;
     std::size_t kitPointerDifferences = 0;
+    std::size_t displaced = 0;
     for (const File& file : filesOf(".kaa")) {
         const kaa::BankResult bank = kaa::parseBank(file.bytes);
         if (!bank.usable) {
@@ -199,6 +229,10 @@ TEST_CASE("formats corpus: every clean bank rebuilds and reads back slot for slo
         // its patch pointer as in the original bank: the builder follows the
         // instrument's rule, not just its own reader.
         for (const kaa::ExtractedPatch& p : x.patches) {
+            if (p.displacedKitsOffset) {
+                ++displaced; // the builder puts these kits behind their header again
+                continue;
+            }
             const std::size_t row = static_cast<std::size_t>(p.slot) * kaa::kPointersPerSlot * 4;
             for (const ka1::SourceDescriptor& source : p.single.sources) {
                 if (source.type != ka1::SourceType::Additive) {
@@ -228,6 +262,10 @@ TEST_CASE("formats corpus: every clean bank rebuilds and reads back slot for slo
     CHECK(clean > 0); // otherwise the builder met no real bank at all
     CHECK(rebuilt == clean);
     CHECK(kitPointerDifferences == 0);
+    if (filesOf(".kaa").size() == 76) {
+        CHECK(clean == 63);
+        CHECK(displaced == 4);
+    }
 }
 
 // --- KC1 / KCA -------------------------------------------------------------

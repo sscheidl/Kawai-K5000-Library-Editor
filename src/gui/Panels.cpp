@@ -374,7 +374,8 @@ void InspectorPanel::showPreset(const PresetPtr& preset, std::optional<SlotRef> 
                     "preset stays in the project as a placeholder. Restore the file and reopen the project.");
     } else if (preset->sourceState == SourceState::Changed) {
         lines << tr(
-            "The source file no longer holds the bytes this project recorded. Nothing was swapped in "
+            "The source file no longer reads as the bytes this project recorded: the file changed, or this "
+            "version reads it differently. Nothing was swapped in "
             "silently. To use what the file holds now, import it again - for a bank file, first remove "
             "its other entries from the Library.");
     }

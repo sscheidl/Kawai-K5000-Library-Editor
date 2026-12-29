@@ -73,6 +73,8 @@ std::string_view toString(DiagnosticCode code) noexcept {
         return "ADD wave kit pointer set beyond the source count (stale)";
     case DiagnosticCode::BankSlotUnreadable:
         return "slot could not be read";
+    case DiagnosticCode::BankKitsDisplaced:
+        return "ADD wave kits do not follow their patch header; read where the slot's pointers place them";
     case DiagnosticCode::BankBaseAddressSuspect:
         return "every occupied slot failed its checksum - the derived base address is suspect";
     case DiagnosticCode::ImageUnexpectedSize:

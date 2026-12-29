@@ -11,8 +11,8 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | KA1 import | yes | yes | yes | — | Read-only. Most common-data bytes remain unidentified. Library import path run over the whole corpus (2026-12-17); the GUI on top of it only on synthetic fixtures |
 | KA1 export | partial | yes | yes | — | All 5007 usable corpus presets exported, read back byte-identical and re-imported with the same hashes and states. Byte-exact copy of an imported payload to a new file, read back and reparsed. **Not a serializer**; renaming is the separate row below |
 | KA1 rename (E2b) | yes, `GoldenTested` (2026-12-18), behind its switch | yes | yes (2026-12-18) | — | Name-only writer: name and checksum change, nothing else. Unit-tested on synthetic patches (every printable character in every position, random unidentified bytes, every refusal); all 6301 `Valid` corpus presets renamed and re-imported, 0 failures. Unknown whether the K5000 expects any other byte to change with the name |
-| KAA import | yes | yes | yes | — | Base = smallest non-zero pointer, validated by checksum on 4072 patches; gap contents unknown. In 4 slots of one bank the kits do not follow the header: cut wrongly, shown as `ChecksumMismatch` |
-| KAA export (E2c) | yes, `Experimental` | yes | partial: rebuild passes, pointer rule **fails** on 6 of 6360 sources | — | Bank builder: slot order, kit pointers by source, zero fill, verified by the reader. All 62 clean corpus banks rebuilt with every kit pointer placed as in the original; 13 banks with a failing wave-kit checksum and 1 with an unsupported wave number are refused. Re-based layout untested on a K5000 |
+| KAA import | yes | yes | yes | — | Base = smallest non-zero pointer, validated by checksum on 4072 patches; gap contents unknown. In 4 slots of one bank the kits do not follow the header; they are read through the kit pointers and reported (2026-12-29) |
+| KAA export (E2c) | yes, `Experimental` | yes | yes (2026-12-29) | — | Bank builder: slot order, kit pointers by source, zero fill, verified by the reader. All 63 clean corpus banks rebuilt with every kit pointer placed as in the original (kits stored away from their header go back behind it); 12 banks with a failing wave-kit checksum and 1 with an unsupported wave number are refused. Re-based layout untested on a K5000 |
 | KAA → KA1 mass export | yes | yes | yes | — | Byte-exact extraction; 2210 payloads reproduce a standalone KA1 exactly. GUI batch export uses the same exporter |
 | KAA → SYX mass export | yes, `Experimental` | yes | partial | — | `to-syx` / Save Bank as SysEx: one bank dump, framing only. Layout matches three third-party captures and 20 of 34 corpus dumps |
 | KA1/SYX mass import | yes | yes | yes | — | KA1, KAA and SYX (one-Single and bank dumps): files, folders (recursive), per-file report, cancel. KA1/KAA: one report per corpus file, re-import adds nothing. The 42 corpus SYX files add 1672 Singles, 1670 of them usable (6677 of 6702 presets in all, every one exported and re-read byte-identical). 8 of the files hold only Multis. |
@@ -54,7 +54,7 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 221 |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 226 |
 | Golden (Catch2, private corpus) | `tests/golden` | **no - all 33 skip** | 33 (8 parser, 8 library, 5 disk image, 5 KA1 rename, 2 SysEx survey, 5 bank builder / Multi / SysEx) |
 | GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 50 cases in one CTest entry |
 
@@ -78,6 +78,11 @@ project's code.
 1 skipped. The SysEx test now fails on one dump (a surplus patch) instead of 14.
 It was extended: a dump with leftover blocks must be accounted for to the last
 byte, and 531 of the 545 Singles in such dumps must match a KA1 or KAA patch.
+
+**2026-12-29, after the KAA reader fix, Windows only:** 31 passed, 1 failed,
+1 skipped. Only the SysEx test still fails, on that one dump. The KAA pointer test
+passes: the 6 sources that broke the rule are read through their pointers, and the
+4 presets must exist byte for byte in a SysEx dump.
 
 ## Reference corpus
 

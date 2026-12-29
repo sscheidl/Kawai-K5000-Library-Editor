@@ -300,6 +300,7 @@ TEST_CASE("library corpus: every preset holds exactly the bytes of its source",
     std::size_t fromSyx = 0;
     std::size_t hashMismatch = 0;
     std::size_t notInSource = 0;
+    std::size_t inTwoRuns = 0;
     std::set<std::pair<fs::path, int>> slotsSeen;
     std::set<std::uint64_t> ids;
 
@@ -342,8 +343,20 @@ TEST_CASE("library corpus: every preset holds exactly the bytes of its source",
             CHECK(*preset->sourceSlot < kaa::kSlotCount);
             CHECK(slotsSeen.insert({preset->sourceFile, *preset->sourceSlot}).second);
             // Located without the extractor's offsets: the payload must occur in
-            // the bank file as one contiguous run.
-            if (std::search(source.begin(), source.end(), payload.begin(), payload.end()) == source.end()) {
+            // the bank file as one contiguous run - or, in the few slots whose
+            // wave kits lie away from their header, as header and kits apart.
+            const auto occurs = [&source](auto from, auto to) {
+                return std::search(source.begin(), source.end(), from, to) != source.end();
+            };
+            if (occurs(payload.begin(), payload.end())) {
+                continue;
+            }
+            const auto kits =
+                payload.begin() + static_cast<std::ptrdiff_t>(ka1::patchSize(preset->single.sourceCount, 0));
+            if (preset->single.validationState == ValidationState::Valid && kits != payload.end() &&
+                occurs(payload.begin(), kits) && occurs(kits, payload.end())) {
+                ++inTwoRuns;
+            } else {
                 ++notInSource;
                 WARN(preset->sourceFile.string()
                      << " slot " << *preset->sourceSlot + 1 << ": payload does not occur in the bank file");
@@ -361,6 +374,11 @@ TEST_CASE("library corpus: every preset holds exactly the bytes of its source",
     CHECK(ids.count(0) == 0);
     CHECK(hashMismatch == 0);
     CHECK(notInSource == 0);
+    // Four slots are read that way; two of their presets also exist in one piece
+    // elsewhere in the same bank file.
+    if (isSurveyedCorpus(w)) {
+        CHECK(inTwoRuns == 2);
+    }
 }
 
 TEST_CASE("library corpus: payload hashes agree with the independently generated manifest",
@@ -488,14 +506,15 @@ TEST_CASE("library corpus: which presets may be placed or exported", "[golden][l
     }
 
     // Measured 2026-12-17 on the surveyed corpus: 958 loose singles (963 files,
-    // 5 not traversable) plus 4072 bank slots. Of those, 4971 Valid and 36
-    // ChecksumMismatch are usable; 2 UnsupportedVariant, 1 StructurallyAmbiguous
+    // 5 not traversable) plus 4072 bank slots. Of those, 4975 Valid and 32
+    // ChecksumMismatch are usable (4971 and 36 until the reader found the kits of
+    // four bank slots, 2026-12-29); 2 UnsupportedVariant, 1 StructurallyAmbiguous
     // and 20 Malformed are listed for inspection only.
     if (isSurveyedCorpus(w)) {
         CHECK(nativePresets == 5030);
         CHECK(nativeUsable == 5007);
-        CHECK(states[ValidationState::Valid] == 4971);
-        CHECK(states[ValidationState::ChecksumMismatch] == 36);
+        CHECK(states[ValidationState::Valid] == 4975);
+        CHECK(states[ValidationState::ChecksumMismatch] == 32);
     }
 }
 

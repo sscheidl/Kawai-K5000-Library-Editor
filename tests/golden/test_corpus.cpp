@@ -373,6 +373,13 @@ TEST_CASE("corpus: fragmented banks do not leak padding into payloads", "[golden
         std::vector<std::pair<std::size_t, std::size_t>> spans;
         spans.reserve(extraction.patches.size());
         for (const auto& patch : extraction.patches) {
+            if (patch.displacedKitsOffset) {
+                // Header and kits lie apart; each part must keep clear of the rest.
+                const std::size_t header = ka1::patchSize(patch.single.sourceCount, 0);
+                spans.emplace_back(patch.fileOffset, header);
+                spans.emplace_back(*patch.displacedKitsOffset, patch.single.structuralSize - header);
+                continue;
+            }
             spans.emplace_back(patch.fileOffset, patch.single.structuralSize);
         }
         std::sort(spans.begin(), spans.end());

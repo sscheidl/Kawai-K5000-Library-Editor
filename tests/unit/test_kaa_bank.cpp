@@ -4,6 +4,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+
 using namespace k5000;
 using k5000::test::BankEntry;
 using k5000::test::SourceSpec;
@@ -133,6 +135,162 @@ TEST_CASE("INVARIANT A: a stale ADD-kit pointer does not lengthen the patch", "[
     CHECK(extraction.patches[0].single.structuralSize == 254);
     CHECK(extraction.patches[0].payload() == payload);
     CHECK(extraction.patches[0].payload().size() != 254 + ka1::kAddWaveKitSize);
+}
+
+namespace {
+
+void setPointer(test::BuiltBank& bank, int slot, int column, std::uint32_t value) {
+    const std::size_t at = static_cast<std::size_t>(slot * kaa::kPointersPerSlot + column) * 4;
+    for (std::size_t i = 0; i < 4; ++i) {
+        bank.bytes[at + i] = static_cast<std::uint8_t>(value >> (24 - 8 * i));
+    }
+}
+
+/// Slot 2 of 3 holds `patch` with `gap` foreign bytes between its header and its
+/// kits, and kit pointers that skip them - as in one corpus bank.
+struct DisplacedBank {
+    std::vector<std::uint8_t> before = test::makeSingle("Before", {pcm, add}, 0x11);
+    std::vector<std::uint8_t> patch = test::makeSingle("Moved", {add, pcm, add}, 0x22);
+    std::vector<std::uint8_t> after = test::makeSingle("After", {add, add, add}, 0x33);
+    std::size_t header = ka1::addWaveKitOffset(3, 0);
+    test::BuiltBank built;
+    std::uint32_t pointer = 0; ///< of slot 2
+
+    explicit DisplacedBank(std::size_t gap) {
+        std::vector<std::uint8_t> stored(patch.begin(), patch.begin() + static_cast<std::ptrdiff_t>(header));
+        stored.insert(stored.end(), gap, 0x55);
+        stored.insert(stored.end(), patch.begin() + static_cast<std::ptrdiff_t>(header), patch.end());
+        built = test::makeBank({{0, before, 0, {}}, {1, stored, 0, {}}, {2, after, 0, {}}});
+        pointer = built.baseAddress + static_cast<std::uint32_t>(before.size());
+        setKits(static_cast<std::uint32_t>(header + gap));
+    }
+    /// Point sources 1 and 3 at kits `distance` bytes behind the patch start.
+    void setKits(std::uint32_t distance) {
+        setPointer(built, 1, 1, pointer + distance);
+        setPointer(built, 1, 3, pointer + distance + 806);
+    }
+    [[nodiscard]] std::size_t kitsAt(std::size_t gap) const { return built.offsets[1] + header + gap; }
+    [[nodiscard]] kaa::ExtractionResult extract() const {
+        const auto parsed = kaa::parseBank(built.bytes);
+        REQUIRE(parsed.usable);
+        auto x = kaa::extractAll(parsed.bank, built.bytes);
+        REQUIRE(x.patches.size() == 3);
+        CHECK(x.patches[0].payload() == before); // never affected by its neighbour
+        CHECK(x.patches[2].payload() == after);
+        return x;
+    }
+    /// The pointers were not followed: the slot reads as it always did.
+    void checkNotFollowed() const {
+        const auto x = extract();
+        CHECK_FALSE(x.patches[1].displacedKitsOffset);
+        const auto at = built.bytes.begin() + static_cast<std::ptrdiff_t>(built.offsets[1]);
+        CHECK(std::equal(x.patches[1].payload().begin(), x.patches[1].payload().end(), at));
+        CHECK(x.patches[1].single.validationState == ValidationState::ChecksumMismatch);
+    }
+};
+
+} // namespace
+
+TEST_CASE("wave kits away from their header are read through the slot's pointers", "[kaa][displaced]") {
+    for (const std::size_t gap : {std::size_t{1}, std::size_t{340}, std::size_t{806}}) {
+        CAPTURE(gap);
+        const DisplacedBank bank(gap);
+        const auto x = bank.extract();
+        CHECK(x.failedSlots.empty());
+        CHECK(x.patches[1].payload() == bank.patch);
+        CHECK(x.patches[1].single.validationState == ValidationState::Valid);
+        CHECK(x.patches[1].fileOffset == bank.built.offsets[1]);
+        CHECK(x.patches[1].displacedKitsOffset == bank.kitsAt(gap));
+        CHECK_FALSE(x.patches[0].displacedKitsOffset);
+        // The bank is unusual and says so, once, naming the slot.
+        CHECK(x.validationState == ValidationState::UnsupportedVariant);
+        REQUIRE(x.diagnostics.size() == 1);
+        CHECK(x.diagnostics[0].code == DiagnosticCode::BankKitsDisplaced);
+        CHECK(x.diagnostics[0].detail == "slot 2");
+    }
+}
+
+TEST_CASE("kit pointers are not followed without a complete, intact set of kits", "[kaa][displaced]") {
+    DisplacedBank bank(340);
+    SECTION("one of the kits they name is damaged") {
+        bank.built.bytes[bank.kitsAt(340) + ka1::kAddWaveKitSize + 5] ^= 1;
+        bank.checkNotFollowed();
+    }
+    SECTION("one pointer is missing") {
+        setPointer(bank.built, 1, 3, 0);
+        bank.checkNotFollowed();
+    }
+    SECTION("the pointers are not one run in source order") {
+        setPointer(bank.built, 1, 1, bank.pointer + static_cast<std::uint32_t>(bank.header) + 340 + 806);
+        setPointer(bank.built, 1, 3, bank.pointer + static_cast<std::uint32_t>(bank.header) + 340);
+        bank.checkNotFollowed();
+    }
+    SECTION("they name intact kits of the next patch") {
+        const std::size_t kits = bank.built.offsets[2] + ka1::addWaveKitOffset(3, 0);
+        bank.setKits(static_cast<std::uint32_t>(kits - bank.built.offsets[1]));
+        bank.checkNotFollowed();
+    }
+    SECTION("they name intact kits of a patch whose slot was cleared") {
+        // Its bytes are still there, between this patch and the next one.
+        const auto deleted = test::makeSingle("Deleted", {add, add, add}, 0x44);
+        bank.built = test::makeBank(
+            {{0, bank.before, 0, {}}, {1, bank.patch, 0, {}}, {2, bank.after, deleted.size(), deleted}});
+        bank.built.bytes[bank.kitsAt(0) + 5] ^= 1;
+        bank.built.bytes[bank.kitsAt(0) + ka1::kAddWaveKitSize + 5] ^= 1;
+        const std::size_t kits = bank.patch.size() + ka1::addWaveKitOffset(3, 0);
+        bank.setKits(static_cast<std::uint32_t>(kits)); // its first two kits
+        bank.checkNotFollowed();
+        bank.setKits(static_cast<std::uint32_t>(kits + ka1::kAddWaveKitSize)); // its last two
+        bank.checkNotFollowed();
+    }
+    SECTION("a kit in the normal place is intact and not one of them") {
+        bank = DisplacedBank(2 * ka1::kAddWaveKitSize + 40);
+        const auto kits = bank.built.bytes.begin() + static_cast<std::ptrdiff_t>(bank.kitsAt(0));
+        std::copy_n(kits + 2 * ka1::kAddWaveKitSize + 40, ka1::kAddWaveKitSize, kits);
+        bank.checkNotFollowed();
+    }
+    SECTION("they name an intact kit in front of the patch") {
+        const std::size_t kit = bank.built.offsets[0] + ka1::addWaveKitOffset(2, 0);
+        bank.setKits(static_cast<std::uint32_t>(kit) - static_cast<std::uint32_t>(bank.built.offsets[1]));
+        bank.checkNotFollowed();
+    }
+    SECTION("they lead outside the data region") {
+        bank.setKits(static_cast<std::uint32_t>(kaa::kDataRegionSize));
+        bank.checkNotFollowed();
+        bank.setKits(0xF0000000u);
+        bank.checkNotFollowed();
+    }
+    SECTION("the used data ends before them") {
+        const std::uint32_t end = bank.pointer + static_cast<std::uint32_t>(bank.header) + 340 + 806;
+        for (std::size_t i = 0; i < 4; ++i) {
+            bank.built.bytes[kaa::kEndOfDataPointerOffset + i] =
+                static_cast<std::uint8_t>(end >> (24 - 8 * i));
+        }
+        bank.checkNotFollowed();
+    }
+    SECTION("the header itself fails its checksum") {
+        bank.built.bytes[bank.built.offsets[1] + ka1::kNameOffset] ^= 1;
+        bank.checkNotFollowed();
+    }
+}
+
+TEST_CASE("intact kits behind the header win over differing pointers", "[kaa][displaced]") {
+    DisplacedBank bank(0);
+    // Behind the patch: a second intact pair of kits that the pointers name.
+    const auto decoy = test::makeSingle("Decoy", {add, add}, 0x44);
+    bank.built = test::makeBank(
+        {{0, bank.before, 0, {}}, {1, bank.patch, 0, {}}, {2, bank.after, decoy.size(), decoy}});
+    bank.setKits(static_cast<std::uint32_t>(bank.patch.size() + ka1::addWaveKitOffset(2, 0)));
+    const auto x = bank.extract();
+    CHECK(x.patches[1].payload() == bank.patch);
+    CHECK_FALSE(x.patches[1].displacedKitsOffset);
+    CHECK(x.validationState == ValidationState::Valid);
+}
+
+TEST_CASE("a patch with a damaged kit in its normal place stays as it is", "[kaa][displaced]") {
+    DisplacedBank bank(0); // pointers and structure agree
+    bank.built.bytes[bank.kitsAt(0) + 5] ^= 1;
+    bank.checkNotFollowed();
 }
 
 TEST_CASE("a bank whose every slot fails its checksum reports the base, not the slots", "[kaa][malformed]") {

@@ -52,6 +52,7 @@ enum class DiagnosticCode {
     BankPatchExceedsDataRegion,
     BankStaleAddKitPointer,
     BankSlotUnreadable,
+    BankKitsDisplaced,
     BankBaseAddressSuspect,
     ImageUnexpectedSize,
     ImageBootSignatureMissing,
