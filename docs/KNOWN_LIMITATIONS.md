@@ -74,7 +74,7 @@ presets as SysEx (stages E2c, E4).
   decision (issue 3, E4). There is no flash write, backup, reset or retry: a
   dump sent to a K5000 would go to its working memory only.
 - **SysEx facts are partly unconfirmed.** The Single dump layouts match three
-  third-party captures but only 20 of 34 corpus bank dumps; the Multi bank dump
+  third-party captures and 20 of 34 corpus bank dumps; 13 more hold leftover blocks, which are skipped; the Multi bank dump
   is confirmed by 8 corpus files. The one-Multi dump, the write replies
   (complete/error) and the identity reply are from code only. A `.SYX` file with Multi dumps is
   opened on the Multis page, not imported as Singles.
@@ -135,13 +135,16 @@ ambiguous ADD count, an unsupported wave kit number, or any slot of a bank whose
 base address is suspect - is shown for inspection only. A wrong stored checksum
 alone does *not* block a preset: it is preserved as found.
 
-**SysEx bank dumps that break the documented layout are read only in part.** 14
-of the 34 corpus bank dumps do: 13 hold surplus wave kits, 1 holds one patch more
-than its tone map says. Of 1672 announced Singles, 307 are reported as
-unreadable. Worse, the Single just before a surplus gets the wrong kits (11
-cases), and twice the reader took part of a surplus block for a preset, one of
-them usable. Neither of these two is `Valid`. **Treat a preset with a checksum
-mismatch from a SysEx bank dump as unreliable.** No MIDI port is ever opened.
+**One kind of irregular SysEx bank dump is not fully read.** 13 of the 34 corpus
+bank dumps hold leftover wave-kit blocks after a patch. They are skipped and
+reported, and every announced Single is read. If the leftovers allow more than one
+reading of a slot, that slot is left out and reported, not guessed at. This can
+happen to a preset whose own wave kits are damaged. A dump that no such reading
+explains is read up to the first patch that cannot be located; a Single with a
+checksum mismatch from it (the dump is reported `Malformed`) is unreliable.
+One more corpus dump holds one patch more
+than its tone map says: the last one is not read, and slots may be off by one.
+No MIDI port is ever opened.
 
 **In rare banks a preset gets the wrong wave kits.** In 4 of 4072 corpus slots,
 all in one bank, the kits do not directly follow the patch header. The reader

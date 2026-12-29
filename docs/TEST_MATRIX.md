@@ -15,7 +15,7 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | KAA export (E2c) | yes, `Experimental` | yes | partial: rebuild passes, pointer rule **fails** on 6 of 6360 sources | — | Bank builder: slot order, kit pointers by source, zero fill, verified by the reader. All 62 clean corpus banks rebuilt with every kit pointer placed as in the original; 13 banks with a failing wave-kit checksum and 1 with an unsupported wave number are refused. Re-based layout untested on a K5000 |
 | KAA → KA1 mass export | yes | yes | yes | — | Byte-exact extraction; 2210 payloads reproduce a standalone KA1 exactly. GUI batch export uses the same exporter |
 | KAA → SYX mass export | yes, `Experimental` | yes | partial | — | `to-syx` / Save Bank as SysEx: one bank dump, framing only. Layout matches three third-party captures and 20 of 34 corpus dumps |
-| KA1/SYX mass import | yes | yes | yes | — | KA1, KAA and SYX (one-Single and bank dumps): files, folders (recursive), per-file report, cancel. KA1/KAA: one report per corpus file, re-import adds nothing. The 42 corpus SYX files add 1365 Singles, 1362 of them usable (6369 of 6395 presets in all, every one exported and re-read byte-identical). Two of the 1365 are misread surplus data, not presets; 8 of them hold only Multis. 307 Singles in irregular dumps are not read |
+| KA1/SYX mass import | yes | yes | yes | — | KA1, KAA and SYX (one-Single and bank dumps): files, folders (recursive), per-file report, cancel. KA1/KAA: one report per corpus file, re-import adds nothing. The 42 corpus SYX files add 1672 Singles, 1670 of them usable (6677 of 6702 presets in all, every one exported and re-read byte-identical). 8 of the files hold only Multis. |
 | Bank A editing | yes | yes | n/a | n/a | Place, move, copy, swap, clear, compact, sort; persisted in projects; written as KAA/SYX only behind the experimental switch |
 | Bank D editing | yes | yes | n/a | n/a | Same code path as Bank A |
 | Bank E / F editing (ME-1) | yes | yes | n/a | — | Same code path; shown only when the user marks an ME-1 installed. ME-1 cannot be detected without MIDI |
@@ -25,7 +25,7 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | KCA mass export | yes, `Experimental` | yes | — | — | `k5000cli kca-extract --experimental <file> <dir>`: byte-exact KC1 slices |
 | Multi reference management | partial | yes | n/a | — | Multis page resolves every section against the workspace; changes to referenced slots are announced. Not enforced, not persisted |
 | Single SysEx | yes, `Experimental` | yes | — | — | Decode, encode, re-encode byte for byte on synthetic data. The corpus has no one-Single dump |
-| Bank SysEx | yes, `Experimental` | yes | **fails**: 14 of 34 dumps deviate | — | Tone map + KA1 images in slot order. 14 of 14 dumps with only `Valid` patches re-encode byte for byte; 13 dumps hold surplus wave kits and 1 a surplus patch; they are read in part, 11 Singles with wrong kits. Bank B (K5000W ROM) not read |
+| Bank SysEx | yes, `Experimental` | yes | **fails** on 1 of 34 dumps | — | Tone map + KA1 images in slot order. 14 of 14 dumps with only `Valid` patches re-encode byte for byte; 13 dumps hold leftover wave-kit blocks, which are skipped and reported (2026-12-19); all 1672 announced Singles are read. 1 dump holds a patch more than its tone map says and keeps the test red. Bank B (K5000W ROM) not read |
 | Multi SysEx | partial, `Experimental` | yes | yes, reading bank dumps | — | 8 corpus bank dumps have the documented size, 512 of 512 checksums hold. One-Multi dump from code only |
 | SysEx device protocol (E4) | yes, fake transport only | yes | n/a | — | Requests, bank dumps in pieces, stale/late/foreign replies, cancel, port errors, write replies, identity - all against a simulated K5000. No real port adapter |
 | Windows Explorer drag-in | partial | yes | n/a | n/a | Files and folders onto the Library (and onto a bank, which imports to the Library). Tested with synthetic drop events, not with Explorer itself |
@@ -54,7 +54,7 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 216 |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 221 |
 | Golden (Catch2, private corpus) | `tests/golden` | **no - all 33 skip** | 33 (8 parser, 8 library, 5 disk image, 5 KA1 rename, 2 SysEx survey, 5 bank builder / Multi / SysEx) |
 | GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 50 cases in one CTest entry |
 
@@ -73,6 +73,11 @@ The same two tests fail on both: *ADD-kit pointers belong to their source* and
 break a documented rule ([`FORMAT_NOTES.md`](FORMAT_NOTES.md)); they were not
 relaxed. An AddressSanitizer/UBSan build of all 33 reports nothing in this
 project's code.
+
+**2026-12-19, after the decoder fix, Windows only:** again 30 passed, 2 failed,
+1 skipped. The SysEx test now fails on one dump (a surplus patch) instead of 14.
+It was extended: a dump with leftover blocks must be accounted for to the last
+byte, and 531 of the 545 Singles in such dumps must match a KA1 or KAA patch.
 
 ## Reference corpus
 
