@@ -169,6 +169,12 @@ struct DecodedSingles {
 /// every patch is still returned as an unbroken run of bytes of the message. A
 /// slot that the leftovers allow to be read in more than one way is listed in
 /// unreadableSlots (SysexPatchAmbiguous) instead of being guessed at.
+///
+/// One real dump holds one patch more than its tone map marks. If the marked
+/// slots have no gap, the last patch is reported (SysexUnannouncedPatch, offset
+/// in the message) and not returned: the dump does not say which slot it has.
+/// The dump is StructurallyAmbiguous, because the tone map may also be right and
+/// another patch the extra one; those behind it would then be one slot off.
 [[nodiscard]] DecodedSingles decodeSingles(const Frame& frame);
 
 struct DumpMulti {

@@ -74,7 +74,7 @@ presets as SysEx (stages E2c, E4).
   decision (issue 3, E4). There is no flash write, backup, reset or retry: a
   dump sent to a K5000 would go to its working memory only.
 - **SysEx facts are partly unconfirmed.** The Single dump layouts match three
-  third-party captures and 20 of 34 corpus bank dumps; 13 more hold leftover blocks, which are skipped; the Multi bank dump
+  third-party captures and 20 of 34 corpus bank dumps; 13 more hold leftover blocks, which are skipped, and one lacks a tone-map bit; the Multi bank dump
   is confirmed by 8 corpus files. The one-Multi dump, the write replies
   (complete/error) and the identity reply are from code only. A `.SYX` file with Multi dumps is
   opened on the Multis page, not imported as Singles.
@@ -145,8 +145,12 @@ reading of a slot, that slot is left out and reported, not guessed at. This can
 happen to a preset whose own wave kits are damaged. A dump that no such reading
 explains is read up to the first patch that cannot be located; a Single with a
 checksum mismatch from it (the dump is reported `Malformed`) is unreliable.
-One more corpus dump holds one patch more
-than its tone map says: the last one is not read, and slots may be off by one.
+One more corpus dump holds one patch more than it announces, because its tone map
+lacks the bit of slot 128. Its announced patches are read; the last one is named in the report but not
+imported.
+In another dump of this kind the extra patch could lie in between, and the patches
+behind it would be one slot off. The dump cannot show which it is, so it is reported
+as `StructurallyAmbiguous`, or as `Malformed` if its announced slots have a gap.
 No MIDI port is ever opened.
 
 **In rare banks the wave kits of a preset lie away from its header.** This is the
@@ -226,9 +230,8 @@ checkout therefore proves less than a local run does.
 **All 33 golden tests ran against the corpus on 2026-12-18**, on Windows 11
 (MSVC 19.44) and on Ubuntu 24.04 under WSL 2 (GCC 13.3, with mtools and
 `fsck.fat` required). 31 passed and 2 failed; the failures were real files that
-break a documented rule. Since the reader fixes of 2026-12-19 and 2026-12-29, checked on
-Windows only, one still fails: a SysEx dump with a patch too many (see
-[`TEST_MATRIX.md`](TEST_MATRIX.md)).
+break a documented rule. Since the reader fixes of 2026-12-19 to 2026-12-30, checked
+on Windows only, none fails (see [`TEST_MATRIX.md`](TEST_MATRIX.md)).
 
 | Checked against the corpus | Not checked |
 | --- | --- |

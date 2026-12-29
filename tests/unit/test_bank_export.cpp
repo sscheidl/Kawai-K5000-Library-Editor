@@ -76,6 +76,23 @@ TEST_CASE("a .SYX file's Single dumps are imported with bank and slot", "[syx][i
     CHECK(r.presets[2].usable());
 }
 
+TEST_CASE("a dump with one patch more than it announces is imported without that patch", "[syx][import]") {
+    TempDir dir;
+    const auto first = makeSingle("First", {{false, 400}});
+    auto dump = sysex::encodeSingleBlock(0, sysex::SingleBank::A,
+                                         {{0, first}, {127, makeSingle("Last", {{false, 401}})}})
+                    .frame;
+    dump[8 + 18] = 0; // the tone-map byte of slots 127 and 128
+    const ImportResult result = importPaths({dir.write("EXTRA.SYX", dump)});
+    REQUIRE(result.presets.size() == 1);
+    CHECK(result.presets[0].sourceSlot == 0);
+    CHECK(result.presets[0].single.rawPayload == first);
+    REQUIRE(result.files.size() == 1);
+    CHECK(result.files[0].outcome == FileOutcome::ImportedWithIssues);
+    CHECK(result.files[0].occupiedSlotsFailed == 0);
+    CHECK(result.files[0].message.find("the last one (\"Last\") was left out") != std::string::npos);
+}
+
 TEST_CASE("a damaged or foreign .SYX file is reported", "[syx][import]") {
     TempDir dir;
     auto bad = sysex::encodeOneSingle(0, sysex::SingleBank::A, 0, makeSingle("X", {add})).frame;

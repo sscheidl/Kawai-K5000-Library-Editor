@@ -86,30 +86,57 @@ def choose(readings: set[bytes]):
     return intact[0] if len(intact) == 1 else None
 
 
-def known_patches(paths) -> set[bytes]:
-    """Every KA1 payload and every bank slot, cut structurally."""
+def known_patches(paths):
+    """Every KA1 payload and every bank slot, cut structurally; and the banks as
+    {slot: patch}."""
     known = set()
+    banks = []
     for item in k5.load(paths, suffixes=(".ka1", ".kaa")):
-        starts = [0]
+        starts = {0: 0}
         if item.name.lower().endswith(".kaa"):
             if len(item.data) != k5.KAA_FILE_SIZE:
                 continue
             rows = k5.kaa_pointer_table(item.data)
             base = k5.kaa_base(rows)
-            starts = [k5.kaa_offset(row[0], base) for row in rows if row[0]]
-        for at in starts:
+            starts = {slot: k5.kaa_offset(row[0], base) for slot, row in enumerate(rows, 1) if row[0]}
+            banks.append({})
+        for slot, at in starts.items():
             st = k5.analyse(item.data[at:at + MAX_PATCH])
             if st.ok:
                 known.add(item.data[at:at + st.size])
-    return known
+                if slot:
+                    banks[-1][slot] = item.data[at:at + st.size]
+    return known, banks
+
+
+def same_slots(body: bytes, starts, banks) -> bool:
+    """Is there a KAA bank with the same patch headers in exactly the marked
+    slots? Headers only: a damaged kit says nothing about the slot."""
+    def head(patch: bytes) -> bytes:
+        return patch[:k5.COMMON_SIZE + k5.SOURCE_SIZE * patch[k5.SOURCE_COUNT_OFF]]
+    marked = [7 * i + bit + 1 for i in range(TONE_MAP) for bit in range(7) if body[i] >> bit & 1]
+    dump = {slot: head(body[at:at + MAX_PATCH]) for slot, at in zip(marked, starts)}
+    return any(dump.keys() == bank.keys() and all(head(bank[s]) == dump[s] for s in dump) for bank in banks)
+
+
+def missing_slot(body: bytes, banks):
+    """The dump holds one patch more than its tone map marks. Which slot is it,
+    according to a KAA bank that gives this very dump but for the tone map?"""
+    marked = {7 * i + bit + 1 for i in range(TONE_MAP) for bit in range(7) if body[i] >> bit & 1}
+    for bank in banks:
+        extra = set(bank) - marked
+        if len(extra) == 1 and marked < set(bank) \
+                and b"".join(bank[slot] for slot in sorted(bank)) == body[TONE_MAP:]:
+            return extra.pop()
+    return None
 
 
 def main() -> int:
     if len(sys.argv) < 2:
         print("usage: python tools/research/syx_bank_probe.py <corpus-dir-or-zip> [...]")
         return 2
-    known = known_patches(sys.argv[1:])
-    skipped = dumps = follow = solved = extra_patch = unexplained = announced = blocks = 0
+    known, banks = known_patches(sys.argv[1:])
+    skipped = dumps = follow = solved = extra_patch = confirmed = unexplained = announced = blocks = 0
     for item in k5.load(sys.argv[1:], suffixes=(".syx",)):
         d = item.data
         if len(d) < HEADER + TONE_MAP + 1 or d[:2] != b"\xF0\x40" or d[3:7] != BLOCK_SINGLE \
@@ -122,6 +149,10 @@ def main() -> int:
         announced += tones
         if regular(body, tones):
             follow += 1
+            starts = [TONE_MAP]
+            for _ in range(tones - 1):
+                starts.append(starts[-1] + k5.analyse(body[starts[-1]:starts[-1] + MAX_PATCH]).size)
+            confirmed += same_slots(body, starts, banks)
             continue
         found = splits(body, tones)
         if not found:
@@ -129,11 +160,13 @@ def main() -> int:
             extra_patch += extra
             unexplained += not extra
             print(f"  fixture {item.fixture_id}: tone map {tones}, no split"
-                  + (", but one patch more fits exactly" if extra else ""))
+                  + (f", but one patch more fits exactly; slot in the matching KAA bank: "
+                     f"{missing_slot(body, banks)}" if extra else ""))
             continue
         patches = [choose({body[at:at + size] for at, size, _ in slot})
                    for slot in zip(*(split for _, split in found))]
         clear = None not in patches
+        confirmed += same_slots(body, [at for at, _, _ in found[0][1]], banks)
         solved += clear
         unexplained += not clear
         copies = any(n and body[at + size:at + size + n * k5.ADD_KIT_SIZE]
@@ -150,6 +183,7 @@ def main() -> int:
     print(f"  follow the documented layout           : {follow}")
     print(f"  leftover blocks, every patch clear     : {solved} ({blocks} blocks)")
     print(f"  one patch more than the tone map says  : {extra_patch}")
+    print(f"  tone map equals the slots of a KAA bank: {confirmed}")
     print(f"  not explained                          : {unexplained}")
     print(f"  patches announced by the tone maps     : {announced}")
     return 0

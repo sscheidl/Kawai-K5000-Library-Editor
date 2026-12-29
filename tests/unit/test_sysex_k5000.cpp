@@ -334,6 +334,111 @@ TEST_CASE("two different patches that fit the same slot are not guessed between"
     CHECK(d.unreadableSlots == std::vector<int>{1});
 }
 
+TEST_CASE("one patch more than the tone map marks is reported, not placed", "[sysex][k5000][unannounced]") {
+    const auto extra = makeSingle("Extra", {pcm, add}, 9);
+    std::vector<BlockEntry> entries{{0, makeSingle("One", {pcm, pcm}, 3)},
+                                    {1, makeSingle("Two", {add, pcm}, 5)},
+                                    {2, makeSingle("Three", {pcm}, 7)}};
+    // The dump a complete bank gives, with the bit of its last slot cleared.
+    const auto withoutBit = [&entries, &extra](int slot, int cleared) {
+        auto all = entries;
+        all.push_back({slot, extra});
+        Frame f = encodeSingleBlock(0, SingleBank::A, all).frame;
+        f[8 + static_cast<std::size_t>(cleared / 7)] &= static_cast<std::uint8_t>(~(1u << (cleared % 7)));
+        return f;
+    };
+    const auto codes = [](const DecodedSingles& d, DiagnosticCode code) {
+        return std::count_if(d.diagnostics.begin(), d.diagnostics.end(),
+                             [code](const Diagnostic& x) { return x.code == code; });
+    };
+    const auto checkMalformed = [&codes](const Frame& f) {
+        const DecodedSingles d = decodeSingles(f);
+        CHECK(d.validationState == ValidationState::Malformed);
+        CHECK(codes(d, DiagnosticCode::SysexUnannouncedPatch) == 0);
+        CHECK(codes(d, DiagnosticCode::SysexTrailingBytes) == 1);
+    };
+
+    SECTION("whatever slot behind the marked ones it had") {
+        for (const int slot : {3, 126, 127}) {
+            CAPTURE(slot);
+            const Frame f = withoutBit(slot, slot);
+            const DecodedSingles d = decodeSingles(f);
+            CHECK(d.validationState == ValidationState::StructurallyAmbiguous);
+            CHECK(d.unreadableSlots.empty());
+            REQUIRE(d.singles.size() == entries.size());
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                CHECK(d.singles[i].slot == entries[i].slot);
+                CHECK(d.singles[i].single.rawPayload == entries[i].patch);
+            }
+            REQUIRE(d.diagnostics.size() == 1);
+            const Diagnostic& x = d.diagnostics[0];
+            CHECK(x.code == DiagnosticCode::SysexUnannouncedPatch);
+            CHECK(x.expected == 3);
+            CHECK(x.actual == 4);
+            CHECK(x.detail == "\"Extra\"");
+            REQUIRE(x.offset);
+            CHECK(std::equal(extra.begin(), extra.end(), f.begin() + static_cast<std::ptrdiff_t>(*x.offset)));
+            CHECK(*x.offset + extra.size() + 1 == f.size());
+        }
+    }
+    SECTION("also when a marked patch has a damaged wave kit: its place is still known") {
+        Frame f = withoutBit(127, 127);
+        const std::size_t end = 27 + entries[0].patch.size() + entries[1].patch.size();
+        f[end - 1] ^= 1;
+        const DecodedSingles d = decodeSingles(f);
+        CHECK(d.validationState == ValidationState::StructurallyAmbiguous);
+        CHECK(codes(d, DiagnosticCode::SysexUnannouncedPatch) == 1);
+        REQUIRE(d.singles.size() == 3);
+        CHECK(d.singles[1].single.validationState == ValidationState::ChecksumMismatch);
+    }
+    SECTION("an extra patch in between looks the same, so the dump stays ambiguous") {
+        Frame f = encodeSingleBlock(0, SingleBank::A, entries).frame;
+        f.insert(f.begin() + 27, extra.begin(), extra.end());
+        const DecodedSingles d = decodeSingles(f);
+        CHECK(d.validationState == ValidationState::StructurallyAmbiguous);
+        CHECK(codes(d, DiagnosticCode::SysexUnannouncedPatch) == 1);
+    }
+    SECTION("not when the missing slot could lie between the marked ones") {
+        checkMalformed(withoutBit(3, 1)); // slots 1, 3 and 4 are marked
+        entries[2].slot = 5;
+        checkMalformed(withoutBit(9, 9)); // slots 1, 2 and 6 are marked
+    }
+    SECTION("not when it is damaged") {
+        Frame f = withoutBit(127, 127);
+        SECTION("in its header") {
+            f[f.size() - 1 - extra.size() + 45] ^= 1;
+        }
+        SECTION("in a wave kit") {
+            f[f.size() - 2] ^= 1;
+        }
+        checkMalformed(f);
+    }
+    SECTION("not when a marked patch fails its checksum") {
+        Frame f = withoutBit(127, 127);
+        f[27 + 45] ^= 1;
+        checkMalformed(f);
+    }
+    SECTION("not when more than that one patch follows") {
+        Frame f = withoutBit(127, 127);
+        SECTION("a second patch") {
+            f.insert(f.end() - 1, extra.begin(), extra.end());
+        }
+        SECTION("a stray byte") {
+            f.insert(f.end() - 1, 0);
+        }
+        checkMalformed(f);
+    }
+    SECTION("not when all 128 slots are marked") {
+        std::vector<BlockEntry> full;
+        for (int slot = 0; slot < kSinglesPerBank; ++slot) {
+            full.push_back({slot, makeSingle("P", {pcm})});
+        }
+        Frame f = encodeSingleBlock(0, SingleBank::A, full).frame;
+        f.insert(f.end() - 1, extra.begin(), extra.end());
+        checkMalformed(f);
+    }
+}
+
 TEST_CASE("a dump built to have very many splits is given up quickly", "[sysex][k5000][surplus]") {
     // Eleven PCM patches with 27 sources in all fill exactly four blocks, so a
     // chain of them can be left and re-entered at many places. The stray byte at

@@ -207,6 +207,7 @@ void importSyx(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
     std::size_t singleDumps = 0;
     std::size_t multiDumps = 0;
     std::size_t other = 0;
+    std::string extraPatches;
     bool allValid = split.reports.empty() && !split.endsInsideFrame;
     for (const sysex::Frame& frame : split.frames) {
         const sysex::MessageType type = sysex::classify(frame).type;
@@ -223,6 +224,12 @@ void importSyx(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
         report.diagnostics.insert(report.diagnostics.end(), decoded.diagnostics.begin(),
                                   decoded.diagnostics.end());
         report.occupiedSlotsFailed += static_cast<int>(decoded.unreadableSlots.size());
+        for (const Diagnostic& d : decoded.diagnostics) {
+            if (d.code == DiagnosticCode::SysexUnannouncedPatch) {
+                extraPatches += "; one patch more than the dump announces: the last one (" + d.detail +
+                                ") was left out, and slots may be one off";
+            }
+        }
         allValid = allValid && decoded.validationState == ValidationState::Valid;
         for (sysex::DumpSingle& dumped : decoded.singles) {
             if (!dumped.structureKnown) {
@@ -254,6 +261,7 @@ void importSyx(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
     if (!split.reports.empty() || split.endsInsideFrame) {
         report.message += "; the file holds incomplete or interrupted messages";
     }
+    report.message += extraPatches;
     if (singleDumps == 0) {
         report.outcome = multiDumps != 0 ? FileOutcome::UnsupportedFormat : FileOutcome::Rejected;
         if (multiDumps == 0) {

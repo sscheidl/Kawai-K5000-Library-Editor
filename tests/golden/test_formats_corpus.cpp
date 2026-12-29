@@ -325,17 +325,22 @@ TEST_CASE("formats corpus: K5000 dumps decode and re-encode byte for byte", "[go
     // Evidence that does not come from the decoder: patches of these dumps that
     // also exist, byte for byte, as a KA1 file or in a KAA bank.
     std::set<std::vector<std::uint8_t>> elsewhere;
+    std::vector<std::map<int, std::vector<std::uint8_t>>> banks; // slot -> patch
     for (const File& file : filesOf(".ka1")) {
         elsewhere.insert(ka1::parse(file.bytes).single.rawPayload);
     }
     for (const File& file : filesOf(".kaa")) {
         const kaa::BankResult bank = kaa::parseBank(file.bytes);
         if (bank.usable) {
+            banks.emplace_back();
             for (const kaa::ExtractedPatch& patch : kaa::extractAll(bank.bank, file.bytes).patches) {
                 elsewhere.insert(patch.payload());
+                banks.back()[patch.slot] = patch.payload();
             }
         }
     }
+    std::size_t unannounced = 0;
+    std::size_t unannouncedKnown = 0;
     std::size_t surplusSingles = 0;
     std::size_t surplusKnown = 0;
     for (const File& file : filesOf(".syx")) {
@@ -365,6 +370,30 @@ TEST_CASE("formats corpus: K5000 dumps decode and re-encode byte for byte", "[go
                     validSingles += valid ? 1 : 0;
                     allValid = allValid && valid;
                     entries.push_back({s.slot, s.single.rawPayload});
+                }
+                // A patch the tone map does not mark. The dump cannot say whether
+                // that reading is right; a KAA bank with the same patches in the
+                // same slots, and this one in a later slot, can.
+                bool complete = true;
+                for (const Diagnostic& diag : d.diagnostics) {
+                    if (diag.code != DiagnosticCode::SysexUnannouncedPatch) {
+                        continue;
+                    }
+                    ++unannounced;
+                    complete = false;
+                    std::map<int, std::vector<std::uint8_t>> marked;
+                    for (const sysex::BlockEntry& e : entries) {
+                        marked[e.slot] = e.patch;
+                    }
+                    REQUIRE(diag.offset);
+                    REQUIRE(*diag.offset < frame.size());
+                    const std::vector<std::uint8_t> last(
+                        frame.begin() + static_cast<std::ptrdiff_t>(*diag.offset), frame.end() - 1);
+                    const bool known = std::any_of(banks.begin(), banks.end(), [&](const auto& bank) {
+                        return bank.size() == marked.size() + 1 && bank.rbegin()->second == last &&
+                               std::equal(marked.begin(), marked.end(), bank.begin());
+                    });
+                    unannouncedKnown += known ? 1 : 0;
                 }
                 // Leftover blocks are skipped, so such a dump cannot re-encode to
                 // itself. What can be required: nothing else is missing, and the
@@ -400,7 +429,7 @@ TEST_CASE("formats corpus: K5000 dumps decode and re-encode byte for byte", "[go
                         WARN(file.path.string() << ": leftover blocks do not account for the dump");
                     }
                 }
-                if (allValid && layoutOk && surplus == 0) {
+                if (allValid && layoutOk && complete && surplus == 0) {
                     ++reencodable;
                     const sysex::EncodeResult again =
                         c.type == sysex::MessageType::OneSingleDump
@@ -433,8 +462,9 @@ TEST_CASE("formats corpus: K5000 dumps decode and re-encode byte for byte", "[go
                                    << reencodable << "; dumps with leftover blocks: " << surplusDumps << " ("
                                    << surplusBlocks << " blocks, " << surplusSingles << " Singles, "
                                    << surplusKnown
-                                   << " also in a KA1 or KAA file); dumps not following the layout: "
-                                   << layoutProblems);
+                                   << " also in a KA1 or KAA file); dumps with an unannounced patch: "
+                                   << unannounced << " (confirmed by a KAA bank: " << unannouncedKnown
+                                   << "); dumps not following the layout: " << layoutProblems);
     // A wrong header table would classify every dump as foreign and leave the
     // checks below with nothing to check.
     CHECK(reencodable > 0);
@@ -447,7 +477,9 @@ TEST_CASE("formats corpus: K5000 dumps decode and re-encode byte for byte", "[go
         CHECK(surplusBlocks == 31);
         CHECK(surplusSingles == 545);
         CHECK(surplusKnown == 531);
+        CHECK(unannounced == 1);
     }
+    CHECK(unannouncedKnown == unannounced);
     CHECK(layoutProblems == 0);
     CHECK(reencoded == reencodable);
 }

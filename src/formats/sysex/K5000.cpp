@@ -508,6 +508,18 @@ bool followsLayout(std::span<const std::uint8_t> body, std::size_t offset, std::
     return offset == body.size();
 }
 
+/// The patch that starts at `offset`, if it is intact and ends with the body.
+std::optional<ka1::Single> lastPatch(std::span<const std::uint8_t> body, std::size_t offset) {
+    ka1::ParseOptions embedded;
+    embedded.embedded = true;
+    ka1::ParseResult parsed = ka1::parse(body.subspan(offset), embedded);
+    if (!parsed.structureKnown || parsed.single.validationState != ValidationState::Valid ||
+        offset + parsed.single.structuralSize != body.size()) {
+        return std::nullopt;
+    }
+    return std::move(parsed.single);
+}
+
 } // namespace
 
 DecodedSingles decodeSingles(const Frame& f) {
@@ -591,6 +603,7 @@ DecodedSingles decodeSingles(const Frame& f) {
     const bool split = !starts.empty();
     std::size_t patchBytes = 0;
     std::size_t index = 0;
+    bool checksumsHold = true;
     ka1::ParseOptions embedded;
     embedded.embedded = true;
     for (int slot = 0; slot < kSinglesPerBank; ++slot) {
@@ -627,6 +640,7 @@ DecodedSingles decodeSingles(const Frame& f) {
         }
         offset += parsed.single.structuralSize;
         patchBytes += parsed.single.structuralSize;
+        checksumsHold = checksumsHold && parsed.single.checksumMatches();
         out.singles.push_back(DumpSingle{slot, std::move(parsed.single), true});
     }
     if (split) {
@@ -640,6 +654,21 @@ DecodedSingles decodeSingles(const Frame& f) {
         sink.add(makeDiagnostic(DiagnosticCode::SysexSurplusBlocks, ValidationState::UnsupportedVariant,
                                 std::nullopt, 0, blocks));
     } else if (out.unreadableSlots.empty() && offset != body.size()) {
+        // One dump is known whose tone map lacks a bit. If that is the cause and
+        // the announced slots leave no gap, the missing one comes after them:
+        // they are placed right, and the last patch is the one without a slot.
+        // The dump alone does not prove it - an extra patch in between would
+        // look the same - so the result stays ambiguous. With a gap, even a
+        // missing bit could shift the slots.
+        const std::size_t count = map->count();
+        const bool gapless = count < static_cast<std::size_t>(kSinglesPerBank) && (*map >> count).none();
+        if (const auto extra = gapless && checksumsHold ? lastPatch(body, offset) : std::nullopt) {
+            sink.add(makeDiagnostic(DiagnosticCode::SysexUnannouncedPatch,
+                                    ValidationState::StructurallyAmbiguous, offset,
+                                    static_cast<std::int64_t>(count), static_cast<std::int64_t>(count + 1),
+                                    "\"" + extra->trimmedName() + "\""));
+            return finish();
+        }
         sink.add(makeDiagnostic(DiagnosticCode::SysexTrailingBytes, ValidationState::Malformed, offset,
                                 static_cast<std::int64_t>(offset), static_cast<std::int64_t>(body.size())));
     }

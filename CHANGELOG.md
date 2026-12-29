@@ -6,6 +6,16 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed — a SysEx bank dump with one patch more than it announces
+
+- One corpus dump holds 85 patches for 84 announced slots and was reported as
+  `Malformed`. A KAA copy of the bank shows why: the tone map lacks the bit of slot
+  128. The 84 announced patches were and are read right. The last one is now
+  reported by name (`SysexUnannouncedPatch`) and left out, because the dump does not
+  say which slot it has. Such a dump reads as `StructurallyAmbiguous`.
+- `docs/FORMAT_NOTES.md` said that slot 84 of this dump might hold the wrong patch.
+  It does not.
+
 ### Fixed — KAA banks whose wave kits lie away from their patch header
 
 - In 4 slots of one corpus bank the ADD wave kits do not follow the patch header,
@@ -26,7 +36,6 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A slot that can be read in more than one way is left out, not guessed at.
 - `docs/FORMAT_NOTES.md` had the order wrong: the leftovers follow a patch, they do
   not lie between its header and its kits.
-- Still open: one dump with a patch more than its tone map says (test left red).
 
 ### Tested — corpus run 2026-12-18
 
