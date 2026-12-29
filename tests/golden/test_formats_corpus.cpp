@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -280,6 +281,25 @@ TEST_CASE("formats corpus: K5000 dumps decode and re-encode byte for byte", "[go
     std::size_t reencoded = 0;
     std::size_t reencodable = 0;
     std::size_t layoutProblems = 0;
+    std::size_t surplusDumps = 0;
+    std::size_t surplusBlocks = 0;
+    std::size_t surplusWrong = 0;
+    // Evidence that does not come from the decoder: patches of these dumps that
+    // also exist, byte for byte, as a KA1 file or in a KAA bank.
+    std::set<std::vector<std::uint8_t>> elsewhere;
+    for (const File& file : filesOf(".ka1")) {
+        elsewhere.insert(ka1::parse(file.bytes).single.rawPayload);
+    }
+    for (const File& file : filesOf(".kaa")) {
+        const kaa::BankResult bank = kaa::parseBank(file.bytes);
+        if (bank.usable) {
+            for (const kaa::ExtractedPatch& patch : kaa::extractAll(bank.bank, file.bytes).patches) {
+                elsewhere.insert(patch.payload());
+            }
+        }
+    }
+    std::size_t surplusSingles = 0;
+    std::size_t surplusKnown = 0;
     for (const File& file : filesOf(".syx")) {
         for (const sysex::Frame& frame : sysex::splitFrames(file.bytes, file.bytes.size() + 2).frames) {
             const sysex::Classified c = sysex::classify(frame);
@@ -308,7 +328,41 @@ TEST_CASE("formats corpus: K5000 dumps decode and re-encode byte for byte", "[go
                     allValid = allValid && valid;
                     entries.push_back({s.slot, s.single.rawPayload});
                 }
-                if (allValid && layoutOk) {
+                // Leftover blocks are skipped, so such a dump cannot re-encode to
+                // itself. What can be required: nothing else is missing, and the
+                // clean dump built from its patches reads back the same.
+                std::size_t surplus = 0;
+                for (const Diagnostic& diag : d.diagnostics) {
+                    if (diag.code == DiagnosticCode::SysexSurplusBlocks) {
+                        surplus += static_cast<std::size_t>(diag.actual.value_or(0));
+                    }
+                }
+                if (surplus != 0) {
+                    ++surplusDumps;
+                    surplusBlocks += surplus;
+                    std::size_t patchBytes = 0;
+                    for (const sysex::BlockEntry& e : entries) {
+                        patchBytes += e.patch.size();
+                        ++surplusSingles;
+                        surplusKnown += elsewhere.count(e.patch);
+                    }
+                    bool right = 8 + sysex::kToneMapSize + patchBytes + surplus * 806 + 1 == frame.size();
+                    if (allValid) {
+                        const auto clean = sysex::encodeSingleBlock(c.channel, d.bank, entries);
+                        const auto back = sysex::decodeSingles(clean.frame);
+                        right = right && clean.ok && back.validationState == ValidationState::Valid &&
+                                back.singles.size() == entries.size();
+                        for (std::size_t i = 0; right && i < entries.size(); ++i) {
+                            right = back.singles[i].slot == entries[i].slot &&
+                                    back.singles[i].single.rawPayload == entries[i].patch;
+                        }
+                    }
+                    if (!right) {
+                        ++surplusWrong;
+                        WARN(file.path.string() << ": leftover blocks do not account for the dump");
+                    }
+                }
+                if (allValid && layoutOk && surplus == 0) {
                     ++reencodable;
                     const sysex::EncodeResult again =
                         c.type == sysex::MessageType::OneSingleDump
@@ -338,10 +392,24 @@ TEST_CASE("formats corpus: K5000 dumps decode and re-encode byte for byte", "[go
     WARN("SysEx messages by kind:" << text.str() << "\nSingles decoded: " << singles
                                    << " (Valid: " << validSingles
                                    << "); dumps re-encoded byte for byte: " << reencoded << " of "
-                                   << reencodable << "; dumps not following the layout: " << layoutProblems);
+                                   << reencodable << "; dumps with leftover blocks: " << surplusDumps << " ("
+                                   << surplusBlocks << " blocks, " << surplusSingles << " Singles, "
+                                   << surplusKnown
+                                   << " also in a KA1 or KAA file); dumps not following the layout: "
+                                   << layoutProblems);
     // A wrong header table would classify every dump as foreign and leave the
     // checks below with nothing to check.
     CHECK(reencodable > 0);
+    CHECK(surplusWrong == 0);
+    // The numbers of the corpus as surveyed on 2026-08-23. A wrong split would
+    // lose patches that are known from elsewhere.
+    if (filesOf(".ka1").size() == 963 && filesOf(".kaa").size() == 76 && filesOf(".syx").size() == 42) {
+        CHECK(singles == 1672);
+        CHECK(surplusDumps == 13);
+        CHECK(surplusBlocks == 31);
+        CHECK(surplusSingles == 545);
+        CHECK(surplusKnown == 531);
+    }
     CHECK(layoutProblems == 0);
     CHECK(reencoded == reencodable);
 }

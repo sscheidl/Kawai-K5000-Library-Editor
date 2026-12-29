@@ -81,7 +81,9 @@ enum class DiagnosticCode {
     SysexToneMapInvalid,
     SysexToneMapEmpty,
     SysexPatchUnreadable,
-    SysexTrailingBytes
+    SysexTrailingBytes,
+    SysexSurplusBlocks,
+    SysexPatchAmbiguous
 };
 
 std::string_view toString(DiagnosticCode code) noexcept;

@@ -207,6 +207,158 @@ TEST_CASE("a damaged bank dump is reported, never repaired", "[sysex][k5000]") {
     }
 }
 
+namespace {
+
+/// `blocks` leftover blocks inserted into the message at `at`. `copy` repeats
+/// the bytes that follow, as most real dumps do; otherwise it is filler.
+Frame withSurplus(Frame f, std::size_t at, std::size_t blocks, bool copy) {
+    std::vector<std::uint8_t> surplus(blocks * ka1::kAddWaveKitSize, 0x11);
+    if (copy) {
+        std::copy_n(f.begin() + static_cast<std::ptrdiff_t>(at), surplus.size(), surplus.begin());
+    }
+    f.insert(f.begin() + static_cast<std::ptrdiff_t>(at), surplus.begin(), surplus.end());
+    return f;
+}
+
+std::size_t surplusBlocks(const DecodedSingles& d) {
+    std::size_t blocks = 0;
+    for (const Diagnostic& diagnostic : d.diagnostics) {
+        if (diagnostic.code == DiagnosticCode::SysexSurplusBlocks) {
+            blocks += static_cast<std::size_t>(diagnostic.actual.value());
+        }
+    }
+    return blocks;
+}
+
+} // namespace
+
+TEST_CASE("leftover wave-kit blocks between patches are skipped and reported", "[sysex][k5000][surplus]") {
+    const std::vector<BlockEntry> entries{{0, makeSingle("One", {pcm, pcm}, 3)},
+                                          {4, makeSingle("Two", {add, pcm, add}, 5)},
+                                          {9, makeSingle("Three", {pcm, pcm, pcm}, 7)},
+                                          {127, makeSingle("Four", {add}, 9)}};
+    const Frame good = encodeSingleBlock(0, SingleBank::A, entries).frame;
+    const std::size_t afterOne = 27 + entries[0].patch.size();
+    const std::size_t afterTwo = afterOne + entries[1].patch.size();
+
+    const auto readsAll = [&](const Frame& f, std::size_t blocks) {
+        const DecodedSingles d = decodeSingles(f);
+        CHECK(d.unreadableSlots.empty());
+        CHECK(d.validationState == ValidationState::UnsupportedVariant); // never passed off as clean
+        CHECK(surplusBlocks(d) == blocks);
+        REQUIRE(d.singles.size() == entries.size());
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            CHECK(d.singles[i].slot == entries[i].slot);
+            CHECK(d.singles[i].single.rawPayload == entries[i].patch);
+            CHECK(d.singles[i].single.validationState == ValidationState::Valid);
+        }
+    };
+    SECTION("a copy of what follows: the copied header must not win with the wrong kits") {
+        readsAll(withSurplus(good, afterOne, 1, true), 1);
+        readsAll(withSurplus(good, afterOne, 2, true), 2);
+    }
+    SECTION("filler, also behind a patch that has kits of its own") {
+        readsAll(withSurplus(good, afterOne, 4, false), 4);
+        readsAll(withSurplus(good, afterTwo, 1, false), 1);
+    }
+    SECTION("in two places, and at the very end") {
+        readsAll(withSurplus(withSurplus(good, afterTwo, 1, false), afterOne, 1, true), 2);
+        readsAll(withSurplus(good, good.size() - 1, 1, false), 1);
+    }
+    SECTION("a damaged kit elsewhere does not stop the search and stays reported") {
+        Frame f = good;
+        const std::size_t four = afterTwo + entries[2].patch.size();
+        f[four + ka1::addWaveKitOffset(1, 0)] ^= 1;
+        const DecodedSingles d = decodeSingles(withSurplus(f, afterOne, 1, true));
+        REQUIRE(d.singles.size() == 4);
+        CHECK(surplusBlocks(d) == 1);
+        CHECK(d.singles[1].single.rawPayload == entries[1].patch);
+        CHECK(d.singles[3].single.validationState == ValidationState::ChecksumMismatch);
+    }
+    SECTION("damaged kits in the repeated patch: only that slot is left out") {
+        Frame f = good;
+        f[afterOne + ka1::addWaveKitOffset(3, 1)] ^= 1;
+        const DecodedSingles d = decodeSingles(withSurplus(f, afterOne, 1, true));
+        CHECK(d.validationState == ValidationState::StructurallyAmbiguous);
+        CHECK(d.unreadableSlots == std::vector<int>{4});
+        REQUIRE(d.singles.size() == 3);
+        CHECK(d.singles[0].single.rawPayload == entries[0].patch);
+        CHECK(d.singles[1].single.rawPayload == entries[2].patch);
+        CHECK(d.singles[2].single.rawPayload == entries[3].patch);
+    }
+    SECTION("a surplus that is not a whole number of blocks is not skipped") {
+        Frame f = withSurplus(good, afterOne, 1, false);
+        f.erase(f.begin() + static_cast<std::ptrdiff_t>(afterOne));
+        const DecodedSingles d = decodeSingles(f);
+        CHECK(surplusBlocks(d) == 0);
+        CHECK(d.validationState == ValidationState::Malformed);
+    }
+}
+
+TEST_CASE("a reading with fewer damaged kits is not preferred", "[sysex][k5000][surplus]") {
+    // The real patch has two bad kits; read from the stale header in front of
+    // it, only one of six fails. Fewer errors must not win with wrong bytes.
+    auto big = makeSingle("Big", {add, add, add, add, add, add}, 3);
+    const auto first = makeSingle("One", {pcm}, 5);
+    Frame f = encodeSingleBlock(0, SingleBank::A, {{0, first}, {1, big}}).frame;
+    const std::size_t at = 27 + first.size();
+    f[at + ka1::addWaveKitOffset(6, 4) + 10] ^= 1;
+    f[at + ka1::addWaveKitOffset(6, 5) + 10] ^= 1;
+    for (std::size_t blocks = 2; blocks <= 4; ++blocks) {
+        const DecodedSingles d = decodeSingles(withSurplus(f, at, blocks, true));
+        REQUIRE(d.singles.size() == 1);
+        CHECK(d.singles[0].single.rawPayload == first);
+        CHECK(d.unreadableSlots == std::vector<int>{1});
+    }
+}
+
+TEST_CASE("two different patches that fit the same slot are not guessed between", "[sysex][k5000][surplus]") {
+    const auto first = makeSingle("One", {pcm}, 3);
+    const auto a = makeSingle("Left", {pcm, pcm}, 5);
+    auto b = makeSingle("Right", {pcm, pcm}, 7);
+    SECTION("both intact") {}
+    SECTION("the later one with a damaged kit") {
+        b = makeSingle("Right", {pcm, add}, 7);
+        b[ka1::addWaveKitOffset(2, 0) + 10] ^= 1;
+    }
+    Frame f = encodeSingleBlock(0, SingleBank::A, {{0, first}, {1, a}}).frame;
+    // Behind `first`, two patches one block apart: either may be slot 2.
+    f.pop_back();
+    f.resize(f.size() + ka1::kAddWaveKitSize - a.size(), 0x11);
+    f.insert(f.end(), b.begin(), b.end());
+    f.push_back(0xF7);
+    const DecodedSingles d = decodeSingles(f);
+    CHECK(d.validationState == ValidationState::StructurallyAmbiguous);
+    REQUIRE(d.singles.size() == 1);
+    CHECK(d.singles[0].single.rawPayload == first);
+    CHECK(d.unreadableSlots == std::vector<int>{1});
+}
+
+TEST_CASE("a dump built to have very many splits is given up quickly", "[sysex][k5000][surplus]") {
+    // Eleven PCM patches with 27 sources in all fill exactly four blocks, so a
+    // chain of them can be left and re-entered at many places. The stray byte at
+    // the end makes every one of those splits fail.
+    std::vector<std::uint8_t> chain;
+    for (int i = 0; i < 11; ++i) {
+        const auto p = i < 5 ? makeSingle("P", {pcm, pcm, pcm}) : makeSingle("P", {pcm, pcm});
+        chain.insert(chain.end(), p.begin(), p.end());
+    }
+    REQUIRE(chain.size() == 4 * ka1::kAddWaveKitSize);
+    std::vector<BlockEntry> entries;
+    for (int slot = 0; slot < kSinglesPerBank; ++slot) {
+        entries.push_back({slot, makeSingle("P", {pcm})});
+    }
+    const Frame head = encodeSingleBlock(0, SingleBank::A, entries).frame;
+    Frame f(head.begin(), head.begin() + 27);
+    for (int i = 0; i < 100; ++i) {
+        f.insert(f.end(), chain.begin(), chain.end());
+    }
+    f.insert(f.end(), {std::uint8_t{0}, kEnd});
+    const DecodedSingles d = decodeSingles(f);
+    CHECK(d.singles.size() == 128);
+    CHECK(d.validationState == ValidationState::Malformed);
+}
+
 TEST_CASE("Multi dumps wrap KC1 bytes; numbers are 1 to 64", "[sysex][k5000][multi]") {
     const auto m = makeMultiBytes("Combi", 256 + 3);
     const EncodeResult one = encodeOneMulti(0, 63, m);

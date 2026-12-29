@@ -542,32 +542,53 @@ there is no one-Single dump, and no bank D, E or F dump.
 | Group | Dumps | Finding |
 | --- | --- | --- |
 | Follows the layout | 20 | 14 of them hold only `Valid` patches, and all 14 re-encode byte for byte |
-| Surplus wave kits | 13 | one or more patches carry one to four whole 806-byte blocks more than their descriptors call for |
+| Leftover blocks | 13 | 31 whole 806-byte blocks in all that no tone-map bit or descriptor announces, one to four at a place |
 | Surplus patch | 1 | 85 patches for 84 tone-map bits |
 
-The surplus is not random damage. Allowing whole surplus blocks,
-`tools/research/syx_bank_probe.py` walks all 34 dumps to the exact last byte, with the number of
-patches the tone map gives (one more in the last case) and a correct patch
-checksum on every one. The surplus lies *in front of* the live kits: 18 of
-the affected patches have ADD sources, and in all 18 the last `A` blocks pass the
-ADD-kit checksum (33 of 33), but only 5 of the 29 blocks before them do. They look
-like leftover kits. No descriptor field was found that announces them, though
-this was not searched exhaustively. Whether a K5000 or the tool that made the
-compilation wrote them is unknown.
+**Leftover blocks (corrected 2026-12-19).** The first reading of this run said
+that the surplus lies between a patch's header and its kits, and that the *last*
+kits are the live ones. That was wrong. Every patch is one unbroken run, and the
+leftovers come *after* a patch. In most dumps they repeat the bytes behind them
+exactly, header included: what remains when data moves up by whole kits and the
+old copy is not cleared. Reading that stale header with the kits behind it
+produced the earlier picture. Whether a K5000 or the tool that made the
+compilation did this is unknown.
 
-The decoder does not handle this. Consequences, measured on the 34 dumps:
+Because a leftover can look like a patch, 12 of the 13 dumps can be split in
+several ways (2 to 13). In all of them the splits agree on the header of every
+slot and differ only in the kits, and exactly one reading of such a slot has
+intact kits. Independent evidence: 531 of their 545 patches exist byte for byte as
+a KA1 or in a KAA bank. Checked by `tools/research/syx_bank_probe.py`, which
+shares no code with the decoder.
 
-- It returns 1365 Singles (1330 `Valid`) of the 1672 the tone maps announce and
-  reports 307 as unreadable.
-- 11 of the Singles it returns stand directly before a surplus. Their kits are
-  cut from the first blocks instead of the last, by this reading the wrong ones.
-- 2 of the Singles it returns are not patches at all: it went on reading inside a
-  surplus block that happened to look like a header. Neither is `Valid`, but one
-  has only a wrong checksum and so counts as usable. It takes the place of that
-  dump's last real patch. 309 real patches are therefore missing, not 307.
-- In the dump with the surplus patch it reads 84 of 85. The last is dropped and
-  reported as trailing bytes. Patches 70 to 84 are identical copies; if the extra
-  one is among them, only the last slot holds the wrong patch.
+How the decoder reads a dump that breaks the layout:
+
+- A split must account for every byte, give exactly the announced number of
+  patches, and every patch checksum must hold. At most 6 blocks may follow a patch.
+- No split is preferred over another. A slot is read if all splits give the same
+  patch, or if they give the same header and exactly one reading has intact kits.
+  Counting damaged kits instead was tried and dropped: a damaged patch behind a
+  leftover could lose to a wrong reading with fewer errors.
+- Any other slot is left out and reported (`SysexPatchAmbiguous`); the rest of the
+  dump is still read.
+- Skipped blocks are reported (`SysexSurplusBlocks`) without a place, because the
+  splits often differ there. Such a dump never reads as `Valid`; its patches keep
+  their own state.
+- Where no split fits at all, the dump is read as documented up to the first patch
+  that cannot be read, and reported `Malformed`.
+
+Result: all 1672 announced Singles are read (1643 `Valid`, 27 with a wrong
+checksum on a kit, 2 with an unsupported wave number). The earlier decoder read
+1365, 12 of them wrongly.
+
+Tried on real patches: a copy of 1 to 4 blocks was put in front of every patch with
+two or more ADD sources (except the first) in the 20 regular dumps, 2316 cases. No
+wrong patch came back; in 49 cases the one slot was left out.
+
+**Surplus patch, not resolved.** In that dump the decoder reads the first 84 of 85
+patches and reports the last as trailing bytes. Patches 70 to 84 are identical
+copies; if the extra one is among them, only the last slot holds the wrong patch.
+Nothing in the dump says which one is extra.
 
 | Message | Bytes |
 | --- | --- |
@@ -599,8 +620,9 @@ checksum code omits the common bytes and its Multi checksum lacks `& 0x7F`
 
 Corpus run: `tests/golden/test_sysex_corpus.cpp` (header survey) and
 `test_formats_corpus.cpp` (every dump decodes, follows the layout, and
-re-encodes byte for byte). The second one fails on the 14 dumps above and stays
-red until the owner decides how they are read.
+re-encodes byte for byte; a dump with leftover blocks must be accounted for to
+the last byte instead). The second one fails on the dump with the surplus patch
+and stays red until the owner decides how it is read.
 
 # Multi SysEx
 

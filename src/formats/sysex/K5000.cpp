@@ -3,6 +3,8 @@
 #include "k5000/ka1/Parser.h"
 
 #include <algorithm>
+#include <map>
+#include <set>
 
 namespace k5000::sysex {
 namespace {
@@ -356,6 +358,158 @@ EncodeResult encodeMultiBlock(std::uint8_t channel, std::span<const std::uint8_t
     return r;
 }
 
+namespace {
+
+/// Reads a bank dump that holds leftover wave-kit blocks between its patches
+/// (docs/FORMAT_NOTES.md, "Single SysEx"). Each patch is still one unbroken run.
+///
+/// A split of the dump counts if it accounts for every byte, gives exactly the
+/// announced number of patches, and every patch checksum holds. A leftover often
+/// repeats the bytes behind it, stale patch header included, so several splits
+/// can fit. No split is preferred. A slot is read only if all splits agree on
+/// it, or if they agree on its header and exactly one reading has intact kits.
+class SurplusSolver {
+public:
+    explicit SurplusSolver(std::span<const std::uint8_t> body) : body_(body) {}
+
+    /// One entry per announced patch: where it starts, or nullopt where the
+    /// splits disagree. Empty when there is no split at all.
+    std::vector<std::optional<std::size_t>> solve(std::size_t start, int patches) {
+        std::vector<std::optional<std::size_t>> slots;
+        if (!fits(start, patches) || exhausted_) {
+            return slots;
+        }
+        std::set<std::size_t> starts{start};
+        for (int left = patches; left > 0; --left) {
+            slots.push_back(choose(starts));
+            std::set<std::size_t> next;
+            for (const std::size_t at : starts) {
+                for (std::size_t blocks = 0; blocks <= kMaxSurplusBlocks; ++blocks) {
+                    const std::size_t after = at + patchAt(at).size + blocks * ka1::kAddWaveKitSize;
+                    if (after <= body_.size() && fits(after, left - 1)) {
+                        next.insert(after);
+                    }
+                }
+            }
+            starts = std::move(next);
+        }
+        return slots;
+    }
+
+private:
+    struct Patch {
+        std::size_t size = 0; ///< 0: no patch with a valid checksum starts here
+        std::size_t headerSize = 0;
+        bool kitsIntact = false;
+    };
+
+    // Real dumps need a few hundred; this only bounds a hostile file.
+    static constexpr std::size_t kMaxStates = 20000;
+    static constexpr std::size_t kMaxSurplusBlocks = ka1::kMaxSources;
+
+    const Patch& patchAt(std::size_t offset) {
+        const auto known = patches_.find(offset);
+        if (known != patches_.end()) {
+            return known->second;
+        }
+        Patch patch;
+        ka1::ParseOptions embedded;
+        embedded.embedded = true;
+        const std::size_t length = std::min(body_.size() - offset, ka1::kMaxPatchSize);
+        const ka1::ParseResult parsed = ka1::parse(body_.subspan(offset, length), embedded);
+        if (parsed.structureKnown && parsed.single.checksumMatches()) {
+            patch.size = parsed.single.structuralSize;
+            patch.headerSize = ka1::patchSize(parsed.single.sourceCount, 0);
+            patch.kitsIntact = std::none_of(
+                parsed.single.diagnostics.begin(), parsed.single.diagnostics.end(),
+                [](const Diagnostic& d) { return d.code == DiagnosticCode::AddWaveKitChecksumMismatch; });
+        }
+        return patches_.emplace(offset, patch).first->second;
+    }
+
+    /// Can `left` patches, each with 0..6 leftover blocks behind it, fill the
+    /// body from `offset` to its last byte?
+    bool fits(std::size_t offset, int left) {
+        if (left == 0) {
+            return offset == body_.size();
+        }
+        if (offset >= body_.size() || exhausted_) {
+            return false;
+        }
+        const auto known = fits_.find({offset, left});
+        if (known != fits_.end()) {
+            return known->second;
+        }
+        if (fits_.size() >= kMaxStates) {
+            exhausted_ = true;
+            return false;
+        }
+        bool result = false;
+        const std::size_t size = patchAt(offset).size;
+        for (std::size_t blocks = 0; size != 0 && blocks <= kMaxSurplusBlocks; ++blocks) {
+            const std::size_t after = offset + size + blocks * ka1::kAddWaveKitSize;
+            if (after > body_.size()) {
+                break;
+            }
+            result = fits(after, left - 1) || result;
+        }
+        fits_[{offset, left}] = result;
+        return result;
+    }
+
+    bool sameBytes(std::size_t a, std::size_t sizeA, std::size_t b, std::size_t sizeB) const {
+        const auto x = body_.subspan(a, sizeA);
+        const auto y = body_.subspan(b, sizeB);
+        return std::equal(x.begin(), x.end(), y.begin(), y.end());
+    }
+
+    /// The one patch that the possible starts of a slot stand for, if any.
+    std::optional<std::size_t> choose(const std::set<std::size_t>& starts) {
+        const std::size_t first = *starts.begin();
+        const Patch reference = patchAt(first);
+        std::optional<std::size_t> intact;
+        bool allEqual = true;
+        bool oneIntact = true;
+        for (const std::size_t at : starts) {
+            const Patch& patch = patchAt(at);
+            if (!sameBytes(first, reference.headerSize, at, patch.headerSize)) {
+                return std::nullopt; // different patches altogether
+            }
+            allEqual = allEqual && sameBytes(first, reference.size, at, patch.size);
+            if (patch.kitsIntact) {
+                oneIntact = oneIntact && (!intact || sameBytes(*intact, patch.size, at, patch.size));
+                intact = intact.value_or(at);
+            }
+        }
+        if (allEqual) {
+            return first;
+        }
+        return oneIntact ? intact : std::nullopt;
+    }
+
+    std::span<const std::uint8_t> body_;
+    std::map<std::size_t, Patch> patches_;
+    std::map<std::pair<std::size_t, int>, bool> fits_;
+    bool exhausted_ = false;
+};
+
+/// The documented layout: one patch after another, nothing between them.
+bool followsLayout(std::span<const std::uint8_t> body, std::size_t offset, std::size_t patches) {
+    ka1::ParseOptions embedded;
+    embedded.embedded = true;
+    embedded.verifyAddWaveKitChecksums = false;
+    for (; patches > 0; --patches) {
+        const ka1::ParseResult parsed = ka1::parse(body.subspan(offset), embedded);
+        if (!parsed.structureKnown) {
+            return false;
+        }
+        offset += parsed.single.structuralSize;
+    }
+    return offset == body.size();
+}
+
+} // namespace
+
 DecodedSingles decodeSingles(const Frame& f) {
     DecodedSingles out;
     DiagnosticSink sink;
@@ -428,13 +582,32 @@ DecodedSingles decodeSingles(const Frame& f) {
         return finish();
     }
     std::size_t offset = kBlockSingleHeader + kToneMapSize;
+    // Only a dump that breaks the documented layout is searched for leftovers.
+    // Where no split explains it, it is read as documented, as far as that goes.
+    std::vector<std::optional<std::size_t>> starts;
+    if (!followsLayout(body, offset, map->count())) {
+        starts = SurplusSolver(body).solve(offset, static_cast<int>(map->count()));
+    }
+    const bool split = !starts.empty();
+    std::size_t patchBytes = 0;
+    std::size_t index = 0;
     ka1::ParseOptions embedded;
     embedded.embedded = true;
     for (int slot = 0; slot < kSinglesPerBank; ++slot) {
         if (!map->test(static_cast<std::size_t>(slot))) {
             continue;
         }
-        if (!out.unreadableSlots.empty()) {
+        if (split) {
+            const std::optional<std::size_t> start = starts[index++];
+            if (!start) {
+                sink.add(makeDiagnostic(DiagnosticCode::SysexPatchAmbiguous,
+                                        ValidationState::StructurallyAmbiguous, std::nullopt, std::nullopt,
+                                        std::nullopt, "slot " + std::to_string(slot + 1)));
+                out.unreadableSlots.push_back(slot);
+                continue;
+            }
+            offset = *start;
+        } else if (!out.unreadableSlots.empty()) {
             out.unreadableSlots.push_back(slot); // cannot be located after an unreadable patch
             continue;
         }
@@ -453,9 +626,20 @@ DecodedSingles decodeSingles(const Frame& f) {
             sink.add(std::move(d));
         }
         offset += parsed.single.structuralSize;
+        patchBytes += parsed.single.structuralSize;
         out.singles.push_back(DumpSingle{slot, std::move(parsed.single), true});
     }
-    if (out.unreadableSlots.empty() && offset != body.size()) {
+    if (split) {
+        // How many blocks is certain once every patch is; where exactly they
+        // lie often is not, so no place is named.
+        std::optional<std::int64_t> blocks;
+        if (out.unreadableSlots.empty()) {
+            blocks = static_cast<std::int64_t>(
+                (body.size() - kBlockSingleHeader - kToneMapSize - patchBytes) / ka1::kAddWaveKitSize);
+        }
+        sink.add(makeDiagnostic(DiagnosticCode::SysexSurplusBlocks, ValidationState::UnsupportedVariant,
+                                std::nullopt, 0, blocks));
+    } else if (out.unreadableSlots.empty() && offset != body.size()) {
         sink.add(makeDiagnostic(DiagnosticCode::SysexTrailingBytes, ValidationState::Malformed, offset,
                                 static_cast<std::int64_t>(offset), static_cast<std::int64_t>(body.size())));
     }
@@ -545,8 +729,10 @@ const FormatSupport& support() noexcept {
         "SysEx",
         VerificationLevel::Experimental,
         "One-Single and Single bank dumps: three implementations agree and match three "
-        "third-party K5000R captures; Multi dumps and write replies from code only. Not "
-        "yet checked against the corpus .SYX files.",
+        "third-party K5000R captures. 33 of 34 corpus bank dumps are read completely, 13 of "
+        "them after skipping leftover wave-kit blocks; one holds a patch more than its "
+        "tone map says. Multi bank dumps confirmed; one-Multi dumps and write replies "
+        "from code only.",
         VerificationLevel::Experimental,
         "Encoders wrap Valid KA1/KC1 bytes unchanged in the documented framing; off by "
         "default. No real MIDI port exists in this version.",

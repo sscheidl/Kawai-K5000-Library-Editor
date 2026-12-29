@@ -6,6 +6,16 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed — SysEx bank dumps with leftover wave-kit blocks
+
+- 13 of the 34 corpus bank dumps hold 806-byte blocks after some patches that
+  nothing announces. The decoder stopped there and read 12 Singles wrongly. It now
+  skips and reports the blocks: all 1672 announced Singles are read, up from 1365.
+  A slot that can be read in more than one way is left out, not guessed at.
+- `docs/FORMAT_NOTES.md` had the order wrong: the leftovers follow a patch, they do
+  not lie between its header and its kits.
+- Still open: one dump with a patch more than its tone map says (test left red).
+
 ### Tested — corpus run 2026-12-18
 
 All 33 golden tests ran against the private corpus, 17 of them for the first

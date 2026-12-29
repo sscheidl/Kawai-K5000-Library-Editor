@@ -2,11 +2,15 @@
 """Do Single bank dumps follow the documented layout?
 
 Documented: header(8) + tone map(19) + one KA1 image per set bit + F7, with
-nothing between the images. This probe walks each dump structurally. Where the
-next patch does not start where the descriptors say, it looks for it after
-1..6 more whole 806-byte blocks, accepting only a patch whose checksum holds.
-Of all blocks of such a patch, the last A (its ADD source count) are counted as
-live and the ones before them as surplus. The C++ decoder does not do this.
+nothing between the images. Some dumps hold leftover 806-byte blocks after a
+patch. This probe lists every way to split such a dump into the announced number
+of patches with valid checksums and 0..6 leftover blocks after each. A slot
+counts as read if all splits agree on its patch, or agree on its header and
+exactly one reading has intact wave kits. Given the KA1/KAA files too, it counts
+how many of those patches exist there byte for byte - evidence that does not
+depend on the split. "copies" says whether, in some split, a leftover repeats the
+bytes behind it exactly.
+Written apart from the C++ decoder, so that one can check the other.
 
 The corpus is opened READ-ONLY. Output uses anonymous fixture ids only.
 
@@ -27,49 +31,85 @@ BANKS = (0x00, 0x02, 0x03, 0x04)  # A, D, E, F; bank B dumps carry no tone map
 HEADER = 8
 TONE_MAP = 19
 MAX_SURPLUS = 6
+MAX_PATCH = k5.COMMON_SIZE + (k5.SOURCE_SIZE + k5.ADD_KIT_SIZE) * k5.MAX_SOURCES
 
 
-def starts_patch(body: bytes, at: int) -> bool:
-    if at == len(body):
-        return True
-    st = k5.analyse(body[at:])
-    return st.ok and st.checksum_ok
+def patch_at(body: bytes, at: int):
+    st = k5.analyse(body[at:at + MAX_PATCH])
+    if not st.checksum_ok:
+        return None
+    first = at + st.size - st.add_sources * k5.ADD_KIT_SIZE
+    kits = [body[p:p + k5.ADD_KIT_SIZE] for p in range(first, at + st.size, k5.ADD_KIT_SIZE)]
+    return st.size, sum(kit[0] != k5.add_kit_checksum(kit) for kit in kits)
 
 
-def walk(body: bytes):
-    """Return (patches, checksum failures, surplus, live, bytes left over).
-
-    surplus and live hold one bool per block: does its own checksum hold?
-    """
+def regular(body: bytes, tones: int) -> bool:
     at = TONE_MAP
-    patches = bad = 0
-    surplus: list[bool] = []
-    live: list[bool] = []
-    while at < len(body):
-        st = k5.analyse(body[at:])
+    for _ in range(tones):
+        st = k5.analyse(body[at:at + MAX_PATCH])
         if not st.ok:
-            break
-        patches += 1
-        bad += not st.checksum_ok
+            return False
         at += st.size
-        for n in range(MAX_SURPLUS + 1):
-            if starts_patch(body, at + n * k5.ADD_KIT_SIZE):
-                if n:
-                    first = at - st.add_sources * k5.ADD_KIT_SIZE
-                    at += n * k5.ADD_KIT_SIZE
-                    kits = [body[p:p + k5.ADD_KIT_SIZE] for p in range(first, at, k5.ADD_KIT_SIZE)]
-                    good = [kit[0] == k5.add_kit_checksum(kit) for kit in kits]
-                    surplus += good[:n]
-                    live += good[n:]
-                break
-    return patches, bad, surplus, live, len(body) - at
+    return at == len(body)
+
+
+def splits(body: bytes, tones: int):
+    """Every split as (failing kits, ((offset, size, leftover blocks), ...))."""
+    memo = {}
+
+    def go(at: int, left: int):
+        if left == 0:
+            return [(0, ())] if at == len(body) else []
+        if (at, left) not in memo:
+            found = []
+            patch = patch_at(body, at) if at < len(body) else None
+            if patch:
+                size, bad = patch
+                for n in range(MAX_SURPLUS + 1):
+                    after = at + size + n * k5.ADD_KIT_SIZE
+                    if after > len(body):
+                        break
+                    found += [(bad + b, ((at, size, n),) + rest) for b, rest in go(after, left - 1)]
+            memo[at, left] = found
+        return memo[at, left]
+
+    return go(TONE_MAP, tones)
+
+
+def choose(readings: set[bytes]):
+    """The one patch these readings of a slot stand for, or None."""
+    if len(readings) == 1:
+        return next(iter(readings))
+    if len({r[:k5.COMMON_SIZE + k5.SOURCE_SIZE * r[k5.SOURCE_COUNT_OFF]] for r in readings}) != 1:
+        return None
+    intact = [r for r in readings if patch_at(r, 0)[1] == 0]
+    return intact[0] if len(intact) == 1 else None
+
+
+def known_patches(paths) -> set[bytes]:
+    """Every KA1 payload and every bank slot, cut structurally."""
+    known = set()
+    for item in k5.load(paths, suffixes=(".ka1", ".kaa")):
+        starts = [0]
+        if item.name.lower().endswith(".kaa"):
+            if len(item.data) != k5.KAA_FILE_SIZE:
+                continue
+            rows = k5.kaa_pointer_table(item.data)
+            base = k5.kaa_base(rows)
+            starts = [k5.kaa_offset(row[0], base) for row in rows if row[0]]
+        for at in starts:
+            st = k5.analyse(item.data[at:at + MAX_PATCH])
+            if st.ok:
+                known.add(item.data[at:at + st.size])
+    return known
 
 
 def main() -> int:
     if len(sys.argv) < 2:
         print("usage: python tools/research/syx_bank_probe.py <corpus-dir-or-zip> [...]")
         return 2
-    skipped = dumps = regular = with_surplus = extra_patch = unexplained = announced = 0
+    known = known_patches(sys.argv[1:])
+    skipped = dumps = follow = solved = extra_patch = unexplained = announced = blocks = 0
     for item in k5.load(sys.argv[1:], suffixes=(".syx",)):
         d = item.data
         if len(d) < HEADER + TONE_MAP + 1 or d[:2] != b"\xF0\x40" or d[3:7] != BLOCK_SINGLE \
@@ -80,25 +120,36 @@ def main() -> int:
         body = d[HEADER:-1]
         tones = sum(bin(b).count("1") for b in body[:TONE_MAP])
         announced += tones
-        patches, bad, surplus, live, left = walk(body)
-        if left or bad:
-            unexplained += 1
-        elif patches != tones:
-            extra_patch += 1
-        elif surplus:
-            with_surplus += 1
-        else:
-            regular += 1
+        if regular(body, tones):
+            follow += 1
             continue
-        print(f"  fixture {item.fixture_id}: tone map {tones}, patches {patches}, "
-              f"patch checksums failed {bad}, surplus blocks {len(surplus)} "
-              f"(checksum ok {sum(surplus)}), live kits behind them {len(live)} "
-              f"(checksum ok {sum(live)}), bytes left {left}")
+        found = splits(body, tones)
+        if not found:
+            extra = regular(body, tones + 1)
+            extra_patch += extra
+            unexplained += not extra
+            print(f"  fixture {item.fixture_id}: tone map {tones}, no split"
+                  + (", but one patch more fits exactly" if extra else ""))
+            continue
+        patches = [choose({body[at:at + size] for at, size, _ in slot})
+                   for slot in zip(*(split for _, split in found))]
+        clear = None not in patches
+        solved += clear
+        unexplained += not clear
+        copies = any(n and body[at + size:at + size + n * k5.ADD_KIT_SIZE]
+                     == body[at + size + n * k5.ADD_KIT_SIZE:at + size + 2 * n * k5.ADD_KIT_SIZE]
+                     for _, split in found for at, size, n in split)
+        left = len(body) - TONE_MAP - sum(len(p) for p in patches if p)
+        blocks += left // k5.ADD_KIT_SIZE if clear else 0
+        print(f"  fixture {item.fixture_id}: tone map {tones}, splits {len(found)}, "
+              f"slots with no clear patch {patches.count(None)}, "
+              f"leftover blocks {left // k5.ADD_KIT_SIZE if clear else '?'}, copies {copies}, "
+              f"patches also in a KA1/KAA {sum(p in known for p in patches)}")
     print(f"Files that are not one such dump         : {skipped}")
     print(f"Single bank dumps                        : {dumps}")
-    print(f"  follow the documented layout           : {regular}")
-    print(f"  surplus 806-byte blocks, else complete : {with_surplus}")
-    print(f"  patch count differs from the tone map  : {extra_patch}")
+    print(f"  follow the documented layout           : {follow}")
+    print(f"  leftover blocks, every patch clear     : {solved} ({blocks} blocks)")
+    print(f"  one patch more than the tone map says  : {extra_patch}")
     print(f"  not explained                          : {unexplained}")
     print(f"  patches announced by the tone maps     : {announced}")
     return 0

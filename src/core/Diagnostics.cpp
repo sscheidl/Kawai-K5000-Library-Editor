@@ -133,6 +133,10 @@ std::string_view toString(DiagnosticCode code) noexcept {
         return "a patch in the dump cannot be read; the rest of the dump cannot be located";
     case DiagnosticCode::SysexTrailingBytes:
         return "bytes left over after the last patch of the dump";
+    case DiagnosticCode::SysexSurplusBlocks:
+        return "leftover wave-kit blocks between the patches of the dump were skipped";
+    case DiagnosticCode::SysexPatchAmbiguous:
+        return "leftover bytes allow more than one reading of a patch in the dump; it was left out";
     }
     return "unknown diagnostic";
 }

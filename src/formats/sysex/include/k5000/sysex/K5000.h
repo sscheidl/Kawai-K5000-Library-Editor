@@ -159,11 +159,16 @@ struct DecodedSingles {
     std::uint8_t channel = 0;
     SingleBank bank = SingleBank::A;
     std::vector<DumpSingle> singles;
-    std::vector<int> unreadableSlots; ///< marked present but not located
+    std::vector<int> unreadableSlots; ///< marked present but not located, or ambiguous
     ValidationState validationState = ValidationState::Malformed;
     std::vector<Diagnostic> diagnostics;
 };
 
+/// Some real bank dumps hold leftover 806-byte blocks between their patches.
+/// They are skipped and reported (SysexSurplusBlocks), so the dump is not Valid;
+/// every patch is still returned as an unbroken run of bytes of the message. A
+/// slot that the leftovers allow to be read in more than one way is listed in
+/// unreadableSlots (SysexPatchAmbiguous) instead of being guessed at.
 [[nodiscard]] DecodedSingles decodeSingles(const Frame& frame);
 
 struct DumpMulti {
