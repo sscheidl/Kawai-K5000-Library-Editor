@@ -58,6 +58,29 @@ TEST_CASE("a valid KA1 file imports as one preset without a slot", "[import]") {
     CHECK(result.problemCount() == 0);
 }
 
+TEST_CASE("a bank with wave kits away from their header is imported and says so", "[import]") {
+    TempDir dir;
+    const auto patch = makeSingle("Moved", {{true}});
+    const std::size_t header = ka1::addWaveKitOffset(1, 0);
+    std::vector<std::uint8_t> stored = patch;
+    stored.insert(stored.begin() + static_cast<std::ptrdiff_t>(header), header, 0x55);
+    auto bank = makeBank({{0, stored, 0, {}}});
+    const std::uint32_t kit = bank.baseAddress + static_cast<std::uint32_t>(2 * header);
+    for (std::size_t i = 0; i < 4; ++i) {
+        bank.bytes[4 + i] = static_cast<std::uint8_t>(kit >> (24 - 8 * i));
+    }
+    const auto file = dir.write("MOVED.KAA", bank.bytes);
+
+    const ImportResult result = importPaths({file});
+
+    REQUIRE(result.presets.size() == 1);
+    CHECK(result.presets[0].single.rawPayload == patch);
+    CHECK(result.presets[0].single.validationState == ValidationState::Valid);
+    CHECK(result.presets[0].usable());
+    CHECK(reportFor(result, file).outcome == FileOutcome::ImportedWithIssues);
+    CHECK(reportFor(result, file).message.find("away from their header") != std::string::npos);
+}
+
 TEST_CASE("a KAA bank imports every occupied slot with its slot number", "[import]") {
     TempDir dir;
     const auto first = makeSingle("First", {{false}});

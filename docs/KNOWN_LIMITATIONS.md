@@ -102,7 +102,10 @@ arrangement. Consequences, all deliberate (decided for stage E2a):
   in the banks and can be moved or cleared, but not placed again or exported.
 - If a source file now holds different bytes in that place, the preset opens as
   a placeholder too ("Source changed"). The new content is never swapped in
-  silently.
+  silently. The same happens when a newer version reads an unchanged file
+  differently, as after the fixes of 2026-12-19 (some presets from SysEx bank
+  dumps) and 2026-12-29 (KAA wave kits away from their header). Remove that file's
+  entries from the Library, import it again, and place the affected presets anew.
 - A project moved **together with** its preset folder still finds them through
   the relative path.
 - A project file must be named `*.k5kproj`; any other name is refused, and so
@@ -146,10 +149,11 @@ One more corpus dump holds one patch more
 than its tone map says: the last one is not read, and slots may be off by one.
 No MIDI port is ever opened.
 
-**In rare banks a preset gets the wrong wave kits.** In 4 of 4072 corpus slots,
-all in one bank, the kits do not directly follow the patch header. The reader
-takes the bytes that do. These presets show a checksum mismatch; they can still
-be placed and exported, with the wrong kits.
+**In rare banks the wave kits of a preset lie away from its header.** This is the
+case in 4 of 4072 corpus slots, all in one bank. The reader finds them through the
+slot's pointers if those lead to a complete, intact set, and reports it. If they do
+not, the preset is read as before and shows `ChecksumMismatch`; its kits may then be
+the wrong ones.
 
 **Multis (KC1/KCA) are read-only, arpeggio data (KRA) is not read.** KRA files
 are named in the Import Report as "not read by this version" and otherwise left
@@ -221,14 +225,16 @@ checkout therefore proves less than a local run does.
 
 **All 33 golden tests ran against the corpus on 2026-12-18**, on Windows 11
 (MSVC 19.44) and on Ubuntu 24.04 under WSL 2 (GCC 13.3, with mtools and
-`fsck.fat` required). 31 pass and 2 fail; the failures are real files that break
-a documented rule (see [`TEST_MATRIX.md`](TEST_MATRIX.md)).
+`fsck.fat` required). 31 passed and 2 failed; the failures were real files that
+break a documented rule. Since the reader fixes of 2026-12-19 and 2026-12-29, checked on
+Windows only, one still fails: a SysEx dump with a patch too many (see
+[`TEST_MATRIX.md`](TEST_MATRIX.md)).
 
 | Checked against the corpus | Not checked |
 | --- | --- |
 | KA1 and KAA reading, import, export, projects | The GUI: synthetic fixtures only |
 | KA1 rename | One-Single and one-Multi dumps; dumps of bank D, E or F: the corpus has none |
-| KAA bank builder on the 62 clean banks | Re-based or reordered banks |
+| KAA bank builder on the 63 clean banks | Re-based or reordered banks |
 | KCA size, checksum and instrument numbers; Multi bank dumps | The meaning of the other Multi fields |
 | Single bank dumps: decoding, and re-encoding of 14 | Origin of the 42 `.SYX` files, one compilation of unverified source |
 | FAT12 reading, and rebuilding of 6 images | Rebuilding images with long names or subdirectories: refused |

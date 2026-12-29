@@ -107,6 +107,25 @@ def classify_ka1(data: bytes) -> dict:
     return row
 
 
+def failing_kits(data: bytes, start: int, count: int) -> int:
+    kits = [data[start + k * k5.ADD_KIT_SIZE:start + (k + 1) * k5.ADD_KIT_SIZE] for k in range(count)]
+    return sum(len(kit) != k5.ADD_KIT_SIZE or kit[0] != k5.add_kit_checksum(kit) for kit in kits)
+
+
+def spoken_against(data: bytes, normal: int, run: int, count: int) -> bool:
+    """Is there an intact kit in the normal place that is not part of the run, or
+    a patch in between that the run belongs to?"""
+    for at in range(normal, normal + count * k5.ADD_KIT_SIZE, k5.ADD_KIT_SIZE):
+        part = at >= run and (at - run) % k5.ADD_KIT_SIZE == 0
+        if not part and not failing_kits(data, at, 1):
+            return True
+    for at in range(normal, run):
+        st = k5.analyse(data[at:at + k5.ADD_KIT_SIZE * 7])
+        if st.checksum_ok and st.add_sources and at + st.size > run:
+            return True
+    return False
+
+
 def classify_kaa(data: bytes) -> dict:
     row = {
         "format": "KAA",
@@ -142,6 +161,8 @@ def classify_kaa(data: bytes) -> dict:
     kit_checksum_failures = 0
     wave_out_of_range = 0
     unreadable = 0
+    displaced = 0
+    starts = [r[0] for _, r in occupied]
 
     for _slot, ptr_row in occupied:
         offset = k5.kaa_offset(ptr_row[0], base)
@@ -152,10 +173,20 @@ def classify_kaa(data: bytes) -> dict:
         if not st.checksum_ok:
             patch_checksum_failures += 1
         kit_start = offset + k5.COMMON_SIZE + k5.SOURCE_SIZE * st.sources
-        for k in range(st.add_sources):
-            kit = data[kit_start + k * k5.ADD_KIT_SIZE:kit_start + (k + 1) * k5.ADD_KIT_SIZE]
-            if kit[0] != k5.add_kit_checksum(kit):
-                kit_checksum_failures += 1
+        failures = failing_kits(data, kit_start, st.add_sources)
+        if failures and st.checksum_ok:
+            # Do the pointers of the ADD sources lead to a complete, intact set
+            # of kits between this header and the next patch? Then that is it.
+            ptrs = [ptr_row[1 + i] for i, w in enumerate(st.waves) if w == k5.ADD_WAVE_KIT]
+            run = [ptrs[0] + k * k5.ADD_KIT_SIZE for k in range(len(ptrs))]
+            end = min([k5.kaa_end_of_data(data)] + [p for p in starts if p > ptr_row[0]])
+            if ptrs == run and ptrs[0] - ptr_row[0] > kit_start - offset \
+                    and ptrs[-1] + k5.ADD_KIT_SIZE <= end \
+                    and not failing_kits(data, k5.kaa_offset(ptrs[0], base), len(ptrs)) \
+                    and not spoken_against(data, kit_start, k5.kaa_offset(ptrs[0], base), len(ptrs)):
+                displaced += 1
+                failures = 0
+        kit_checksum_failures += failures
         if any(w > k5.ADD_WAVE_KIT for w in st.waves):
             wave_out_of_range += 1
         if any(ptr_row[1 + i] for i in range(st.sources, 6)):
@@ -171,13 +202,15 @@ def classify_kaa(data: bytes) -> dict:
         notes.append(f"{patch_checksum_failures} slot(s) failing the patch checksum")
     if kit_checksum_failures:
         notes.append(f"{kit_checksum_failures} ADD wave kit checksum failure(s)")
+    if displaced:
+        notes.append(f"{displaced} slot(s) with ADD wave kits away from their header")
     if unreadable:
         notes.append(f"{unreadable} unreadable slot(s)")
     row["note"] = "; ".join(notes)
 
     if unreadable:
         row["expected_state"] = "Malformed"
-    elif stale or wave_out_of_range:
+    elif stale or wave_out_of_range or displaced:
         row["expected_state"] = "UnsupportedVariant"
     elif patch_checksum_failures or kit_checksum_failures:
         row["expected_state"] = "ChecksumMismatch"

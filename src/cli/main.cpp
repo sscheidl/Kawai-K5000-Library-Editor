@@ -189,6 +189,12 @@ int commandExtract(const std::filesystem::path& path, const std::vector<std::uin
     if (skipped != 0) {
         std::cout << skipped << " skipped\n";
     }
+    for (const auto& patch : extraction.patches) {
+        if (patch.displacedKitsOffset) {
+            std::cout << "  slot " << patch.slot + 1
+                      << ": wave kits lie away from the patch header; taken from where the bank points\n";
+        }
+    }
     if (!extraction.failedSlots.empty()) {
         std::cout << extraction.failedSlots.size() << " occupied slots could not be read:\n";
         printDiagnostics(extraction.diagnostics, path);

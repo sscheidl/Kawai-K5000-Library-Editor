@@ -422,21 +422,39 @@ when sized structurally, and only 2195 when sized from the pointer table.
 
 ### Kits that do not follow their patch header
 
-**`Observed`, 4 slots in one of the 76 banks** (corpus run 2026-12-18). In these
-slots the patch pointer names a header (common block and sources) with a correct
-checksum, but the ADD wave kits do not follow it directly. Between the two lies
-a region of exactly one header length (`82 + 86 * S`). It is not a valid patch
-header, and its content is unidentified. The stored kit pointers skip it: at
-those addresses all 6 kit checksums hold, and at the structural position none
-does.
+**`VerifiedAgainstCorpus`, 4 slots in one of the 76 banks** (found 2026-12-18, read
+since 2026-12-29). In these slots the patch pointer names a header (common block
+and sources) with a correct checksum, but the ADD wave kits do not follow it
+directly. Between the two lies a region of exactly one header length
+(`82 + 86 * S`). It is not a valid patch header, and its content is unidentified.
+The stored kit pointers skip it: at those addresses all 6 kit checksums hold, and
+at the structural position none does.
 
-So "the kits follow the header" holds for 3062 of the 3066 slots that have ADD
-kits, not for all. The reader still cuts these 4 slots structurally and so
-returns wrong kit bytes for them. It does not hide this: all 4 read as
-`ChecksumMismatch`. Such a preset can still be placed and exported, as any
-`ChecksumMismatch` preset can. Whether the reader should follow the kit pointers
-when the structural kit fails its checksum and the pointed-at kit passes is
-undecided.
+Header plus pointed-at kits is the right reading:
+
+- All 4 presets read this way exist byte for byte in the corpus SysEx dumps, which
+  know nothing of this bank's pointers. Two of them also lie in one piece
+  elsewhere in the same bank file.
+- The next patch starts exactly where the kits end, in all 4 slots.
+- In the other 3062 slots with ADD kits, the pointers and the structure agree.
+  28 of those hold a kit that fails its checksum either way.
+
+The reader follows the kit pointers only if all of this holds; otherwise it reads
+the slot as before:
+
+- the header checksum is correct, and a kit in the normal place fails its own;
+- every additive source has a pointer, and together they name one unbroken run of
+  kits in source order;
+- the run lies behind the header, and ends before the next patch and the end of
+  the used data;
+- every kit in it passes its checksum;
+- no intact kit lies in the normal place, unless it is part of the run;
+- no other patch in between owns the run. A cleared slot leaves its patch behind,
+  and stale pointers could name those kits.
+
+The payload is then the header and the kits, joined; the bytes between them are
+not part of it. The slot is reported (`BankKitsDisplaced`), and the bank reads as
+`UnsupportedVariant`, never as `Valid`.
 
 ## Extraction algorithm
 
@@ -447,6 +465,7 @@ for each occupied slot:
     offset = 0x0E04 + (pointer - base)
     reject if offset falls outside the data region
     parse the patch structurally, bounded by the rest of the file
+    if a kit fails and the kit pointers lead to a full, intact set: use those kits
     length = 82 + 86*S + 806*A          <- from the patch, nothing else
     copy exactly those bytes
 ```
@@ -464,7 +483,8 @@ size = f(count of non-zero ADD kit pointers)   // entries go stale
 
 Also forbidden: `size = bytes remaining until the next occupied slot`.
 
-Pointers may locate patch **starts**. Patch **length** comes exclusively from
+Pointers may locate patch **starts**, and in the one case above where the kits
+start. Patch **length** comes exclusively from
 the patch's own structure. A reader that violates this silently welds padding,
 or a phantom 806-byte wave kit, onto the end of an extracted payload — and the
 result still looks plausible, which is what makes it dangerous.
@@ -489,7 +509,7 @@ patches; it never edits a bank in place.
 | Rule | Evidence |
 | --- | --- |
 | Patches packed back to back from the base, in slot order, no gaps | the order of a Single bank SysEx dump, `Observed` on three captures (KK). Real KAA files are *not* always in slot order (`SFXLib.KAA`, a public bank) - whether the instrument cares is unknown |
-| ADD-kit pointer `1+i` set exactly for additive source `i`, pointing at that source's kit | `VerifiedAgainstCorpus` with one exception: 6354 of 6360 additive sources agree; the other 6 lie in 4 slots of one bank (see [above](#kits-that-do-not-follow-their-patch-header)). 1 of 4992 PCM sources has a (stale) pointer set |
+| ADD-kit pointer `1+i` set exactly for additive source `i`, pointing at that source's kit | `VerifiedAgainstCorpus`: 6354 of 6360 additive sources agree; the other 6 point at kits that lie away from their header, in 4 slots of one bank (see [above](#kits-that-do-not-follow-their-patch-header)). 1 of 4992 PCM sources has a (stale) pointer set |
 | Unused slot: all seven pointers zero | `Observed` (JG's writer; corpus) |
 | End-of-data pointer = base + bytes used | `GoldenTested` reading rule |
 | Data region after the end filled with zeros | **this writer's choice**; real banks hold leftover data there |
@@ -504,14 +524,12 @@ and copied stale pointers of unused slots - both avoided here.
 Corpus run: `tests/golden/test_formats_corpus.cpp` rebuilds every clean corpus
 bank from its own patches and base, verifies it, and checks that each kit
 pointer lands at the same distance from its patch as in the original.
-**Result 2026-12-18:** 62 of 76 banks are clean; all 62 were rebuilt and
+**Result 2026-12-29:** 63 of 76 banks are clean; all 63 were rebuilt and
 verified, with 0 kit pointers placed differently and 11 banks identical to the
-original up to the end of their data. The other 14 are refused: 13 hold a wave
-kit that fails its checksum as the reader cuts it (one of them is the bank with
-the displaced kits), and 1 holds an unsupported wave number. Every patch
-checksum holds. The test that checks the pointer
-rule on *every* slot fails on the 6 sources above and stays red until the owner
-decides how such slots are read.
+original up to the end of their data. The bank with the displaced kits is one of
+the 63: the builder puts them behind their header again. The other 13 are refused:
+12 hold a wave kit that fails its checksum, and 1 holds an unsupported wave number.
+Every patch checksum holds.
 
 ## Preservation
 

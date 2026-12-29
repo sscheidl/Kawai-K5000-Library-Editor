@@ -6,6 +6,18 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed — KAA banks whose wave kits lie away from their patch header
+
+- In 4 slots of one corpus bank the ADD wave kits do not follow the patch header,
+  and the reader cut the wrong bytes. It now takes the kits from the slot's
+  pointers when the normal reading fails a kit checksum and the pointers lead to a
+  complete, intact set. All 4 presets read as `Valid` and exist byte for byte in
+  the corpus SysEx dumps. The bank import reports how many presets were read so.
+- Patch length still comes from the patch structure alone.
+- **Existing projects:** a preset that is now read differently opens as a "Source
+  changed" placeholder, because projects identify presets by their bytes. This also
+  holds for the SysEx fix below. Import the file again to use the corrected preset.
+
 ### Fixed — SysEx bank dumps with leftover wave-kit blocks
 
 - 13 of the 34 corpus bank dumps hold 806-byte blocks after some patches that
