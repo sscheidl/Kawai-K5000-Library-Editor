@@ -88,7 +88,7 @@ def choose(readings: set[bytes]):
 
 def known_patches(paths):
     """Every KA1 payload and every bank slot, cut structurally; and the banks as
-    {slot: patch}."""
+    {slot: patch}, with None for an occupied slot that cannot be read."""
     known = set()
     banks = []
     for item in k5.load(paths, suffixes=(".ka1", ".kaa")):
@@ -102,10 +102,11 @@ def known_patches(paths):
             banks.append({})
         for slot, at in starts.items():
             st = k5.analyse(item.data[at:at + MAX_PATCH])
-            if st.ok:
-                known.add(item.data[at:at + st.size])
-                if slot:
-                    banks[-1][slot] = item.data[at:at + st.size]
+            patch = item.data[at:at + st.size] if st.ok else None
+            if patch:
+                known.add(patch)
+            if slot:
+                banks[-1][slot] = patch
     return known, banks
 
 
@@ -116,19 +117,22 @@ def same_slots(body: bytes, starts, banks) -> bool:
         return patch[:k5.COMMON_SIZE + k5.SOURCE_SIZE * patch[k5.SOURCE_COUNT_OFF]]
     marked = [7 * i + bit + 1 for i in range(TONE_MAP) for bit in range(7) if body[i] >> bit & 1]
     dump = {slot: head(body[at:at + MAX_PATCH]) for slot, at in zip(marked, starts)}
-    return any(dump.keys() == bank.keys() and all(head(bank[s]) == dump[s] for s in dump) for bank in banks)
+    return any(dump.keys() == bank.keys() and all(bank[s] and head(bank[s]) == dump[s] for s in dump)
+               for bank in banks)
 
 
-def missing_slot(body: bytes, banks):
+def missing_slots(body: bytes, banks) -> str:
     """The dump holds one patch more than its tone map marks. Which slot is it,
-    according to a KAA bank that gives this very dump but for the tone map?"""
+    according to the KAA banks that give this very dump but for the tone map?
+    More than one slot means that they contradict each other."""
     marked = {7 * i + bit + 1 for i in range(TONE_MAP) for bit in range(7) if body[i] >> bit & 1}
+    found = set()
     for bank in banks:
         extra = set(bank) - marked
-        if len(extra) == 1 and marked < set(bank) \
+        if len(extra) == 1 and marked < set(bank) and None not in bank.values() \
                 and b"".join(bank[slot] for slot in sorted(bank)) == body[TONE_MAP:]:
-            return extra.pop()
-    return None
+            found |= extra
+    return ", ".join(map(str, sorted(found))) or "none found"
 
 
 def main() -> int:
@@ -160,8 +164,8 @@ def main() -> int:
             extra_patch += extra
             unexplained += not extra
             print(f"  fixture {item.fixture_id}: tone map {tones}, no split"
-                  + (f", but one patch more fits exactly; slot in the matching KAA bank: "
-                     f"{missing_slot(body, banks)}" if extra else ""))
+                  + (f", but one patch more fits exactly; slot according to matching KAA banks: "
+                     f"{missing_slots(body, banks)}" if extra else ""))
             continue
         patches = [choose({body[at:at + size] for at, size, _ in slot})
                    for slot in zip(*(split for _, split in found))]

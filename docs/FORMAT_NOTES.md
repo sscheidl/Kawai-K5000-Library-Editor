@@ -627,7 +627,7 @@ How the decoder reads such a dump:
 - It does so only if exactly one `Valid` patch follows and ends the dump, the header
   checksum of every announced patch holds, and the announced slots start at slot 1
   without a gap. With a gap, even a missing bit could shift the slots. Such a dump
-  stays `Malformed`.
+  stays `Malformed`; if what is left over is an intact patch, the report names it.
 
 | Message | Bytes |
 | --- | --- |

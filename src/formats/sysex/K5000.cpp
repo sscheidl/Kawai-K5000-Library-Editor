@@ -662,15 +662,17 @@ DecodedSingles decodeSingles(const Frame& f) {
         // missing bit could shift the slots.
         const std::size_t count = map->count();
         const bool gapless = count < static_cast<std::size_t>(kSinglesPerBank) && (*map >> count).none();
-        if (const auto extra = gapless && checksumsHold ? lastPatch(body, offset) : std::nullopt) {
-            sink.add(makeDiagnostic(DiagnosticCode::SysexUnannouncedPatch,
-                                    ValidationState::StructurallyAmbiguous, offset,
-                                    static_cast<std::int64_t>(count), static_cast<std::int64_t>(count + 1),
-                                    "\"" + extra->trimmedName() + "\""));
+        const auto extra = lastPatch(body, offset);
+        const std::string name = extra ? "\"" + extra->trimmedName() + "\"" : std::string();
+        if (extra && gapless && checksumsHold) {
+            sink.add(makeDiagnostic(
+                DiagnosticCode::SysexUnannouncedPatch, ValidationState::StructurallyAmbiguous, offset,
+                static_cast<std::int64_t>(count), static_cast<std::int64_t>(count + 1), name));
             return finish();
         }
         sink.add(makeDiagnostic(DiagnosticCode::SysexTrailingBytes, ValidationState::Malformed, offset,
-                                static_cast<std::int64_t>(offset), static_cast<std::int64_t>(body.size())));
+                                static_cast<std::int64_t>(offset), static_cast<std::int64_t>(body.size()),
+                                extra ? "an intact patch, " + name : std::string()));
     }
     return finish();
 }

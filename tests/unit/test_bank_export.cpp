@@ -90,7 +90,37 @@ TEST_CASE("a dump with one patch more than it announces is imported without that
     REQUIRE(result.files.size() == 1);
     CHECK(result.files[0].outcome == FileOutcome::ImportedWithIssues);
     CHECK(result.files[0].occupiedSlotsFailed == 0);
-    CHECK(result.files[0].message.find("the last one (\"Last\") was left out") != std::string::npos);
+    CHECK(result.files[0].message.find("Single dump 1 (bank A) holds one patch more than it announces: the "
+                                       "last one (\"Last\") was left out") != std::string::npos);
+}
+
+TEST_CASE("the import message says which dump holds more than it announces", "[syx][import]") {
+    TempDir dir;
+    const auto one = makeSingle("One", {{false, 400}});
+    const auto two = makeSingle("Two", {{false, 401}});
+    const auto three = makeSingle("Three", {{false, 402}});
+    const auto clean = sysex::encodeSingleBlock(0, sysex::SingleBank::A, {{0, one}}).frame;
+    // Bank D marks slots 1 and 2 of three, bank E slots 1 and 3: a gap, so the
+    // missing slot may be the one in between.
+    auto last = sysex::encodeSingleBlock(0, sysex::SingleBank::D, {{0, one}, {1, two}, {2, three}}).frame;
+    last[8] = 0x03;
+    auto gap = sysex::encodeSingleBlock(0, sysex::SingleBank::E, {{0, one}, {1, two}, {2, three}}).frame;
+    gap[8] = 0x05;
+    auto stray = sysex::encodeSingleBlock(0, sysex::SingleBank::F, {{0, one}}).frame;
+    stray.insert(stray.end() - 1, 0x00);
+
+    const ImportResult result = importPaths({dir.write("FOUR.SYX", concat({clean, last, gap, stray}))});
+
+    REQUIRE(result.files.size() == 1);
+    CHECK(result.files[0].outcome == FileOutcome::ImportedWithIssues);
+    CHECK(
+        result.files[0].message ==
+        "6 presets from 4 Single dump(s)"
+        "; Single dump 2 (bank D) holds one patch more than it announces: the last one (\"Three\") was left "
+        "out, and slots may be one off"
+        "; Single dump 3 (bank E) holds more than it announces (an intact patch, \"Three\"): that was left "
+        "out, and slots may be wrong"
+        "; Single dump 4 (bank F) holds more than it announces: that was left out, and slots may be wrong");
 }
 
 TEST_CASE("a damaged or foreign .SYX file is reported", "[syx][import]") {
