@@ -84,7 +84,8 @@ enum class DiagnosticCode {
     SysexPatchUnreadable,
     SysexTrailingBytes,
     SysexSurplusBlocks,
-    SysexPatchAmbiguous
+    SysexPatchAmbiguous,
+    SysexUnannouncedPatch
 };
 
 std::string_view toString(DiagnosticCode code) noexcept;

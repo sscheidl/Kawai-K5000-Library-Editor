@@ -25,7 +25,7 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | KCA mass export | yes, `Experimental` | yes | — | — | `k5000cli kca-extract --experimental <file> <dir>`: byte-exact KC1 slices |
 | Multi reference management | partial | yes | n/a | — | Multis page resolves every section against the workspace; changes to referenced slots are announced. Not enforced, not persisted |
 | Single SysEx | yes, `Experimental` | yes | — | — | Decode, encode, re-encode byte for byte on synthetic data. The corpus has no one-Single dump |
-| Bank SysEx | yes, `Experimental` | yes | **fails** on 1 of 34 dumps | — | Tone map + KA1 images in slot order. 14 of 14 dumps with only `Valid` patches re-encode byte for byte; 13 dumps hold leftover wave-kit blocks, which are skipped and reported (2026-12-19); all 1672 announced Singles are read. 1 dump holds a patch more than its tone map says and keeps the test red. Bank B (K5000W ROM) not read |
+| Bank SysEx | yes, `Experimental` | yes | yes (2026-12-30) | — | Tone map + KA1 images in slot order. 14 of 14 dumps with only `Valid` patches re-encode byte for byte; 13 dumps hold leftover wave-kit blocks, which are skipped and reported (2026-12-19); all 1672 announced Singles are read. 1 dump holds a patch its tone map does not mark; it is reported, not returned, and confirmed by a KAA bank (2026-12-30). Bank B (K5000W ROM) not read |
 | Multi SysEx | partial, `Experimental` | yes | yes, reading bank dumps | — | 8 corpus bank dumps have the documented size, 512 of 512 checksums hold. One-Multi dump from code only |
 | SysEx device protocol (E4) | yes, fake transport only | yes | n/a | — | Requests, bank dumps in pieces, stale/late/foreign replies, cancel, port errors, write replies, identity - all against a simulated K5000. No real port adapter |
 | Windows Explorer drag-in | partial | yes | n/a | n/a | Files and folders onto the Library (and onto a bank, which imports to the Library). Tested with synthetic drop events, not with Explorer itself |
@@ -54,7 +54,7 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 226 |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 228 |
 | Golden (Catch2, private corpus) | `tests/golden` | **no - all 33 skip** | 33 (8 parser, 8 library, 5 disk image, 5 KA1 rename, 2 SysEx survey, 5 bank builder / Multi / SysEx) |
 | GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 50 cases in one CTest entry |
 
@@ -83,6 +83,11 @@ byte, and 531 of the 545 Singles in such dumps must match a KA1 or KAA patch.
 1 skipped. Only the SysEx test still fails, on that one dump. The KAA pointer test
 passes: the 6 sources that broke the rule are read through their pointers, and the
 4 presets must exist byte for byte in a SysEx dump.
+
+**2026-12-30, after the decoder change for the incomplete tone map, Windows only:** 32 passed, 0 failed,
+1 skipped. The dump with 85 patches for 84 announced slots is now a case of its
+own, not an accepted failure: the test requires exactly one such dump, and a KAA
+bank with the same patches in the same slots and the last one in a later slot.
 
 ## Reference corpus
 

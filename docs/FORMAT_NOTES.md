@@ -561,7 +561,7 @@ there is no one-Single dump, and no bank D, E or F dump.
 | --- | --- | --- |
 | Follows the layout | 20 | 14 of them hold only `Valid` patches, and all 14 re-encode byte for byte |
 | Leftover blocks | 13 | 31 whole 806-byte blocks in all that no tone-map bit or descriptor announces, one to four at a place |
-| Surplus patch | 1 | 85 patches for 84 tone-map bits |
+| Unannounced patch | 1 | 85 patches for 84 tone-map bits: the bit of slot 128 is missing |
 
 **Leftover blocks (corrected 2026-12-19).** The first reading of this run said
 that the surplus lies between a patch's header and its kits, and that the *last*
@@ -603,17 +603,38 @@ Tried on real patches: a copy of 1 to 4 blocks was put in front of every patch w
 two or more ADD sources (except the first) in the 20 regular dumps, 2316 cases. No
 wrong patch came back; in 49 cases the one slot was left out.
 
-**Surplus patch, not resolved.** In that dump the decoder reads the first 84 of 85
-patches and reports the last as trailing bytes. Patches 70 to 84 are identical
-copies; if the extra one is among them, only the last slot holds the wrong patch.
-Nothing in the dump says which one is extra.
+**Unannounced patch (explained 2026-12-29).** No patch is surplus in that dump; its
+tone map lacks a bit. The corpus holds the same bank as a KAA, with slots 1 to 84
+and 128 occupied. A dump built from that KAA equals this one in all 98426 bytes
+but one: byte 18 of the tone map is `00` instead of `02`, the bit of slot 128. In
+the other 33 dumps the tone map marks exactly the slots their KAA counterpart
+occupies (`tools/research/syx_bank_probe.py`), but none of those banks uses slot 127
+or 128. That the tool which made the dump never writes byte 18 is a `Hypothesis`:
+one file cannot show it.
+
+So the 84 announced patches of this dump are right, slot 84 included. The KAA shows
+that, not the dump. An earlier version of this section said that slot 84 might hold
+the wrong patch; that was wrong.
+
+How the decoder reads such a dump:
+
+- It assumes a missing bit: the last patch is the one without a slot. It reports
+  that patch (`SysexUnannouncedPatch`) with its place and name and does not return
+  it, because the dump does not name the slot.
+- The dump alone does not prove the assumption. A right tone map and an extra patch
+  in between would look the same, and the patches behind it would be one slot off.
+  The dump therefore reads as `StructurallyAmbiguous`. No corpus dump is like that.
+- It does so only if exactly one `Valid` patch follows and ends the dump, the header
+  checksum of every announced patch holds, and the announced slots start at slot 1
+  without a gap. With a gap, even a missing bit could shift the slots. Such a dump
+  stays `Malformed`.
 
 | Message | Bytes |
 | --- | --- |
 | Header | `F0 40 cc ff 00 0A kk ...` - `40` Kawai, `cc` unit channel 0..15, `ff` function, `00` group, `0A` K5000, `kk` kind (`00` Single, `20` Multi, `10`/`11` K5000W drums) |
 | One Single dump | `F0 40 cc 20 00 0A 00 BB NN <KA1 bytes> F7` - length = KA1 + 10; checksum at message offset 9, name at 49..56 |
 | Single bank dump | `F0 40 cc 21 00 0A 00 BB <tone map 19> <KA1 images in slot order> F7` - no per-patch header, no padding, no bank checksum |
-| Tone map | 19 bytes, 7 slots per byte, least significant bit first (`slot = 7·byte + bit`); byte 18 uses bits 0-1 only |
+| Tone map | 19 bytes, 7 slots per byte, least significant bit first (`slot = 7·byte + bit`); byte 18 uses bits 0-1 only. No corpus dump has a bit set in byte 18, so its layout is not confirmed by a file |
 | Requests | one Single `F0 40 cc 00 00 0A 00 BB NN F7`; bank `F0 40 cc 01 00 0A 00 BB 00 F7` (trailing `00` in ED and KK) |
 | Bank byte `BB` | `00` A, `01` B (K5000W ROM/PCM), `02` D, `03` E, `04` F; there is no bank C |
 | Write replies | `F0 40 cc rr 00 0A F7`: `40` complete, `41` error, `42` protected, `44` memory full, `45` no expansion - **`Hypothesis`**: KK and KS only, synthetic tests only |
@@ -639,8 +660,8 @@ checksum code omits the common bytes and its Multi checksum lacks `& 0x7F`
 Corpus run: `tests/golden/test_sysex_corpus.cpp` (header survey) and
 `test_formats_corpus.cpp` (every dump decodes, follows the layout, and
 re-encodes byte for byte; a dump with leftover blocks must be accounted for to
-the last byte instead). The second one fails on the dump with the surplus patch
-and stays red until the owner decides how it is read.
+the last byte instead). For an unannounced patch it requires a KAA bank with the
+same patches in the same slots and that patch in a later one.
 
 # Multi SysEx
 
