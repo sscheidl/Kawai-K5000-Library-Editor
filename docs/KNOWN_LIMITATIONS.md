@@ -78,8 +78,8 @@ presets as SysEx (stages E2c, E4).
   dump sent to a K5000 would go to its working memory only.
 - **SysEx facts are partly unconfirmed.** The Single dump layouts match three
   third-party captures and 20 of 34 corpus bank dumps; 13 more hold leftover blocks, which are skipped, and one lacks a tone-map bit; the Multi bank dump
-  is confirmed by 8 corpus files. The one-Multi dump, the write replies
-  (complete/error) and the identity reply are from code only. A `.SYX` file with Multi dumps is
+  is confirmed by 8 corpus files. The identity reply and the write-complete reply were seen on a
+  K5000S (2026-12-30); the one-Multi dump and the write-error replies are from code only. A `.SYX` file with Multi dumps is
   opened on the Multis page, not imported as Singles.
 - **Multis are read-only.** No Multi is written or edited; a KC1 is only a
   byte-exact slice of a KCA. A Multi refers to slots, so moving a preset
@@ -171,12 +171,20 @@ way the sources say a K5000 does - that is what hardware must confirm first.
   confirmed each time. It goes to the instrument's working memory and replaces
   what is there; a bank dump replaces the whole bank. There is no undo, no
   backup and no write to flash from here. "Sent" means the port took the data:
-  the K5000 confirms nothing unless *Wait for the write reply* is on, and whether
-  it sends such replies at all rests on one source.
+  the K5000 confirms nothing unless *Wait for the write reply* is on. A K5000S
+  answered one Single and one bank dump with write complete (2026-12-30).
 - **A running send cannot be cancelled.** Cancel stops waiting for replies; a
   bank dump the port has taken (up to about a minute at MIDI speed) goes out.
 - **No pacing.** The dump is handed to the driver in one piece. If a K5000 or
   an interface drops bytes at full speed, this version has no delay setting.
+  One K5000S on one interface took a whole bank this way without loss.
+- **The instrument ignores requests while it is busy.** A request sent during
+  a running dump, or shortly after a bank was sent to it, gets no reply; wait
+  and ask again. Receiving a bank takes about 35 s, and progress arrives in
+  steps several seconds apart.
+- **Tested through the command line only.** The measurements of 2026-12-30
+  used `k5000cli`, which shares the session code with the SysEx page; the
+  page itself has not been used against an instrument.
 - **Multis are not requested or sent**, and the identity reply switches nothing.
 - The ports are chosen anew in every session; the choice is not saved.
 

@@ -15,14 +15,19 @@
 #include "k5000/sysex/Frames.h"
 
 #include "k5000/core/CommandStack.h"
+#include "k5000/device/K5000Session.h"
 #include "k5000/device/MidiPort.h"
 
+#include <charconv>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <span>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -601,10 +606,284 @@ int commandMidiPorts() {
     return 0;
 }
 
+// --- the K5000 on a real MIDI port -------------------------------------------------
+// For scripted hardware checks. Ports are named as `midi-ports` lists them, or
+// "-" for none.
+
+std::optional<std::size_t> findPort(const std::vector<std::string>& names, const std::string& wanted) {
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (names[i] == wanted) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+std::unique_ptr<k5000::device::MidiPort> openPorts(const std::string& in, const std::string& out) {
+    std::unique_ptr<k5000::device::MidiPort> port = k5000::device::makeSystemMidiPort();
+    if (!port) {
+        std::cerr << "This build has no MIDI port.\n";
+        return nullptr;
+    }
+    if (!port->refresh()) {
+        std::cerr << "The MIDI ports could not be listed: " << port->lastError() << '\n';
+        return nullptr;
+    }
+    const auto input = in == "-" ? std::nullopt : findPort(port->inputs(), in);
+    const auto output = out == "-" ? std::nullopt : findPort(port->outputs(), out);
+    if ((in != "-" && !input) || (out != "-" && !output)) {
+        std::cerr << "No such MIDI port: " << (in != "-" && !input ? in : out) << '\n';
+        return nullptr;
+    }
+    if (!port->open(input, output)) {
+        std::cerr << "The MIDI ports were not opened: " << port->lastError() << '\n';
+        return nullptr;
+    }
+    return port;
+}
+
+std::string hex(std::span<const std::uint8_t> bytes, std::size_t limit = 24) {
+    std::ostringstream text;
+    text << std::hex << std::uppercase << std::setfill('0');
+    for (std::size_t i = 0; i < bytes.size() && i < limit; ++i) {
+        text << (i ? " " : "") << std::setw(2) << static_cast<int>(bytes[i]);
+    }
+    if (bytes.size() > limit) {
+        text << " ... " << std::setw(2) << static_cast<int>(bytes.back()) << std::dec << " (" << bytes.size()
+             << " bytes)";
+    }
+    return text.str();
+}
+
+std::optional<int> toInt(const std::string& text, int base = 10) {
+    int value = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value, base);
+    return error == std::errc() && end == text.data() + text.size() ? std::optional(value) : std::nullopt;
+}
+
+/// The unit channel as the user counts it, 1..16; -1 when it is not one.
+int channelArg(const std::vector<std::string>& args, std::size_t index) {
+    if (index >= args.size()) {
+        return 0;
+    }
+    const auto value = toInt(args[index]);
+    return value && *value >= 1 && *value <= 16 ? *value - 1 : -1;
+}
+
+std::optional<k5000::sysex::SingleBank> bankArg(const std::string& letter) {
+    using k5000::sysex::SingleBank;
+    return letter == "A"   ? std::optional(SingleBank::A)
+           : letter == "D" ? std::optional(SingleBank::D)
+           : letter == "E" ? std::optional(SingleBank::E)
+           : letter == "F" ? std::optional(SingleBank::F)
+                           : std::nullopt;
+}
+
+/// Send the given bytes (if any) and print everything that arrives for `ms`.
+/// What is sent is the caller's business: this is the raw tool.
+int commandMidiRaw(const std::vector<std::string>& args) {
+    const auto ms = args.size() >= 3 ? toInt(args[2]) : std::nullopt;
+    if (!ms || *ms < 0 || *ms > 600000) {
+        return 2;
+    }
+    std::vector<std::uint8_t> out;
+    for (std::size_t i = 3; i < args.size(); ++i) {
+        const auto byte = toInt(args[i], 16);
+        if (!byte || *byte < 0 || *byte > 255) {
+            std::cerr << "Not a hex byte: " << args[i] << '\n';
+            return 2;
+        }
+        out.push_back(static_cast<std::uint8_t>(*byte));
+    }
+    const auto port = openPorts(args[0], args[1]);
+    if (!port) {
+        return 1;
+    }
+    k5000::device::SteadyClock clock;
+    if (!out.empty()) {
+        std::cout << "sent      " << hex(out, 64) << '\n';
+        if (port->send(out) != k5000::device::PortStatus::Ok) {
+            std::cerr << "Send failed: " << port->lastError() << '\n';
+            return 1;
+        }
+    }
+    k5000::sysex::FrameAssembler assembler(512 * 1024);
+    std::size_t total = 0;
+    int frames = 0;
+    while (clock.nowMs() < static_cast<std::uint64_t>(*ms)) {
+        std::vector<std::uint8_t> in;
+        if (port->poll(in) != k5000::device::PortStatus::Ok) {
+            std::cerr << "Receive failed: " << port->lastError() << '\n';
+            return 1;
+        }
+        total += in.size();
+        if (!in.empty()) {
+            std::cout << "bytes     " << std::setw(6) << clock.nowMs() << " ms  " << hex(in, 32) << '\n';
+        }
+        assembler.feed(in);
+        while (assembler.hasFrame()) {
+            const k5000::sysex::Frame frame = assembler.takeFrame();
+            std::cout << "received  " << std::setw(6) << clock.nowMs() << " ms  "
+                      << k5000::sysex::toString(k5000::sysex::classify(frame).type) << "  " << hex(frame)
+                      << '\n';
+            ++frames;
+        }
+        for (const k5000::sysex::StreamReport& report : assembler.takeReports()) {
+            std::cout << "stream    " << k5000::sysex::toString(report.problem) << ", " << report.bytes
+                      << " bytes\n";
+        }
+        clock.waitMs(2);
+    }
+    std::cout << frames << " SysEx message(s), " << total << " bytes in " << *ms << " ms\n";
+    return frames > 0 ? 0 : 3;
+}
+
+int commandMidiIdentify(const std::vector<std::string>& args) {
+    const int channel = channelArg(args, 2);
+    if (channel < 0) {
+        return 2;
+    }
+    const auto port = openPorts(args[0], args[1]);
+    if (!port) {
+        return 1;
+    }
+    k5000::device::SteadyClock clock;
+    k5000::device::SessionOptions options;
+    options.channel = static_cast<std::uint8_t>(channel);
+    k5000::device::K5000Session session(*port, clock, options);
+    const auto identity = session.identify();
+    if (!identity) {
+        std::cout << "No identity reply on unit channel " << channel + 1 << ".\n";
+        return 3;
+    }
+    const char* model = identity->model == k5000::sysex::Model::K5000W   ? "K5000W"
+                        : identity->model == k5000::sysex::Model::K5000S ? "K5000S"
+                        : identity->model == k5000::sysex::Model::K5000R ? "K5000R"
+                                                                         : "unknown model";
+    std::cout << model << ", ME-1 " << (identity->me1Installed ? "installed" : "not installed") << '\n';
+    return 0;
+}
+
+/// Request one Single or a bank and save the dump as it arrived.
+int commandMidiGet(const std::vector<std::string>& args) {
+    const auto bank = bankArg(args[2]);
+    const bool whole = args[3] == "all";
+    const auto slot = whole ? std::optional(1) : toInt(args[3]);
+    const int channel = channelArg(args, 5);
+    if (!bank || !slot || *slot < 1 || *slot > 128 || channel < 0) {
+        return 2;
+    }
+    const std::filesystem::path target(args[4]);
+    if (std::filesystem::exists(target)) {
+        std::cerr << "Refused: " << target.string() << " exists.\n";
+        return 1;
+    }
+    const auto port = openPorts(args[0], args[1]);
+    if (!port) {
+        return 1;
+    }
+    k5000::device::SteadyClock clock;
+    k5000::device::SessionOptions options;
+    options.channel = static_cast<std::uint8_t>(channel);
+    k5000::device::K5000Session session(*port, clock, options);
+    const std::uint64_t started = clock.nowMs();
+    const k5000::device::SinglesReply reply =
+        whole ? session.requestSingleBank(*bank) : session.requestSingle(*bank, *slot - 1);
+    const std::uint64_t took = clock.nowMs() - started;
+    if (reply.outcome != k5000::device::RequestOutcome::Received) {
+        std::cout << k5000::device::toString(reply.outcome);
+        if (reply.outcome == k5000::device::RequestOutcome::PortError) {
+            std::cout << ": " << port->lastError();
+        }
+        std::cout << " (" << took << " ms, " << reply.ignored << " other message(s) ignored)\n";
+        return 3;
+    }
+    const k5000::library::ExportResult written = k5000::library::writeNewFileExactly(reply.frame, target);
+    if (!written.ok()) {
+        std::cerr << "Not saved: " << written.message << '\n';
+        return 1;
+    }
+    std::cout << "received " << reply.frame.size() << " bytes in " << took
+              << " ms: " << reply.decoded.singles.size() << " preset(s), "
+              << k5000::toString(reply.decoded.validationState) << ", "
+              << reply.decoded.unreadableSlots.size() << " unreadable, " << reply.ignored
+              << " other message(s) ignored\n";
+    for (const k5000::sysex::DumpSingle& single : reply.decoded.singles) {
+        std::cout << "  " << k5000::sysex::bankLetter(reply.decoded.bank) << std::setw(3) << std::setfill('0')
+                  << single.slot + 1 << std::setfill(' ') << "  " << single.single.trimmedName() << "  "
+                  << k5000::toString(single.single.validationState) << '\n';
+    }
+    for (const k5000::Diagnostic& diagnostic : reply.decoded.diagnostics) {
+        std::cout << "  [" << k5000::toString(diagnostic.severity) << "] " << diagnostic.message() << '\n';
+    }
+    return 0;
+}
+
+/// Send the Single dumps of a .SYX file to the instrument, byte for byte as
+/// they are in the file. Overwrites the instrument's working memory.
+int commandMidiSend(const std::vector<std::string>& args) {
+    bool ok = false;
+    const std::vector<std::uint8_t> bytes = readFile(std::filesystem::path(args[2]), ok);
+    if (!ok) {
+        std::cerr << "Cannot read " << args[2] << '\n';
+        return 1;
+    }
+    const bool waitReply = args.size() == 4 && args[3] == "--wait-reply";
+    const k5000::sysex::SplitResult split = k5000::sysex::splitFrames(bytes, 512 * 1024);
+    if (split.frames.empty() || split.endsInsideFrame || !split.reports.empty()) {
+        std::cerr << "Refused: the file is not a clean sequence of SysEx messages.\n";
+        return 1;
+    }
+    for (const k5000::sysex::Frame& frame : split.frames) {
+        const k5000::sysex::MessageType type = k5000::sysex::classify(frame).type;
+        const k5000::sysex::DecodedSingles decoded = k5000::sysex::decodeSingles(frame);
+        if ((type != k5000::sysex::MessageType::OneSingleDump &&
+             type != k5000::sysex::MessageType::SingleBlockDump) ||
+            decoded.validationState != k5000::ValidationState::Valid) {
+            std::cerr << "Refused: only Single dumps that read as Valid are sent ("
+                      << k5000::sysex::toString(type) << ", " << k5000::toString(decoded.validationState)
+                      << ").\n";
+            return 1;
+        }
+    }
+    const auto port = openPorts(waitReply ? args[0] : std::string("-"), args[1]);
+    if (!port) {
+        return 1;
+    }
+    k5000::device::SteadyClock clock;
+    for (const k5000::sysex::Frame& frame : split.frames) {
+        const std::uint64_t started = clock.nowMs();
+        if (port->send(frame) != k5000::device::PortStatus::Ok) {
+            std::cerr << "Send failed: " << port->lastError() << '\n';
+            return 1;
+        }
+        std::cout << "sent " << frame.size() << " bytes in " << clock.nowMs() - started << " ms ("
+                  << k5000::sysex::toString(k5000::sysex::classify(frame).type) << ")\n";
+        if (waitReply) {
+            k5000::device::Receiver receiver(*port, clock);
+            const k5000::device::WaitResult wait =
+                receiver.collect([](const k5000::sysex::Frame&) { return k5000::device::Verdict::Finish; },
+                                 {5000, 5000, 5, 64 * 1024, 64});
+            if (wait.finished()) {
+                std::cout << "  reply: "
+                          << k5000::sysex::toString(k5000::sysex::classify(wait.accepted.front()).type)
+                          << "  " << hex(wait.accepted.front()) << '\n';
+            } else {
+                std::cout << "  no reply within 5 s\n";
+            }
+        }
+    }
+    return 0;
+}
+
 int usage() {
     std::cerr << "k5000cli - K5000 Librarian diagnostic tool\n\n"
                  "  k5000cli formats\n"
                  "  k5000cli midi-ports\n"
+                 "  k5000cli midi-raw <in|-> <out|-> <milliseconds> [hex byte]...\n"
+                 "  k5000cli midi-identify <in> <out> [channel]\n"
+                 "  k5000cli midi-get <in> <out> <A|D|E|F> <slot|all> <new.SYX> [channel]\n"
+                 "  k5000cli midi-send --experimental <in|-> <out> <file.SYX> [--wait-reply]\n"
                  "  k5000cli info <file.KA1|file.KAA>\n"
                  "  k5000cli extract <file.KAA> <output-directory>\n"
                  "  k5000cli img <file.IMG>\n"
@@ -634,6 +913,27 @@ int main(int argc, char** argv) {
     }
     if (args[0] == "midi-ports" && args.size() == 1) {
         return commandMidiPorts();
+    }
+    const std::vector<std::string> rest(args.begin() + 1, args.end());
+    if (args[0] == "midi-raw" && args.size() >= 4) {
+        const int result = commandMidiRaw(rest);
+        return result == 2 ? usage() : result;
+    }
+    if (args[0] == "midi-identify" && (args.size() == 3 || args.size() == 4)) {
+        const int result = commandMidiIdentify(rest);
+        return result == 2 ? usage() : result;
+    }
+    if (args[0] == "midi-get" && (args.size() == 6 || args.size() == 7)) {
+        const int result = commandMidiGet(rest);
+        return result == 2 ? usage() : result;
+    }
+    if (args[0] == "midi-send") {
+        // Sending overwrites the instrument's working memory (decision Q4).
+        if ((args.size() != 5 && args.size() != 6) || args[1] != "--experimental") {
+            std::cerr << "midi-send overwrites the instrument's working memory and needs --experimental.\n";
+            return 2;
+        }
+        return commandMidiSend(std::vector<std::string>(args.begin() + 2, args.end()));
     }
 
     if (args[0] == "img" && args.size() == 2) {

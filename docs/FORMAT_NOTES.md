@@ -644,10 +644,19 @@ How the decoder reads such a dump:
 | Requests | one Single `F0 40 cc 00 00 0A 00 BB NN F7`; bank `F0 40 cc 01 00 0A 00 BB 00 F7` (trailing `00` in ED and KK) |
 | Bank byte `BB` | `00` A, `01` B (K5000W ROM/PCM), `02` D, `03` E, `04` F; there is no bank C |
 | Write replies | `F0 40 cc rr 00 0A F7`: `40` complete, `41` error, `42` protected, `44` memory full, `45` no expansion - **`Hypothesis`**: KK and KS only, synthetic tests only |
-| Identity | request `F0 7E cc 06 01 F7`; reply `F0 7E cc 06 02 40 00 00 0A ii vv rr ss ee F7`, `ii` 1 W / 2 S / 3 R, `ee` 1 = ME-1 - **`Hypothesis`**: KK only, no captured reply |
+| Identity | request `F0 7E cc 06 01 F7`; reply `F0 7E cc 06 02 40 00 00 0A ii vv rr ss ee F7`, `ii` 1 W / 2 S / 3 R, `ee` 1 = ME-1 - **`HardwareObserved`** 2026-12-30 on a K5000S with ME-1: `F0 7E 00 06 02 40 00 00 0A 02 04 00 04 01 F7`; W and R values still KK only |
 
 The payload of a Single dump is exactly the KA1 bytes: no nibbling, no extra
 checksum. Conversion KA1/KAA ↔ SysEx is therefore framing only.
+
+Observed on a K5000S (2026-12-30, ESI M8U eX, WinMM): a one-Single request is
+answered within a second; a bank request starts after 5-8 s and Bank A (105782
+bytes) takes 34 s; a request on another unit channel gets no reply; a request
+sent while the instrument is still sending or has just taken a bank gets no
+reply either. One Single dump and a bank dump sent to it are each answered with
+`F0 40 cc 40 00 0A F7`, and reading back gives the bytes that were sent. The
+instrument sends Active Sensing (`FE`) every 270 ms. The bank request was
+answered with and without the trailing `00`.
 
 Behaviour (`Hypothesis`, ED): a request for an empty slot gets no reply; dumps
 go to RAM only; making RAM permanent is a separate remote "backup" command

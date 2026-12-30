@@ -18,7 +18,12 @@ Gotek/FlashFloppy. Nothing is marked passed on the basis of assumption.
 
 | Date | Item | Artefact | Expected | Observed | Result |
 | --- | --- | --- | --- | --- | --- |
-| — | — | — | — | — | not started |
+| 2026-12-30 | MIDI: identity | `k5000cli midi-identify`, ESI M8U eX, unit channel 1 | reply names model and ME-1 | `F0 7E 00 06 02 40 00 00 0A 02 04 00 04 01 F7` after 8 ms: K5000S, ME-1 installed; no reply on unit channel 5 | passed |
+| 2026-12-30 | MIDI: receive one Single | `midi-get A 1` twice | the preset, same bytes each time | 2854 bytes in 0.92 s, `Valid`, both reads byte-identical; wrong unit channel: no reply | passed |
+| 2026-12-30 | MIDI: receive a bank | `midi-get A all` | 100 presets, nothing lost | 105782 bytes in 33.8 s, 100 presets, all `Valid`, no data loss; three reads byte-identical. First bytes 5-8 s after the request, then 16 KiB pieces 5.2 s apart | passed (after raising the bank timeouts, see changelog) |
+| 2026-12-30 | MIDI: send one Single | `midi-send`: A001 unchanged; then the data of A002 to A001; then A001 restored | instrument holds what was sent | each time reply `F0 40 00 40 00 0A F7` (write complete); read back byte-identical to what was sent; original restored and verified | passed |
+| 2026-12-30 | MIDI: send a bank | `midi-send`: Bank A as received, unchanged | bank as before | 105782 bytes sent in 35.5 s without pacing, reply write complete; bank read back byte-identical. A bank request sent about 20 s later got no reply, the next one did | passed |
+| 2026-12-30 | MIDI: empty slot, dump from the panel, sound check, GUI page | — | — | not tested (no empty slot known; nobody at the instrument; tests ran through `k5000cli`, not the SysEx page) | open |
 
 ## Required items (specification §38)
 

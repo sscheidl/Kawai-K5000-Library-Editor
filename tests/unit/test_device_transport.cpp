@@ -91,6 +91,23 @@ TEST_CASE("waiting is bounded by the overall and the idle timeout", "[device][tr
     CHECK(r.streamProblems[0].problem == sysex::StreamProblem::Interrupted);
 }
 
+TEST_CASE("Active Sensing does not keep an idle wait alive", "[device][transport]") {
+    // Observed on a K5000S (2026-12-30): FE every 270 ms while idle.
+    FakeClock clock;
+    FakeTransport port(clock);
+    Receiver receiver(port, clock);
+    for (std::uint64_t t = 50; t < 3000; t += 270) {
+        port.deliverAt(clock.nowMs() + t, {0xFE});
+    }
+    WaitOptions options;
+    options.timeoutMs = 5000;
+    options.idleTimeoutMs = 600;
+    const WaitResult r = receiver.collect(tagged(0x40, 1), options);
+    CHECK(r.outcome == WaitOutcome::Timeout);
+    CHECK(r.elapsedMs >= 600);
+    CHECK(r.elapsedMs < 700);
+}
+
 TEST_CASE("a late reply after a timeout is stale and is drained before the next request",
           "[device][transport]") {
     FakeClock clock;
