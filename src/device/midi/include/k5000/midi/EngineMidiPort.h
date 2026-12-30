@@ -48,7 +48,8 @@ private:
         std::mutex mutex;
         std::vector<std::uint8_t> bytes;
         bool lost = false;
-        bool gone = false;
+        bool gone = false;    ///< the input went away
+        bool goneOut = false; ///< the output went away
         std::string detail;
     };
 

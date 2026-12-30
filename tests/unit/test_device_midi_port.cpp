@@ -228,6 +228,31 @@ TEST_CASE("data the engine reports as lost is an error, never a shorter dump", "
     CHECK(r.port.poll(in) == PortStatus::Disconnected);
 }
 
+TEST_CASE("losing the output ends sending, not receiving", "[device][midi]") {
+    Rig r;
+    REQUIRE(r.port.refresh());
+    REQUIRE(r.port.open(0, 0));
+    eng::EndpointChange gone;
+    gone.kind = eng::EndpointChangeKind::selected_route_unavailable;
+    gone.identity = r.script.endpoints[2].identity; // the output
+    r.script.changes(gone);
+
+    r.script.deliver({0xF0, 0x40, 0xF7});
+    std::vector<std::uint8_t> in;
+    CHECK(r.port.poll(in) == PortStatus::Ok);
+    CHECK(in == std::vector<std::uint8_t>{0xF0, 0x40, 0xF7});
+    CHECK(r.port.send(std::vector<std::uint8_t>{0xF0, 0xF7}) == PortStatus::Disconnected);
+    CHECK(r.port.lastError() == "the MIDI output went away");
+    CHECK(r.script.sent.empty());
+
+    // And the input alone: sending still works.
+    REQUIRE(r.port.open(0, 0));
+    gone.identity = r.script.endpoints[0].identity;
+    r.script.changes(gone);
+    CHECK(r.port.poll(in) == PortStatus::Disconnected);
+    CHECK(r.port.send(std::vector<std::uint8_t>{0xF0, 0xF7}) == PortStatus::Ok);
+}
+
 TEST_CASE("send failures keep their meaning", "[device][midi]") {
     Rig r;
     REQUIRE(r.port.refresh());

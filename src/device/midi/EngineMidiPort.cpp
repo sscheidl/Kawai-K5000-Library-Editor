@@ -105,15 +105,28 @@ bool EngineMidiPort::open(std::optional<std::size_t> input, std::optional<std::s
             inbox->detail = loss->detail;
         }
     });
-    const auto selected = input ? std::optional(inputs_[*input].identity) : std::nullopt;
-    transport_->set_endpoint_change_handler([inbox = inbox_, selected](const eng::EndpointChange& change) {
-        const bool ours = selected && change.identity == *selected;
-        if (change.kind == eng::EndpointChangeKind::selected_route_unavailable ||
-            (ours && change.kind == eng::EndpointChangeKind::disappeared)) {
+    // Each direction is lost on its own: an output that went away must not end
+    // a receive on an input that is still there, and the other way round.
+    const auto selectedIn = input ? std::optional(inputs_[*input].identity) : std::nullopt;
+    const auto selectedOut = output ? std::optional(outputs_[*output].identity) : std::nullopt;
+    transport_->set_endpoint_change_handler(
+        [inbox = inbox_, selectedIn, selectedOut](const eng::EndpointChange& change) {
+            const bool unavailable = change.kind == eng::EndpointChangeKind::selected_route_unavailable;
+            if (!unavailable && change.kind != eng::EndpointChangeKind::disappeared) {
+                return;
+            }
+            const bool in = selectedIn && change.identity == *selectedIn;
+            const bool out = selectedOut && change.identity == *selectedOut;
+            const bool isInput = change.identity.direction == eng::MidiDirection::input;
             const std::lock_guard lock(inbox->mutex);
-            inbox->gone = true;
-        }
-    });
+            // A selected route reported without a matching identity still names its direction.
+            if (in || (unavailable && !out && isInput && selectedIn)) {
+                inbox->gone = true;
+            }
+            if (out || (unavailable && !in && !isInput && selectedOut)) {
+                inbox->goneOut = true;
+            }
+        });
 
     eng::MidiConnectionRequest request;
     if (input) {
@@ -153,6 +166,13 @@ PortStatus EngineMidiPort::send(std::span<const std::uint8_t> bytes) {
     if (!open_.load() || !sending_) {
         setError("no MIDI output is open");
         return PortStatus::NotOpen;
+    }
+    {
+        const std::lock_guard lock(inbox_->mutex);
+        if (inbox_->goneOut) {
+            setError("the MIDI output went away");
+            return PortStatus::Disconnected;
+        }
     }
     eng::NativeMidiMessage message;
     message.backend = transport_->backend();

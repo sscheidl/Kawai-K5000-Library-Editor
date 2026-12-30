@@ -258,6 +258,9 @@ private:
     Pane activePane_ = Pane::Library;
     library::BankId activeBank_ = library::BankId::A; ///< meaningful while activePane_ is Bank
     bool me1_ = false;
+    /// The window was asked to close while the instrument was busy: it closes
+    /// when that exchange has ended, without asking about unsaved work again.
+    bool closingWhenIdle_ = false;
     library::BankId shownBank_ = library::BankId::A;
     BankLayout bankLayout_ = BankLayout::Automatic;
     bool dualShown_ = false;

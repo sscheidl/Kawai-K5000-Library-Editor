@@ -332,6 +332,7 @@ private Q_SLOTS:
     void disablingWritingWhileConfirmingRefusesSend();
     void cancellingBeforeTheWorkerStartsSendsNoDump();
     void switchingProjectsDuringReceiveDoesNotPlaceInTheNewProject();
+    void closingDuringAnExchangeWaitsWithoutBlocking();
     void screenshot();
 };
 
@@ -2561,6 +2562,20 @@ void GuiTest::switchingProjectsDuringReceiveDoesNotPlaceInTheNewProject() {
         QVERIFY(imported.wait(5000));
     }
     QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::D), 0);
+}
+
+void GuiTest::closingDuringAnExchangeWaitsWithoutBlocking() {
+    Session s(false);
+    plugInFakeK5000(s.window);
+    s.window.device().manualDumpTimeoutMs = 60000;
+    QVERIFY(s.window.device().receiveManualDump());
+    QVERIFY(s.window.device().busy());
+
+    // Asked to close, the window stays, cancels the wait and closes by itself.
+    QVERIFY(!s.window.close());
+    QVERIFY(s.window.isVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(!s.window.isVisible(), 5000);
+    QVERIFY(!s.window.device().busy());
 }
 
 void GuiTest::screenshot() {

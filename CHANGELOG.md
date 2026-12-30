@@ -52,6 +52,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     data loss instead of growing while the application idles.
   - A dump requested for one project is saved but not placed when another
     project was created or opened in the meantime.
+  - Closing the window during an exchange no longer freezes it: the window
+    cancels what can be cancelled and closes when the exchange has ended.
+  - A MIDI output that went away is reported as that and ends sending only; a
+    receive on an input that is still there goes on.
 ### Added — the K5000 on a real MIDI port (decision Q9)
 
 - **SysEx page (Windows):** choose the MIDI input and output, connect, and

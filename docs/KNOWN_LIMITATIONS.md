@@ -173,6 +173,8 @@ way the sources say a K5000 does - that is what hardware must confirm first.
   answered one Single and one bank dump with write complete (2026-12-30).
 - **A running send cannot be cancelled.** Cancel stops waiting for replies; a
   bank dump the port has taken (up to about a minute at MIDI speed) goes out.
+  Closing the window meanwhile waits for it: the window stays usable and
+  closes when the dump is out.
 - **No pacing.** The dump is handed to the driver in one piece. If a K5000 or
   an interface drops bytes at full speed, this version has no delay setting.
   One K5000S on one interface took a whole bank this way without loss.
