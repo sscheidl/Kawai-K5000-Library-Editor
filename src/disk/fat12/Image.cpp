@@ -496,8 +496,9 @@ const FormatSupport& support() noexcept {
         "this level.",
         VerificationLevel::Experimental,
         "Images are built from a model and read back by this reader before they are written; the unit tests "
-        "also check them with fsck.fat (dosfstools) and mtools. Not yet tested on the corpus images or on a "
-        "Gotek with a K5000, so writing stays off until the user enables it (decision Q4).",
+        "also check them with fsck.fat (dosfstools) and mtools. Corpus run 2026-12-18: the 6 editable corpus "
+        "images rebuild without loss. Not yet tested on a Gotek with a K5000, so writing stays off until the "
+        "user enables it (decision Q4).",
         VerificationLevel::Unsupported,
         "Extraction is a byte-exact copy, reported under parsing."};
     return descriptor;

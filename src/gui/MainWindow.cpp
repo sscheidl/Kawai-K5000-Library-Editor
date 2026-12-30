@@ -4,6 +4,8 @@
 #include "k5000/ka1/Parser.h"
 #include "k5000/ka1/Writer.h"
 #include "k5000/kaa/Bank.h"
+#include "k5000/kc1/Multi.h"
+#include "k5000/sysex/K5000.h"
 
 #include <QActionGroup>
 #include <QApplication>
@@ -354,8 +356,9 @@ void MainWindow::createActions() {
     swapAction = make(tr("S&wap the Two Selected Slots"), {}, [this] { swapSelection(); });
 
     // Renaming writes a NEW KA1 with the new name (stage E2b); the preset, its
-    // source file and the workspace are left as they are. Writing KA1 is
-    // Experimental, so the action stays off until the user enables it.
+    // source file and the workspace are left as they are. The writer is
+    // GoldenTested but not hardware-tested, so the action still stays off
+    // until the user enables it.
     renameAction = make(tr("Re&name as New KA1..."), QKeySequence(Qt::Key_F2), [this] { renameSelection(); });
     enablePresetRenamingAction = make(tr("Enable E&xperimental Preset Renaming"), {}, [this] {
         // For this session only, like image writing (decision Q4).
@@ -364,7 +367,8 @@ void MainWindow::createActions() {
     enablePresetRenamingAction->setCheckable(true);
     enablePresetRenamingAction->setToolTip(
         tr("Renaming changes only the 8-character name and the checksum and writes a new KA1. It is checked "
-           "on test patches but not yet on the reference corpus or a K5000."));
+           "on the reference corpus (GoldenTested) but not yet on a K5000, so it is off until switched on "
+           "here."));
 
     addToBankAAction = make(tr("Add to Bank &A"), {}, [this] { addSelectionToBank(BankId::A); });
     addToBankDAction = make(tr("Add to Bank &D"), {}, [this] { addSelectionToBank(BankId::D); });
@@ -902,8 +906,9 @@ void MainWindow::updateActions() {
     const PresetPtr renameCandidate = singleSelectedPreset();
     renameAction->setEnabled(renamingOn && AppController::renamable(renameCandidate));
     if (!renamingOn) {
-        renameAction->setToolTip(tr("Renaming writes a modified KA1, which is experimental: turn it on with "
-                                    "Edit \u2192 Enable Experimental Preset Renaming."));
+        renameAction->setToolTip(
+            tr("Renaming writes a modified KA1 and is off at the start of every session: "
+               "turn it on with Edit \u2192 Enable Experimental Preset Renaming."));
     } else if (renameCandidate && !AppController::renamable(renameCandidate)) {
         renameAction->setToolTip(
             tr("Only a preset that reads as Valid can be renamed; a damaged one is never "
@@ -1543,7 +1548,8 @@ void MainWindow::showFormatSupport() {
            "them on for the session.</p>"
            "<table cellpadding='4'><tr><th align='left'>Format</th><th align='left'>Reading</th>"
            "<th align='left'>Writing</th><th align='left'>Conversion</th></tr>");
-    for (const FormatSupport* support : {&ka1::support(), &kaa::support(), &fat12::support()}) {
+    for (const FormatSupport* support :
+         {&ka1::support(), &kaa::support(), &sysex::support(), &kc1::support(), &fat12::support()}) {
         text += QStringLiteral("<tr><td>%1</td><td>%2</td><td>%3</td><td>%4</td></tr>")
                     .arg(toQString(support->format), toQString(k5000::toString(support->parsing)),
                          toQString(k5000::toString(support->writing)),
@@ -1552,8 +1558,9 @@ void MainWindow::showFormatSupport() {
     text +=
         tr("</table><p>Exporting a KA1 is a byte-exact copy of the imported payload. Renaming (Edit menu) "
            "writes a new KA1 in which only the name and the checksum differ; a damaged preset is never "
-           "renamed, repaired or re-checksummed.</p><p>SysEx, Multi (KC1/KCA) and MIDI are not part of this "
-           "version yet. Nothing has been verified on a real K5000 yet.</p>");
+           "renamed, repaired or re-checksummed. It is GoldenTested and still needs its switch in the Edit "
+           "menu.</p><p>No MIDI port is opened by this version. Nothing has been verified on a real K5000 "
+           "yet.</p>");
     QMessageBox::information(this, tr("Format Support"), text);
 }
 

@@ -63,7 +63,7 @@ Renamed singles from stage E2b add these checks:
 - a name that the K5000's own panel cannot enter (for example `{`, `~` or
   lower case, if the panel lacks them): how the display shows it.
 
-Until these rows exist, KA1 writing stays `Experimental`.
+Until these rows exist, KA1 writing stays at `GoldenTested` and behind its switch.
 
 Stages E2c-E4 add these checks (owner's go-ahead needed for each; keep a
 backup of the instrument's banks first - a bank load replaces RAM):

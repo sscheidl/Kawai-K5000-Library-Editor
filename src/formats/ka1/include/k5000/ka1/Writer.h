@@ -13,8 +13,8 @@
 // reported, never repaired (specification section 5): re-checksumming it would
 // make a corrupt patch look healthy.
 //
-// Writing stays Experimental (docs/OPEN_QUESTIONS.md Q4): callers keep it off
-// unless the user enables it.
+// Writing is GoldenTested since the corpus run of 2026-12-18 and not
+// hardware-tested: callers still keep it off unless the user enables it.
 
 #include <array>
 #include <cstdint>

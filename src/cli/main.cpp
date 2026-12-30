@@ -1,7 +1,7 @@
 // k5000cli - diagnostic tool over the same core libraries as the GUI.
 //
 // Read-only except for the commands that write NEW files - `extract`,
-// `img-extract`, and the Experimental `img-create` and `ka1-rename` - none of
+// `img-extract`, and the switch-gated `img-create` and `ka1-rename` - none of
 // which overwrites an existing file. Source files are never modified.
 
 #include "k5000/ka1/Parser.h"
@@ -298,8 +298,10 @@ int commandImageCreate(const std::vector<std::string>& args) {
 int commandKa1Rename(const std::vector<std::string>& args) {
     // args: --experimental <in.KA1> <new.KA1> <name>
     if (args.size() != 4 || args[0] != "--experimental") {
-        std::cerr << "ka1-rename writes a renamed KA1, which is Experimental (decision Q4).\n"
-                     "Run it as: k5000cli ka1-rename --experimental <in.KA1> <new.KA1> <name>\n";
+        std::cerr
+            << "ka1-rename writes a renamed KA1. The writer is GoldenTested against the corpus but not\n"
+               "tried on a K5000, so it still needs its switch.\n"
+               "Run it as: k5000cli ka1-rename --experimental <in.KA1> <new.KA1> <name>\n";
         return 2;
     }
     const std::filesystem::path source(args[1]);

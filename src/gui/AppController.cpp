@@ -953,7 +953,7 @@ ExportResult AppController::exportRenamedCopy(const PresetPtr& preset, const QSt
     result.target = toPath(file);
     if (!presetRenamingEnabled_) {
         result.outcome = ExportOutcome::NotExportable;
-        result.message = "renaming presets is experimental and turned off - enable it in the Edit menu first";
+        result.message = "renaming presets is turned off - enable it in the Edit menu first";
     } else if (!renamable(preset)) {
         result.outcome = ExportOutcome::NotExportable;
         result.message = "only a preset that reads as Valid, with its source present, can be renamed";

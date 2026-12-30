@@ -54,19 +54,21 @@ behind it.
 
 | Format | V1 scope | Evidence | Parsing | Writing | Conversion |
 | --- | --- | --- | --- | --- | --- |
-| KA1 (single) | required | `GoldenTested` | `GoldenTested` | `Experimental` (name only) | `Unsupported` |
+| KA1 (single) | required | `GoldenTested` | `GoldenTested` | `GoldenTested` (name only, behind its switch) | `Unsupported` |
 | KAA (single bank) | required | `GoldenTested` | `GoldenTested` | `Experimental` (bank builder) | `Unsupported` |
 | KAA → KA1 extraction | required | `GoldenTested` | n/a | n/a | byte-exact copy, reported under parsing |
 | Single SysEx (one and bank dump) | required | `Observed`; the documented bank layout holds for 20 of 34 corpus dumps | `Experimental` | `Experimental` | `Experimental` (KA1/KAA ↔ SysEx, framing only) |
-| KC1 / KCA (multi) | required | size and checksum `GoldenTested`, fields `Hypothesis` | `Experimental` | `Unsupported` (KC1 = byte-exact slice of a KCA) | `Unsupported` |
+| KC1 / KCA (multi) | required | size and checksum `GoldenTested`, fields `Hypothesis` | `GoldenTested` | `Unsupported` (KC1 = byte-exact slice of a KCA) | `Unsupported` |
 | Multi SysEx | only if verifiable | bank dump `GoldenTested`, one-Multi dump `Hypothesis` | `Experimental` | `Experimental` (wraps KC1/KCA bytes) | n/a |
 | K5000 dump protocol | E4 codecs + fake transport | `Hypothesis` / `Observed` | `Experimental` | `Experimental` | n/a — no real MIDI port |
 | KRA (arpeggio) | pass-through only | `Observed` (3 public and 5 corpus files, all 1824 bytes) | `Unsupported` | `Unsupported` | n/a |
-| FAT12 / 1.44 MB IMG | required | `GoldenTested` (15 corpus images) | `Experimental` | `Experimental` | n/a |
+| FAT12 / 1.44 MB IMG | required | `GoldenTested` (15 corpus images) | `GoldenTested` | `Experimental` | n/a |
 | Bank capacity model | required | `VerifiedAgainstCorpus` | `Unsupported` | n/a | n/a |
 
-No write path is `GoldenTested`, so none is on by default: each writer sits
-behind its own per-session switch. See [Stop conditions](#stop-conditions).
+Only the KA1 name-only writer is `GoldenTested` (corpus run 2026-12-18). No
+writer is on by default: each sits behind its own per-session switch, the KA1
+rename too, by the owner's decision, because nothing is hardware-tested. See
+[Stop conditions](#stop-conditions).
 
 ## Sources
 
@@ -271,7 +273,11 @@ exactly the structural length and a `Valid` patch, so they were damaged by a
 text-mode transfer. Of the other two, one is the ambiguous file above. The other
 gets the right length the same way, but its patch checksum still fails. Nothing is repaired.
 
-## Name-only writer (stage E2b) — `Experimental`, off by default
+## Name-only writer (stage E2b) — `GoldenTested`, off by default
+
+`GoldenTested` since the corpus run of 2026-12-18 (result below). It still needs
+*Edit → Enable Experimental Preset Renaming* in the GUI and `--experimental` in
+the CLI; both keep their names.
 
 `src/formats/ka1/Writer.cpp`. The single mutation: the 8-byte name at `0x28`
 and the patch checksum at `0x00`. It rests on two facts already
@@ -675,7 +681,7 @@ checksum. The corpus has no one-Multi dump, so that form stays a `Hypothesis`.
 
 # KC1 / KCA — multi
 
-**Parsing `Experimental`.** No public KC1 or KCA exists. Corpus run 2026-12-18:
+**Parsing `GoldenTested` since 2026-12-18.** No public KC1 or KCA exists. Corpus run 2026-12-18:
 all 13 KCA files are exactly 6592 bytes, all 832 Multis pass the checksum, and
 no section refers outside the valid instrument range (3328 sections: A 2487,
 B 133, D 73, GM 635). That settles the record size, the checksum rule
@@ -734,11 +740,11 @@ The risk here is implementation correctness — 12-bit cluster packing, chain
 traversal, keeping both FAT copies in sync — not format discovery. Generated
 images will be cross-validated with an independent FAT tool (§31).
 
-## Reader (stage E3a) — `Experimental`
+## Reader (stage E3a) — `GoldenTested`
 
 `src/disk/fat12`, read-only. Implemented from the public FAT specification and
-run against the 15 corpus images on 2026-12-18 (result below). The level stays
-`Experimental` until the owner agrees to raise it.
+run against the 15 corpus images on 2026-12-18 (result below). The owner raised
+the level to `GoldenTested` on that evidence.
 
 | Rule | Source / evidence |
 | --- | --- |
@@ -820,7 +826,7 @@ Both are checks for the corpus images and the hardware log.
 Currently in force:
 
 - **No KA1 writer beyond the name.** The name-only writer (stage E2b) is
-  `Experimental` and off by default; nothing else in a patch is written.
+  `GoldenTested` and still off by default; nothing else in a patch is written.
   `tests/unit/test_verification.cpp` asserts the level.
 - **The KAA builder, the SysEx writers and the dump protocol are
   `Experimental`.** They follow observed files and third-party captures. The

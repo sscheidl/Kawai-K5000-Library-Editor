@@ -188,8 +188,8 @@ public:
     [[nodiscard]] int sectionsReferring(const std::vector<library::SlotRef>& slots) const;
 
     // --- preset renaming (stage E2b) ---------------------------------------
-    /// Writing a renamed KA1 is Experimental (decision Q4): off until the user
-    /// turns it on, for this session only.
+    /// Writing a renamed KA1 is GoldenTested but keeps its switch: off until
+    /// the user turns it on, for this session only.
     [[nodiscard]] bool presetRenamingEnabled() const noexcept { return presetRenamingEnabled_; }
     void setPresetRenamingEnabled(bool enabled);
     /// Whether `preset` can be renamed at all: it must read as Valid, its
