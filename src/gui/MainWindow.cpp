@@ -215,6 +215,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         return box.clickedButton() == send;
     };
     device_.confirmSend = [this](const QString& what) { return sendConfirmPrompt(what); };
+    // Listed on the Multis page; the SysEx page stays in front.
+    connect(&device_, &DeviceController::multisReceived, this,
+            [this](const QString& file) { controller_.openMultiFile(file); });
     device_.captureFilePrompt = [this](const QString& suggestion) {
         return newFilePrompt(tr("Save the Received Dump"), suggestion, tr("SysEx files (*.syx)"),
                              QStringLiteral("syx"));

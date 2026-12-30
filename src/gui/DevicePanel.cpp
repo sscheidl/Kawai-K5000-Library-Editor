@@ -49,6 +49,7 @@ DevicePanel::DevicePanel(DeviceController& device, AppController& app, QWidget* 
       receiveSingle_(new QPushButton(tr("Receive Single..."), this)),
       receiveBank_(new QPushButton(tr("Receive Bank..."), this)),
       receiveManual_(new QPushButton(tr("Wait for a Dump from the Panel..."), this)),
+      receiveMultis_(new QPushButton(tr("Receive Multis..."), this)),
       waitReply_(new QCheckBox(tr("Wait for the instrument's write reply"), this)),
       sendSlot_(new QPushButton(tr("Send Slot to Instrument..."), this)),
       sendBank_(new QPushButton(tr("Send Bank to Instrument..."), this)),
@@ -94,7 +95,7 @@ DevicePanel::DevicePanel(DeviceController& device, AppController& app, QWidget* 
     layout->addLayout(where);
     layout->addSpacing(8);
     layout->addWidget(label(tr("Receive (changes nothing in the instrument)"), "inspectorKey", this));
-    layout->addLayout(row({receiveSingle_, receiveBank_, receiveManual_}));
+    layout->addLayout(row({receiveSingle_, receiveBank_, receiveManual_, receiveMultis_}));
     layout->addWidget(place_);
     layout->addWidget(label(tr("A received dump is saved as a new .SYX file, exactly as it arrived, and that "
                                "file is imported. An occupied workspace slot is never overwritten."),
@@ -122,6 +123,7 @@ DevicePanel::DevicePanel(DeviceController& device, AppController& app, QWidget* 
     connect(receiveBank_, &QPushButton::clicked, this,
             [this] { device_.receiveBank(address().bank, place_->isChecked()); });
     connect(receiveManual_, &QPushButton::clicked, this, [this] { device_.receiveManualDump(); });
+    connect(receiveMultis_, &QPushButton::clicked, this, [this] { device_.receiveMultis(); });
     connect(sendSlot_, &QPushButton::clicked, this,
             [this] { device_.sendSlot(address(), waitReply_->isChecked()); });
     connect(sendBank_, &QPushButton::clicked, this,
@@ -203,6 +205,7 @@ void DevicePanel::refresh() {
     identify_->setEnabled(both);
     receiveSingle_->setEnabled(both);
     receiveBank_->setEnabled(both);
+    receiveMultis_->setEnabled(both);
     receiveManual_->setEnabled(connected && !busy && device_.canReceive());
     const bool writing = app_.bankWritingEnabled();
     const SlotRef slot = address();

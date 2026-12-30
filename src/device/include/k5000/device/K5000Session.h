@@ -69,6 +69,8 @@ struct SinglesReply {
 
 struct MultisReply {
     RequestOutcome outcome = RequestOutcome::NoReply;
+    /// The dump exactly as it arrived, 0xF0 to 0xF7; empty unless Received.
+    sysex::Frame frame;
     sysex::DecodedMultis decoded;
     std::size_t staleDiscarded = 0;
     std::size_t ignored = 0;

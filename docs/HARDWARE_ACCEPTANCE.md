@@ -28,6 +28,7 @@ Gotek/FlashFloppy. Nothing is marked passed on the basis of assumption.
 | 2026-12-30 | MIDI: empty slots, banks E and F | `midi-get` for F001, F126, F127, A127, A128, E001; `E all`, `F all` | an empty slot gives no reply | no reply on each of them; Bank E: 28 bytes, empty tone map; Bank F: empty tone map and one patch (F128) | passed |
 | 2026-12-30 | MIDI: slots 127 and 128 | a patch written to F127; Bank F dumps holding one patch with the bit of slot 127, of slot 128, and with no bit; Bank D read with the new decoder | see `FORMAT_NOTES.md` | the instrument reads the bits and never sends them; an empty tone map is acknowledged and ignored; Bank D now reads as 128 presets. Bank F is as it was before the test (dump byte-identical) | passed |
 | 2026-12-30 | MIDI: *Receive Bank* completes the last slot | `k5000_gui_hardware_tests` with `K5000_HW_LAST_SLOT_BANK=F` (Bank F holds only F128) | the patch is placed in F128 | the page asked for F127 and F128, saved the answer behind the bank dump and placed the patch in F128 | passed |
+| 2026-12-30 | MIDI: Multis | `midi-raw` with both spellings of the requests; *Receive Multis* on the real page (`k5000_gui_hardware_tests`) | the bank of 64 Multis | one Multi: 112 bytes in 41 ms; bank: 6600 bytes in 2.1 s; the page saved it and listed 64 Multis. The spellings without the extra `00` get no reply | passed |
 | 2026-12-30 | MIDI: dump from the panel, sound check | — | — | not tested (nobody at the instrument) | open |
 
 ## Required items (specification §38)

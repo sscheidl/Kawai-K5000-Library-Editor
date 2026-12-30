@@ -187,7 +187,8 @@ MultisReply K5000Session::requestMulti(int number, const CancelToken* cancel) {
     reply.port = wait.port;
     reply.ignored = wait.ignored.size();
     if (reply.outcome == RequestOutcome::Received) {
-        reply.decoded = sysex::decodeMultis(wait.accepted.front());
+        reply.frame = wait.accepted.front();
+        reply.decoded = sysex::decodeMultis(reply.frame);
     }
     return reply;
 }
@@ -201,6 +202,10 @@ MultisReply K5000Session::requestMultiBank(const CancelToken* cancel) {
     }
     Receiver receiver(transport_, clock_);
     reply.staleDiscarded = receiver.drain(options_.bankDump.maxFrameSize).size();
+    if (cancel != nullptr && cancel->cancelled.load()) {
+        reply.outcome = RequestOutcome::Cancelled;
+        return reply;
+    }
     const PortStatus sent = transport_.send(sysex::multiBlockRequest(options_.channel));
     if (sent != PortStatus::Ok) {
         reply.outcome = RequestOutcome::PortError;
@@ -219,7 +224,8 @@ MultisReply K5000Session::requestMultiBank(const CancelToken* cancel) {
     reply.port = wait.port;
     reply.ignored = wait.ignored.size();
     if (reply.outcome == RequestOutcome::Received) {
-        reply.decoded = sysex::decodeMultis(wait.accepted.front());
+        reply.frame = wait.accepted.front();
+        reply.decoded = sysex::decodeMultis(reply.frame);
     }
     return reply;
 }

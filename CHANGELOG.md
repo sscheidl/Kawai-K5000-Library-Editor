@@ -20,6 +20,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   run on a K5000S: all steps pass, including Bank A sent as this application
   encodes it and read back byte-identical.
 
+- **Receive Multis** on the SysEx page: the bank of 64 Multis is requested,
+  saved as it arrived to a new `.SYX` file and listed on the Multis page.
+  Checked on a K5000S.
 - *Receive Bank* asks the instrument for slots 127 and 128 when the bank dump
   holds one patch it does not place, and saves the answer behind the dump in
   the same file, so the patch reaches its slot.

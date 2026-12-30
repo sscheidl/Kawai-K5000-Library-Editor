@@ -63,6 +63,9 @@ public:
     bool receiveBank(library::BankId bank, bool place);
     /// Wait for a dump the user starts at the instrument's own panel.
     bool receiveManualDump();
+    /// The bank of 64 Multis, saved as it arrived to a new .SYX file, which is
+    /// then opened on the Multis page (multisReceived). Nothing is placed.
+    bool receiveMultis();
     bool sendSlot(library::SlotRef slot, bool waitForReply);
     bool sendBank(library::BankId bank, bool waitForReply);
 
@@ -89,6 +92,8 @@ Q_SIGNALS:
     void finished(bool ok);
     /// The instrument answered an identity request.
     void identified(const QString& model, bool me1Installed);
+    /// A received Multi bank was saved to this file.
+    void multisReceived(const QString& file);
 
 private:
     using Completion = std::function<bool()>;

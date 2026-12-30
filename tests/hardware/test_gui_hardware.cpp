@@ -54,6 +54,7 @@ private Q_SLOTS:
     void receiveBankPlacesEveryPreset();
     void sendBankIsConfirmedAndReadsBackUnchanged();
     void aBankWithOneUnmarkedLastPatchIsCompleted();
+    void theMultisAreReceivedAndListed();
 
 private:
     /// Clicks `button` and waits for the exchange; false if it never ended.
@@ -273,6 +274,18 @@ void GuiHardwareTest::aBankWithOneUnmarkedLastPatchIsCompleted() {
     const bool in128 = workspace.at(SlotRef{bank, 127}) != nullptr;
     qInfo() << "placed in slot 127:" << in127 << " in slot 128:" << in128;
     QVERIFY(in127 != in128);
+}
+
+void GuiHardwareTest::theMultisAreReceivedAndListed() {
+    const std::size_t before = window_->controller().multiFiles().size();
+    bool ok = false;
+    const QString file = nextFile(QStringLiteral("multis.syx"));
+    QVERIFY(run(panel_->receiveMultisButton(), 30000, &ok));
+    QVERIFY(ok);
+    QCOMPARE(bytesOf(file).size(), 6600); // 8 bytes of header, 64 Multis of 103 bytes, F7
+    QCOMPARE(window_->controller().multiFiles().size(), before + 1);
+    const auto& listed = window_->controller().multiFiles().back();
+    qInfo() << "Multis listed:" << listed.multis.size();
 }
 
 QTEST_MAIN(GuiHardwareTest)

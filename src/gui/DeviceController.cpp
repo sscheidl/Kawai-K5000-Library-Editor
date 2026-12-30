@@ -312,6 +312,45 @@ bool DeviceController::receiveSingle(SlotRef slot, bool place) {
     });
 }
 
+bool DeviceController::receiveMultis() {
+    return start(tr("Requesting the Multis"), true, true, [this](device::K5000Session& session) {
+        const device::MultisReply reply = session.requestMultiBank(&cancel_);
+        return Completion([this, reply] {
+            if (reply.outcome != RequestOutcome::Received) {
+                QString why = toQString(device::toString(reply.outcome));
+                if (reply.outcome == RequestOutcome::PortError) {
+                    why += QStringLiteral(": ") + portError();
+                } else if (!reply.message.empty()) {
+                    why += QStringLiteral(": ") + toQString(reply.message);
+                }
+                say(tr("The Multis were not received: %1.").arg(why), true);
+                return false;
+            }
+            const auto count = static_cast<int>(reply.decoded.multis.size());
+            say(tr("Received %1 bytes with %n Multi(s).", nullptr, count).arg(reply.frame.size()),
+                count == 0);
+            const QString suggestion =
+                QStringLiteral("K5000_Multis_%1.syx").arg(QDate::currentDate().toString(Qt::ISODate));
+            const QString file = captureFilePrompt ? captureFilePrompt(suggestion) : QString();
+            if (file.isEmpty()) {
+                say(tr("The dump was not saved and is gone."), true);
+                return false;
+            }
+            // The bytes as they arrived - not decoded and encoded again.
+            const ExportResult written = writeNewFileExactly(reply.frame, toPath(file));
+            if (!written.ok()) {
+                say(tr("The dump was not saved: %1.").arg(toQString(written.message)), true);
+                return false;
+            }
+            say(tr("Saved the dump as %1; it is listed on the Multis page.").arg(QFileInfo(file).fileName()));
+            if (startedInEpoch_ == projectEpoch_) {
+                Q_EMIT multisReceived(file);
+            }
+            return true;
+        });
+    });
+}
+
 bool DeviceController::receiveBank(BankId bank, bool place) {
     const QChar letter = QLatin1Char(bankLetter(bank));
     return start(
