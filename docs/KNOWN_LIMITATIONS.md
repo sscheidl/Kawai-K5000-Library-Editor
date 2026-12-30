@@ -180,9 +180,10 @@ way the sources say a K5000 does - that is what hardware must confirm first.
   a running dump, or shortly after a bank was sent to it, gets no reply; wait
   and ask again. Receiving a bank takes about 35 s, and progress arrives in
   steps several seconds apart.
-- **Tested through the command line only.** The measurements of 2026-12-30
-  used `k5000cli`, which shares the session code with the SysEx page; the
-  page itself has not been used against an instrument.
+- **Tested on one instrument and one interface.** The measurements of
+  2026-12-30 used `k5000cli` and a script that drives the SysEx page
+  (`k5000_gui_hardware_tests`) on a K5000S with ME-1; only Bank A, no K5000W
+  or R, no other MIDI interface, and nobody listened to the result.
 - **Multis are not requested or sent**, and the identity reply switches nothing.
 - The ports are chosen anew in every session; the choice is not saved.
 
