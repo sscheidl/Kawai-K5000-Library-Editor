@@ -4,10 +4,11 @@
 //
 // Evidence (docs/FORMAT_NOTES.md, "KC1 / KCA"): three third-party
 // implementations agree on the layout - Edisyn, and k5ktools / KSynthLib, which
-// share an author - but none has been checked against a real file in this
-// project, and no public KC1 or KCA exists. Parsing is therefore Experimental
-// and every rule below is a Hypothesis until the corpus test has run. Nothing
-// here writes; a KC1 taken out of a KCA is a byte-exact slice of it.
+// share an author - and no public KC1 or KCA exists. The corpus run of
+// 2026-12-18 confirmed the record size and the checksum on 13 KCA files, so
+// parsing is GoldenTested; field meanings beyond the instrument number stay a
+// Hypothesis. Nothing here writes; a KC1 taken out of a KCA is a byte-exact
+// slice of it.
 //
 //   KC1 = 103 bytes:
 //     0        checksum = (sum(bytes 1..102) + 0xA5) & 0x7F

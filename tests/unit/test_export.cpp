@@ -173,7 +173,7 @@ TEST_CASE("a batch reports each item and never lets two items overwrite each oth
     CHECK(entryCount(dir.path()) == 1);
 }
 
-// --- renamed copies (stage E2b, Experimental) ---------------------------------
+// --- renamed copies (stage E2b, behind its switch) ----------------------------
 
 TEST_CASE("a renamed copy differs from the source only in name and checksum", "[export][rename]") {
     TempDir dir;

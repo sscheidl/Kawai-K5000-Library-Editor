@@ -39,11 +39,12 @@ Underneath: the **KA1** parser, **KAA** bank reader, **KC1/KCA** reader and
 
 ## What does not work yet
 
-**No format is written by default.** `isSupportedForWriting()` returns false
-for every format and a unit test asserts it. "Export as KA1" copies the imported
-payload byte for byte and cannot change one. The only writers are
-`Experimental` and off until the user enables them for the session: disk
-images (stage E3b), renaming a KA1 (stage E2b), and banks as KAA or SysEx and
+**No format is written by default.** "Export as KA1" copies the imported
+payload byte for byte and cannot change one. Every writer is off until the user
+enables it for the session. Renaming a KA1 (stage E2b) is `GoldenTested`, the
+only format for which `isSupportedForWriting()` returns true; a unit test
+asserts that. It keeps its switch because nothing is hardware-tested. The others
+are `Experimental`: disk images (stage E3b), and banks as KAA or SysEx and
 presets as SysEx (stages E2c, E4).
 
 - **Renaming changes the name and nothing else** (stage E2b). It writes a new
@@ -85,7 +86,8 @@ presets as SysEx (stages E2c, E4).
 - **KRA files** are recognised by extension only.
 - **What needs `--experimental` on the command line:** every command that
   writes something new in a format below `GoldenTested` (`img-create`,
-  `ka1-rename`, `kaa-build`, `to-syx`, `kca-extract`). `syx-extract` does not:
+  `kaa-build`, `to-syx`, `kca-extract`), and `ka1-rename`, which is
+  `GoldenTested` and keeps the switch. `syx-extract` does not:
   it writes each Single as a byte-exact KA1 through the same exporter as
   `extract`, which re-parses every file with the `GoldenTested` KA1 parser
   before it gets its name; the SysEx layout only decides where the bytes start.
@@ -243,9 +245,6 @@ on Windows only, none fails (see [`TEST_MATRIX.md`](TEST_MATRIX.md)).
 | FAT12 reading, and rebuilding of 6 images | Rebuilding images with long names or subdirectories: refused |
 | | The device protocol: fake transport only |
 
-Some texts in the application (*Format Support*, the rename tooltip) still say
-that a format has not been checked against the corpus. They are older than this
-run and change together with the verification levels.
 
 **Nothing is `HardwareVerified`.** No file produced or read by this project has
 been loaded on a real K5000S. Until that happens, every claim here is about

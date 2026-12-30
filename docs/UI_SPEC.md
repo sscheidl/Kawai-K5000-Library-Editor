@@ -22,7 +22,7 @@ the specification; it records how far the code has come.
 | Card model and three densities, `Ctrl + Wheel` | implemented |
 | Capacity on the bank header, warning when exceeded (Q3) | implemented as a warning; there is no export to gate |
 | Format confidence wording from `VerificationLevel` (Q4) | Inspector and Help → Format Support read the descriptors |
-| Keyboard | `Ctrl+N` `Ctrl+O` `Ctrl+S` `Ctrl+Shift+S` (project), `Ctrl+I` `Ctrl+Shift+I` (import), `Ctrl+E` `Ctrl+F` `Ctrl+C/X/V` `Ctrl+Z/Y/Shift+Z` `Ctrl+A` `Delete` `Esc`. `F2` renames the selected preset as a new KA1 (experimental, off until enabled). `Delete` clears bank slots, or removes Library entries when the Library has focus |
+| Keyboard | `Ctrl+N` `Ctrl+O` `Ctrl+S` `Ctrl+Shift+S` (project), `Ctrl+I` `Ctrl+Shift+I` (import), `Ctrl+E` `Ctrl+F` `Ctrl+C/X/V` `Ctrl+Z/Y/Shift+Z` `Ctrl+A` `Delete` `Esc`. `F2` renames the selected preset as a new KA1 (off until enabled). `Delete` clears bank slots, or removes Library entries when the Library has focus |
 | Project files (E2a) | New / Open / Open Recent / Save / Save As; `*` in the title for unsaved work; Save / Discard / Cancel before anything is lost; a report listing presets that open as placeholders |
 | Selection: Ctrl-click, Shift-click, lasso | provided by the views (extended selection, rubber band) |
 | Mouse 4 / 5 navigation history | not implemented - there is one destination |

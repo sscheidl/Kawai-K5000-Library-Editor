@@ -6,6 +6,17 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed — texts follow the verification levels
+
+- The CLI, the GUI and the documentation called the KA1 rename `Experimental`,
+  while its level has been `GoldenTested` since 2026-12-18. They now say so, and
+  that it still needs its switch (*Edit → Enable Experimental Preset Renaming*,
+  `--experimental`). The switch names and the behaviour are unchanged.
+- `docs/FORMAT_NOTES.md` listed KC1/KCA and FAT12 reading as `Experimental`; both
+  are `GoldenTested`.
+- *Help → Format Support* also lists SysEx and KC1/KCA, and no longer says that
+  they are not part of this version.
+
 ### Fixed — a SysEx bank dump with one patch more than it announces
 
 - One corpus dump holds 85 patches for 84 announced slots and was reported as

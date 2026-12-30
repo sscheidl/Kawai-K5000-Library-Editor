@@ -21,16 +21,17 @@ opened, checked, and their files copied out byte for byte. Since E3b images can
 be created and edited and saved as new files - an experimental feature that is
 off until switched on, and not yet tried on a Gotek.
 Since E2b a preset can be renamed: a copy is written to a new KA1 in which only
-the 8-character name and the checksum differ. KA1 writing is `Experimental`,
-off until switched on for the session (Edit menu, or `k5000cli ka1-rename
---experimental`), and a damaged preset is never renamed.
+the 8-character name and the checksum differ. This writer is `GoldenTested`
+against the corpus but not tried on a K5000, so it is still off until switched
+on for the session (Edit menu, or `k5000cli ka1-rename --experimental`), and a
+damaged preset is never renamed.
 
 Since the remaining stages (E2c-E5): banks E and F for an ME-1; SysEx files
 imported into the Library; workspace banks saved as KAA or SysEx bank dumps and
 single slots as SysEx; disk images built from the workspace banks; Multis (KCA,
 KC1, SysEx) shown read-only with what each section plays; Deep Extract from an
 image; and the K5000 dump protocol, tested against a simulated instrument.
-Every writer is `Experimental` and off until switched on for the session.
+Each of these writers is `Experimental` and off until switched on for the session.
 
 What it does **not** do yet: talk to a real MIDI port (the protocol waits for a
 transport chosen separately), write or edit a Multi, change any part of a preset

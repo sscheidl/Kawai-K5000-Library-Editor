@@ -4,8 +4,8 @@
 //
 // exportKa1 is byte preservation, not serialization: the payload that was
 // imported is written out unchanged. exportRenamedKa1 is the one exception and
-// goes through the name-only writer (k5000/ka1/Writer.h), which is Experimental
-// (decision Q4): callers offer it only when the user has enabled it. Nothing
+// goes through the name-only writer (k5000/ka1/Writer.h), which is GoldenTested
+// but not hardware-tested: callers offer it only when the user has enabled it. Nothing
 // here repairs or re-checksums a damaged patch.
 //
 // Safety contract (specification sections 24 and 25):
@@ -53,7 +53,7 @@ struct ExportResult {
 
 /// Write a copy of `preset` renamed to `newName` to `target`, which must not
 /// exist and must end in .KA1. Only a preset that reads as Valid is renamed; the source file and the
-/// preset in the library are not touched. Experimental (decision Q4).
+/// preset in the library are not touched. Offered only behind the rename switch.
 [[nodiscard]] ExportResult exportRenamedKa1(const Preset& preset, std::string_view newName,
                                             const std::filesystem::path& target);
 
