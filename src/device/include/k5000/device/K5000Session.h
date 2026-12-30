@@ -78,6 +78,13 @@ struct MultisReply {
     std::string message;
 };
 
+/// What became of an identity request.
+struct IdentityReply {
+    RequestOutcome outcome = RequestOutcome::NoReply;
+    PortStatus port = PortStatus::Ok;
+    std::optional<sysex::Identity> identity; ///< set exactly when Received
+};
+
 enum class SendOutcome {
     Sent,          ///< the port took it; nothing is known about the instrument
     WriteComplete, ///< the instrument replied 0x40
@@ -117,6 +124,9 @@ public:
                               bool waitForReply, const CancelToken* cancel = nullptr);
 
     /// Universal identity request; nullopt when nothing answered.
+    /// Asks who is there and says why not, when nobody answered.
+    IdentityReply requestIdentity(const CancelToken* cancel = nullptr);
+    /// The identity alone; empty for every kind of failure.
     std::optional<sysex::Identity> identify(const CancelToken* cancel = nullptr);
 
 private:

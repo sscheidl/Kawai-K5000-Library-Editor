@@ -255,4 +255,19 @@ TEST_CASE("the identity reply tells the model and whether an ME-1 is fitted", "[
     FakeTransport silent(clock);
     K5000Session nobody(silent, clock);
     CHECK_FALSE(nobody.identify());
+    CHECK(nobody.requestIdentity().outcome == RequestOutcome::NoReply);
+
+    // Why nobody answered is told apart.
+    CancelToken stop;
+    stop.cancelled = true;
+    const std::size_t sentBefore = silent.sent().size();
+    CHECK(nobody.requestIdentity(&stop).outcome == RequestOutcome::Cancelled);
+    CHECK(silent.sent().size() == sentBefore); // nothing went out
+    FakeK5000 closed;
+    closed.port.failSends(PortStatus::NotOpen);
+    K5000Session unsent(closed.port, closed.clock);
+    const IdentityReply refused = unsent.requestIdentity();
+    CHECK(refused.outcome == RequestOutcome::PortError);
+    CHECK(refused.port == PortStatus::NotOpen);
+    CHECK_FALSE(refused.identity);
 }

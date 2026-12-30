@@ -59,6 +59,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     cancels what can be cancelled and closes when the exchange has ended.
   - A MIDI output that went away is reported as that and ends sending only; a
     receive on an input that is still there goes on.
+  - *Identify Instrument* tells a port error and a cancel from an instrument
+    that did not answer.
   - A received dump is no longer lost over an unusable file name: the
     question comes again for the same bytes, and a name with another ending
     gets `.syx` so the file can be imported.

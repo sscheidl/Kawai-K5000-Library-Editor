@@ -299,21 +299,36 @@ SendResult K5000Session::sendSingleBank(sysex::SingleBank bank, std::vector<syse
 }
 
 std::optional<sysex::Identity> K5000Session::identify(const CancelToken* cancel) {
+    return requestIdentity(cancel).identity;
+}
+
+IdentityReply K5000Session::requestIdentity(const CancelToken* cancel) {
+    IdentityReply reply;
     if (options_.channel > 15) {
-        return std::nullopt;
+        reply.outcome = RequestOutcome::Refused;
+        return reply;
     }
     Receiver receiver(transport_, clock_);
     (void)receiver.drain(options_.oneDump.maxFrameSize);
-    if (transport_.send(sysex::identityRequest(options_.channel)) != PortStatus::Ok) {
-        return std::nullopt;
+    if (cancel != nullptr && cancel->cancelled.load()) {
+        reply.outcome = RequestOutcome::Cancelled;
+        return reply;
+    }
+    const PortStatus sent = transport_.send(sysex::identityRequest(options_.channel));
+    if (sent != PortStatus::Ok) {
+        reply.outcome = RequestOutcome::PortError;
+        reply.port = sent;
+        return reply;
     }
     const WaitResult wait = receiver.collect(
         [](const Frame& f) { return sysex::parseIdentityReply(f) ? Verdict::Finish : Verdict::Ignore; },
         options_.oneDump, cancel);
-    if (!wait.finished()) {
-        return std::nullopt;
+    reply.outcome = fromWait(wait.outcome);
+    reply.port = wait.port;
+    if (reply.outcome == RequestOutcome::Received) {
+        reply.identity = sysex::parseIdentityReply(wait.accepted.front());
     }
-    return sysex::parseIdentityReply(wait.accepted.front());
+    return reply;
 }
 
 } // namespace k5000::device
