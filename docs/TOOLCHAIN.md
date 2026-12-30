@@ -15,7 +15,7 @@ Visual Studio, CMake or Qt update and update this table.
 | MSBuild | `…\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe` | OK |
 | Ninja | bundled with both Build Tools installations under `Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja` | Available, not on `PATH` |
 | Git | 2.53.0.windows.1 | OK |
-| **Qt** | **6.10.3**, `C:\Qt\6.10.3\msvc2022_64` | OK — Core, Gui and Widgets present, `windeployqt.exe` present |
+| **Qt** | **6.10.3**, `C:\Tools\Qt\6.10.3\msvc2022_64` | OK — Core, Gui and Widgets present, `windeployqt.exe` present |
 
 ### Configure smoke test
 
@@ -67,7 +67,7 @@ Nothing. The toolchain is complete for the work in progress.
 
 ## Qt
 
-Installed: **6.10.3**, MSVC 2022 x64, at `C:\Qt\6.10.3\msvc2022_64`.
+Installed: **6.10.3**, MSVC 2022 x64, at `C:\Tools\Qt\6.10.3\msvc2022_64`.
 
 The presets carry that path in `CMAKE_PREFIX_PATH`, so an ordinary
 `cmake --preset windows-msvc-debug` finds Qt with no extra flags. Override it on

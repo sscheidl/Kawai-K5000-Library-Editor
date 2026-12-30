@@ -125,6 +125,8 @@ jobs:
           cp build/gui/bin/Release/K5000Librarian.exe build/gui/bin/Release/k5000cli.exe dist/
           windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw dist/K5000Librarian.exe
           cp LICENSE docs/THIRD_PARTY_NOTICES.md docs/KNOWN_LIMITATIONS.md dist/
+          # The MIT licence of the statically linked MIDI engine travels with the binaries.
+          cp build/gui/_deps/taureon_midi_engine-src/LICENSE dist/LICENSE-TAUREON-MIDI-ENGINE.txt
 
       - name: Upload portable test build
         if: matrix.config == 'Release'
