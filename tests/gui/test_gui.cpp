@@ -30,6 +30,7 @@
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QTableWidget>
+#include <atomic>
 
 #include <QTemporaryDir>
 #include <QTest>
@@ -152,6 +153,10 @@ public:
     bool leavesLastSlotsUnmarked = false;
     std::uint8_t writeReplyCode = 0x40;
     bool openFails = false;
+    /// What send() answers; anything but Ok takes nothing.
+    std::atomic<k5000::device::PortStatus> sendStatus{k5000::device::PortStatus::Ok};
+    /// How often the port was asked for bytes.
+    std::atomic<int> polls{0};
 
     [[nodiscard]] std::vector<Frame> received() {
         const std::lock_guard lock(mutex_);
@@ -180,11 +185,17 @@ public:
     std::string lastError() const override { return "the port is in use"; }
 
     k5000::device::PortStatus send(std::span<const std::uint8_t> bytes) override {
+        if (sendStatus != k5000::device::PortStatus::Ok) {
+            return sendStatus;
+        }
         const std::lock_guard lock(mutex_);
         const Frame f(bytes.begin(), bytes.end());
         received_.push_back(f);
         const auto reply = [this](const Frame& r) { inbox_.insert(inbox_.end(), r.begin(), r.end()); };
         if (f.size() == 6 && f[1] == 0x7E) {
+            if (f[2] != channel && f[2] != 0x7F) {
+                return k5000::device::PortStatus::Ok; // another unit: silence
+            }
             reply({0xF0, 0x7E, channel, 0x06, 0x02, 0x40, 0x00, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x00, 0x01,
                    0xF7});
             return k5000::device::PortStatus::Ok;
@@ -225,6 +236,7 @@ public:
         return k5000::device::PortStatus::Ok;
     }
     k5000::device::PortStatus poll(std::vector<std::uint8_t>& into) override {
+        ++polls;
         const std::lock_guard lock(mutex_);
         into.insert(into.end(), inbox_.begin(), inbox_.end());
         inbox_.clear();
@@ -340,6 +352,7 @@ private Q_SLOTS:
     void switchingProjectsDuringReceiveDoesNotPlaceInTheNewProject();
     void closingDuringAnExchangeWaitsWithoutBlocking();
     void theMultisAreReceivedAndListed();
+    void identifyTellsWhyNobodyAnswered();
     void screenshot();
 };
 
@@ -2440,8 +2453,11 @@ void GuiTest::aDumpStartedAtTheInstrumentIsReceivedAndWaitingCanBeCancelled() {
 
     // A dump that arrives while waiting is kept, whatever slot it names.
     const auto choir = makeSingle("Choir", {{false}});
+    // What is already waiting when the wait begins is stale and dropped, so the
+    // dump is pushed once the worker has emptied the port and waits.
+    const int pollsBefore = k->polls;
     panel->receiveManualButton()->click();
-    QTest::qWait(150); // what is already waiting when the wait begins is stale and dropped
+    QTRY_VERIFY_WITH_TIMEOUT(k->polls >= pollsBefore + 3, 5000);
     k->push({0xF0, 0x7E, 0x00, 0x06, 0x01, 0xF7}); // something else first: ignored
     k->push(k5000::sysex::encodeOneSingle(0, k5000::sysex::SingleBank::D, 77, choir).frame);
     QVERIFY(finished.wait(5000));
@@ -2646,6 +2662,30 @@ void GuiTest::theMultisAreReceivedAndListed() {
     QVERIFY(finished.wait(5000));
     QCOMPARE(finished.last().first().toBool(), false);
     QCOMPARE(s.window.controller().multiFiles().size(), std::size_t{1});
+}
+
+void GuiTest::identifyTellsWhyNobodyAnswered() {
+    Session s(false);
+    FakeK5000Port* k = plugInFakeK5000(s.window);
+    DevicePanel* panel = s.window.devicePanel();
+    QSignalSpy finished(&s.window.device(), &DeviceController::finished);
+
+    // The port refuses the request: that is not a silent instrument.
+    k->sendStatus = k5000::device::PortStatus::Disconnected;
+    panel->identifyButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), false);
+    QVERIFY(
+        panel->log()->toPlainText().contains(QStringLiteral("not asked or not heard: the port is in use")));
+    QVERIFY(!panel->log()->toPlainText().contains(QStringLiteral("No identity reply")));
+
+    // Another unit channel: asked, and nobody answered.
+    k->sendStatus = k5000::device::PortStatus::Ok;
+    k->channel = 9;
+    panel->identifyButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), false);
+    QVERIFY(panel->log()->toPlainText().contains(QStringLiteral("No identity reply")));
 }
 
 void GuiTest::screenshot() {

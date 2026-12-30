@@ -215,8 +215,17 @@ bool DeviceController::start(const QString& what, bool needsOutput, bool needsIn
 
 bool DeviceController::identify() {
     return start(tr("Asking the instrument who it is"), true, true, [this](device::K5000Session& session) {
-        const std::optional<sysex::Identity> identity = session.identify(&cancel_);
-        return Completion([this, identity] {
+        const device::IdentityReply reply = session.requestIdentity(&cancel_);
+        return Completion([this, reply] {
+            const std::optional<sysex::Identity>& identity = reply.identity;
+            if (reply.outcome == RequestOutcome::Cancelled) {
+                say(tr("Cancelled; the instrument was not identified."), true);
+                return false;
+            }
+            if (reply.outcome == RequestOutcome::PortError) {
+                say(tr("The instrument was not asked or not heard: %1.").arg(portError()), true);
+                return false;
+            }
             if (!identity) {
                 say(tr("No identity reply. Check the cables, the unit channel, and that the K5000 "
                        "receives SysEx."),
