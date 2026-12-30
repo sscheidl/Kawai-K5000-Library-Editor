@@ -15,6 +15,8 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDataStream>
 #include <QFileInfo>
 #include <QLabel>
@@ -22,6 +24,7 @@
 #include <QMimeData>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QStatusBar>
 #include <QTableWidget>
 
@@ -195,6 +198,12 @@ private Q_SLOTS:
     void aNewImageIsBuiltEditedAndSavedAsANewFile();
     void aDamagedImageIsReadOnly();
     void unsavedImageEditsAreOfferedBeforeTheyAreLost();
+    void filesDroppedOnASlotAreImportedAndPlacedThere();
+    void aDroppedBankFileOffersItsChoices();
+    void draggedPresetsCarryKa1FilesForTheFileManager();
+    void backAndForwardWalkTheDestinations();
+    void theSettingsPageDrivesTheMenuSwitches();
+    void filesDroppedOnTheMultisAndDiskPagesOpen();
     void screenshot();
 };
 
@@ -1765,6 +1774,314 @@ void GuiTest::unsavedImageEditsAreOfferedBeforeTheyAreLost() {
     QVERIFY(s.window.controller().diskImage() == nullptr);
 }
 
+void GuiTest::filesDroppedOnASlotAreImportedAndPlacedThere() {
+    Session s(false);
+    AppController& controller = s.window.controller();
+    BankModel* bankA = s.window.bankPanel(BankId::A)->model();
+    QSignalSpy finished(&controller, &AppController::importFinished);
+    const auto urlsOf = [&](const QStringList& names) {
+        QList<QUrl> urls;
+        for (const QString& name : names) {
+            urls << QUrl::fromLocalFile(qpath(s.corpus.dir.path() / name.toStdString()));
+        }
+        return urls;
+    };
+
+    // Two loose files on A011: imported, then placed from that slot on, as one step.
+    QMimeData two;
+    two.setUrls(urlsOf({"Lead.KA1", "Choir.KA1"}));
+    BankView* viewA = s.window.bankPanel(BankId::A)->view();
+    const QPoint onA011 = viewA->visualRect(bankA->index(10)).center();
+    const DropOutcome drop = sendDrop(viewA->viewport(), onA011, &two);
+    QVERIFY(drop.accepted);
+    QCOMPARE(drop.action, Qt::CopyAction); // never a move of the user's files
+    QVERIFY(finished.wait(10000));
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 2);
+    QCOMPARE(nameAt(s.window, BankId::A, 10), QStringLiteral("Lead"));
+    QCOMPARE(nameAt(s.window, BankId::A, 11), QStringLiteral("Choir"));
+    s.window.undoAction->trigger();
+    QCOMPARE(controller.workspace().occupiedCount(BankId::A), 0);
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 2); // the import is not undone
+    s.window.redoAction->trigger();
+
+    // On an occupied slot: imported, but nothing placed and nothing overwritten.
+    QMimeData pad;
+    pad.setUrls(urlsOf({"WarmPad.KA1"}));
+    QVERIFY(bankA->handleDrop(&pad, 11, false));
+    QVERIFY(finished.wait(10000));
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 3);
+    QCOMPARE(nameAt(s.window, BankId::A, 11), QStringLiteral("Choir"));
+    QCOMPARE(controller.workspace().occupiedCount(BankId::A), 2);
+    QVERIFY(s.window.statusBar()->currentMessage().contains(QStringLiteral("occupied")));
+
+    // A file the Library already holds is not imported twice; it is placed from there.
+    QVERIFY(bankA->handleDrop(&pad, 40, false));
+    QVERIFY(finished.wait(10000));
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 3);
+    QCOMPARE(nameAt(s.window, BankId::A, 40), QStringLiteral("WarmPad"));
+
+    // A file that cannot be placed stays in the Library for inspection.
+    QMimeData extra;
+    extra.setUrls(urlsOf({"Extra.KA1"}));
+    QVERIFY(bankA->handleDrop(&extra, 60, false));
+    QVERIFY(finished.wait(10000));
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 4);
+    QVERIFY(nameAt(s.window, BankId::A, 60).isEmpty());
+
+    // Between the cards (no slot): imported only.
+    QMimeData organ;
+    organ.setUrls(urlsOf({"BadSum.KA1"}));
+    QVERIFY(bankA->handleDrop(&organ, -1, false));
+    QVERIFY(finished.wait(10000));
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 5);
+    QCOMPARE(controller.workspace().occupiedCount(BankId::A), 3);
+}
+
+void GuiTest::aDroppedBankFileOffersItsChoices() {
+    const auto dropBank = [](Session& s, KaaDropChoice choice, int row, int* asked = nullptr) {
+        s.window.kaaDropPrompt = [choice, asked](const QString& file, SlotRef) {
+            if (asked != nullptr) {
+                ++*asked;
+            }
+            return file.endsWith(QStringLiteral("BANK.KAA")) ? choice : KaaDropChoice::Cancel;
+        };
+        QSignalSpy finished(&s.window.controller(), &AppController::importFinished);
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(qpath(s.corpus.dir.path() / "BANK.KAA"))});
+        s.window.bankPanel(BankId::D)->model()->handleDrop(&mime, row, false);
+        if (choice == KaaDropChoice::Cancel) {
+            QCoreApplication::processEvents();
+            QTest::qWait(50);
+            return finished.count() == 0;
+        }
+        return finished.wait(10000);
+    };
+
+    {
+        // Open as bank: every preset in the slot it has in the file.
+        Session s(false);
+        int asked = 0;
+        QVERIFY(dropBank(s, KaaDropChoice::OpenAsBank, 77, &asked));
+        QCOMPARE(asked, 1);
+        QCOMPARE(nameAt(s.window, BankId::D, 0), QStringLiteral("Organ"));
+        QCOMPARE(nameAt(s.window, BankId::D, 41), QStringLiteral("Bass"));
+        QCOMPARE(nameAt(s.window, BankId::D, 127), QStringLiteral("Zither"));
+        QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::D), 3);
+        s.window.undoAction->trigger(); // one step
+        QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::D), 0);
+
+        // A slot in the way refuses the whole bank.
+        selectLibraryRows(s.window.libraryPanel(), {"Zither"});
+        QVERIFY(s.window.controller().placeAt(s.window.libraryPanel()->selectedPresets(), {BankId::D, 41}));
+        QVERIFY(dropBank(s, KaaDropChoice::OpenAsBank, 0));
+        QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::D), 1);
+        QCOMPARE(nameAt(s.window, BankId::D, 41), QStringLiteral("Zither"));
+        QVERIFY(s.window.statusBar()->currentMessage().contains(QStringLiteral("D042")));
+    }
+    {
+        // Insert: consecutive slots from the drop slot.
+        Session s(false);
+        QVERIFY(dropBank(s, KaaDropChoice::InsertAtSlot, 5));
+        QCOMPARE(nameAt(s.window, BankId::D, 5), QStringLiteral("Organ"));
+        QCOMPARE(nameAt(s.window, BankId::D, 6), QStringLiteral("Bass"));
+        QCOMPARE(nameAt(s.window, BankId::D, 7), QStringLiteral("Zither"));
+    }
+    {
+        Session s(false);
+        QVERIFY(dropBank(s, KaaDropChoice::LibraryOnly, 5));
+        QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 3);
+        QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::D), 0);
+    }
+    {
+        Session s(false);
+        QVERIFY(dropBank(s, KaaDropChoice::Cancel, 5));
+        QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 0);
+    }
+}
+
+void GuiTest::draggedPresetsCarryKa1FilesForTheFileManager() {
+    Session s;
+    LibraryPanel* library = s.window.libraryPanel();
+    const int rows = library->model()->rowCount();
+
+    // A Library drag carries the preset as a byte-exact KA1 in a temporary folder.
+    selectLibraryRows(library, {"WarmPad"});
+    const std::unique_ptr<QMimeData> pad(
+        library->proxy()->mimeData(library->view()->selectionModel()->selectedRows()));
+    QVERIFY(pad != nullptr);
+    QVERIFY(pad->hasFormat(QString::fromLatin1(kPresetMime)));
+    QCOMPARE(pad->urls().size(), 1);
+    const QString padFile = pad->urls().first().toLocalFile();
+    QCOMPARE(QFileInfo(padFile).fileName(), QStringLiteral("WarmPad.KA1"));
+    QCOMPARE(k5000::test::readAll(padFile.toStdU16String()), s.corpus.padPayload);
+    QVERIFY(!padFile.startsWith(qpath(s.corpus.dir.path()))); // not the source file itself
+
+    // Inside the application the internal payload wins: a drop on a slot
+    // places the preset and imports nothing.
+    QSignalSpy started(&s.window.controller(), &AppController::importStarted);
+    BankModel* bankA = s.window.bankPanel(BankId::A)->model();
+    QVERIFY(bankA->handleDrop(pad.get(), 3, false));
+    QCOMPARE(nameAt(s.window, BankId::A, 3), QStringLiteral("WarmPad"));
+    // ... and a drop back onto the Library is not taken as files.
+    const DropOutcome onLibrary = sendDrop(library->view()->viewport(), QPoint(20, 20), pad.get());
+    QVERIFY(!onLibrary.accepted);
+    QCOMPARE(started.count(), 0);
+    QCOMPARE(library->model()->rowCount(), rows);
+
+    // A bank drag names its files with the slot, and still moves slots here.
+    const std::unique_ptr<QMimeData> slot(bankA->mimeData({bankA->index(3)}));
+    QVERIFY(slot != nullptr);
+    QCOMPARE(slot->urls().size(), 1);
+    QCOMPARE(QFileInfo(slot->urls().first().toLocalFile()).fileName(), QStringLiteral("A004_WarmPad.KA1"));
+    QVERIFY(bankA->handleDrop(slot.get(), 9, false));
+    QVERIFY(nameAt(s.window, BankId::A, 3).isEmpty());
+    QCOMPARE(nameAt(s.window, BankId::A, 9), QStringLiteral("WarmPad"));
+    QCOMPARE(started.count(), 0);
+
+    // Two presets of one name both get a file.
+    QVERIFY(bankA->handleDrop(pad.get(), 10, false));
+    const std::unique_ptr<QMimeData> twins(bankA->mimeData({bankA->index(9), bankA->index(10)}));
+    QCOMPARE(twins->urls().size(), 2);
+
+    // On the Disk Images page the dragged preset arrives as a file. (A fresh
+    // drag: the files of an earlier one are only kept until the next but one.)
+    s.window.controller().newDiskImage();
+    QStringList refused;
+    s.window.extractionReport = [&](const QString& summary, const QStringList&) { refused << summary; };
+    s.window.showDestination(MainWindow::Destination::DiskImages);
+    const std::unique_ptr<QMimeData> again(
+        library->proxy()->mimeData(library->view()->selectionModel()->selectedRows()));
+    sendDrop(s.window.diskImagePanel()->table()->viewport(), QPoint(10, 10), again.get());
+    QVERIFY2(refused.isEmpty(), qPrintable(refused.join(QLatin1Char(' '))));
+    QCOMPARE(s.window.diskImagePanel()->table()->rowCount(), 1);
+    QCOMPARE(s.window.diskImagePanel()->table()->item(0, 0)->text(), QStringLiteral("WARMPAD.KA1"));
+}
+
+void GuiTest::backAndForwardWalkTheDestinations() {
+    Session s(false);
+    using Destination = MainWindow::Destination;
+    QVERIFY(!s.window.backAction->isEnabled());
+    QVERIFY(!s.window.forwardAction->isEnabled());
+
+    s.window.showDestination(Destination::Multis);
+    s.window.showDestination(Destination::DiskImages);
+    s.window.showDestination(Destination::DiskImages); // staying is not a step
+    QVERIFY(s.window.backAction->isEnabled());
+
+    // Mouse 4 and Mouse 5, anywhere in the window.
+    QTest::mouseClick(s.window.diskImagePanel()->table()->viewport(), Qt::BackButton);
+    QVERIFY(s.window.destination() == Destination::Multis);
+    QTest::mouseClick(s.window.multisPanel()->table()->viewport(), Qt::BackButton);
+    QVERIFY(s.window.destination() == Destination::Singles);
+    QTest::mouseClick(s.window.libraryPanel()->view()->viewport(), Qt::BackButton); // nothing further back
+    QVERIFY(s.window.destination() == Destination::Singles);
+    QVERIFY(!s.window.backAction->isEnabled());
+    QTest::mouseClick(s.window.libraryPanel()->view()->viewport(), Qt::ForwardButton);
+    QVERIFY(s.window.destination() == Destination::Multis);
+
+    // The same two commands from the menu.
+    s.window.forwardAction->trigger();
+    QVERIFY(s.window.destination() == Destination::DiskImages);
+    QVERIFY(!s.window.forwardAction->isEnabled());
+    s.window.backAction->trigger();
+    s.window.backAction->trigger();
+    QVERIFY(s.window.destination() == Destination::Singles);
+
+    // A new step drops what lay ahead.
+    s.window.showDestination(Destination::Settings);
+    QVERIFY(!s.window.forwardAction->isEnabled());
+    s.window.backAction->trigger();
+    QVERIFY(s.window.destination() == Destination::Singles);
+}
+
+void GuiTest::theSettingsPageDrivesTheMenuSwitches() {
+    Session s;
+    s.window.showDestination(MainWindow::Destination::Settings);
+    QVERIFY(s.window.destination() == MainWindow::Destination::Settings);
+    SettingsPanel* settings = s.window.settingsPanel();
+    const QList<QCheckBox*> boxes = settings->findChildren<QCheckBox*>();
+    QCOMPARE(boxes.size(), 4);
+    const auto box = [&](const QString& part) -> QCheckBox* {
+        for (QCheckBox* candidate : boxes) {
+            if (candidate->text().contains(part)) {
+                return candidate;
+            }
+        }
+        return nullptr;
+    };
+
+    // Every session starts with the three writers off - here as in the menus.
+    QCheckBox* renaming = box(QStringLiteral("Preset Renaming"));
+    QCheckBox* bankWriting = box(QStringLiteral("Bank and SysEx Writing"));
+    QCheckBox* imageWriting = box(QStringLiteral("Image Writing"));
+    QCheckBox* me1 = box(QStringLiteral("ME-1"));
+    QVERIFY(renaming && bankWriting && imageWriting && me1);
+    QVERIFY(!renaming->isChecked() && !bankWriting->isChecked() && !imageWriting->isChecked());
+
+    // The box and the menu entry are one switch.
+    renaming->click();
+    QVERIFY(s.window.controller().presetRenamingEnabled());
+    QVERIFY(s.window.enablePresetRenamingAction->isChecked());
+    s.window.enablePresetRenamingAction->trigger();
+    QVERIFY(!s.window.controller().presetRenamingEnabled());
+    QVERIFY(!renaming->isChecked());
+    bankWriting->click();
+    QVERIFY(s.window.controller().bankWritingEnabled());
+    imageWriting->click();
+    QVERIFY(s.window.controller().imageWritingEnabled());
+
+    me1->click();
+    QVERIFY(s.window.me1Enabled());
+    // Banks E and F cannot be hidden while they hold a preset; the box says so.
+    selectLibraryRows(s.window.libraryPanel(), {"Lead"});
+    s.window.addToBankEAction->trigger();
+    me1->click();
+    QVERIFY(s.window.me1Enabled());
+    QVERIFY(me1->isChecked());
+
+    // View values go both ways.
+    settings->densityBox()->setCurrentIndex(2);
+    Q_EMIT settings->densityBox()->activated(2);
+    QVERIFY(s.window.density() == Density::Detailed);
+    s.window.setDensity(Density::Compact);
+    QCOMPARE(settings->densityBox()->currentIndex(), 0);
+    settings->layoutBox()->setCurrentIndex(2);
+    Q_EMIT settings->layoutBox()->activated(2);
+    QVERIFY(s.window.bankLayout() == BankLayout::Single);
+    s.window.setBankLayout(BankLayout::Dual);
+    QCOMPARE(settings->layoutBox()->currentIndex(), 1);
+
+    settings->channelBox()->setValue(5);
+    QCOMPARE(int{s.window.controller().sysexChannel()}, 4);
+    QVERIFY(s.window.sysexChannelAction->text().contains(QStringLiteral("(5)")));
+}
+
+void GuiTest::filesDroppedOnTheMultisAndDiskPagesOpen() {
+    Session s(false);
+    TempDir dir;
+    const auto kca = dir.write("MULTI.KCA", makeKca(256));
+    QMimeData multis;
+    multis.setUrls({QUrl::fromLocalFile(qpath(kca))});
+    s.window.showDestination(MainWindow::Destination::Multis);
+    const DropOutcome onMultis =
+        sendDrop(s.window.multisPanel()->table()->viewport(), QPoint(10, 10), &multis);
+    QVERIFY(onMultis.accepted);
+    QCOMPARE(onMultis.action, Qt::CopyAction);
+    QCOMPARE(s.window.multisPanel()->table()->rowCount(), 64);
+
+    // One image file dropped on the Disk Images page is opened, not added.
+    const auto built = k5000::test::makeImage({{"BASS.KA1", k5000::test::patternBytes(1060, 2), {}}});
+    const auto img = dir.write("DISK.IMG", built.bytes);
+    QMimeData image;
+    image.setUrls({QUrl::fromLocalFile(qpath(img))});
+    s.window.showDestination(MainWindow::Destination::DiskImages);
+    QVERIFY(s.window.controller().diskImage() == nullptr);
+    sendDrop(s.window.diskImagePanel()->table()->viewport(), QPoint(10, 10), &image);
+    QVERIFY(s.window.controller().diskImage() != nullptr);
+    QCOMPARE(s.window.diskImagePanel()->table()->rowCount(), 1);
+    QVERIFY(!s.window.controller().imageModified());
+}
+
 void GuiTest::screenshot() {
     // Renders the window with content. With K5000_SCREENSHOT_DIR set, the
     // images are saved for a human to look at; otherwise this only proves that
@@ -1799,6 +2116,13 @@ void GuiTest::screenshot() {
     if (!directory.isEmpty()) {
         QVERIFY(
             s.window.grab().save(QString::fromLocal8Bit(directory) + QStringLiteral("/singles-1366.png")));
+    }
+    s.window.showDestination(MainWindow::Destination::Settings);
+    QCoreApplication::processEvents();
+    const QPixmap settings = s.window.grab();
+    QVERIFY(!settings.isNull());
+    if (!directory.isEmpty()) {
+        QVERIFY(settings.save(QString::fromLocal8Bit(directory) + QStringLiteral("/settings-1366.png")));
     }
 }
 

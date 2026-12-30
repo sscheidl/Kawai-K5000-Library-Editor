@@ -86,6 +86,11 @@ std::vector<SlotRef> decodeSlots(const QByteArray& data, quint64 instance) {
     return stream.atEnd() ? slots : std::vector<SlotRef>{};
 }
 
+bool isInternalDrag(const QMimeData* data) {
+    return data != nullptr && (data->hasFormat(QString::fromLatin1(kPresetMime)) ||
+                               data->hasFormat(QString::fromLatin1(kSlotMime)));
+}
+
 QString statusText(const Preset& preset) {
     if (preset.sourceState != SourceState::Present) {
         return toQString(library::toString(preset.sourceState));
@@ -277,6 +282,14 @@ QMimeData* LibraryModel::mimeData(const QModelIndexList& indexes) const {
     }
     auto* mime = new QMimeData;
     mime->setData(QString::fromLatin1(kPresetMime), encodePresetIds(presets, controller_.instanceToken()));
+    // For a drop outside the application: the same presets as KA1 files.
+    std::vector<ExportItem> items;
+    for (const PresetPtr& preset : presets) {
+        items.push_back({preset, suggestedFileName(*preset)});
+    }
+    if (const QList<QUrl> files = controller_.filesForDrag(items); !files.isEmpty()) {
+        mime->setUrls(files);
+    }
     return mime;
 }
 
@@ -452,6 +465,16 @@ QMimeData* BankModel::mimeData(const QModelIndexList& indexes) const {
     }
     auto* mime = new QMimeData;
     mime->setData(QString::fromLatin1(kSlotMime), encodeSlots(slots, controller_.instanceToken()));
+    // For a drop outside the application: the same presets as KA1 files,
+    // named with their slot ("A001_Name.KA1").
+    std::vector<ExportItem> items;
+    for (const SlotRef& ref : slots) {
+        const PresetPtr preset = presetAt(ref.slot);
+        items.push_back({preset, suggestedFileName(*preset, ref)});
+    }
+    if (const QList<QUrl> files = controller_.filesForDrag(items); !files.isEmpty()) {
+        mime->setUrls(files);
+    }
     return mime;
 }
 
@@ -459,10 +482,13 @@ bool BankModel::handleDrop(const QMimeData* data, int row, bool copy) {
     if (data == nullptr) {
         return false;
     }
-    if (data->hasUrls()) {
-        // Files from the file manager go to the Library. They are not placed
-        // in a slot in the same step: an import can list hundreds of presets,
-        // some unusable, and where each lands should be a visible decision.
+    const SlotRef target = slotRef(row);
+    // A drag of this application also carries files for the file manager, so
+    // the internal payloads are looked at first.
+    if (!isInternalDrag(data)) {
+        if (!data->hasUrls()) {
+            return false;
+        }
         QStringList paths;
         for (const QUrl& url : data->urls()) {
             if (url.isLocalFile()) {
@@ -472,11 +498,16 @@ bool BankModel::handleDrop(const QMimeData* data, int row, bool copy) {
         if (paths.isEmpty()) {
             return false;
         }
-        controller_.startImport(paths);
+        // Files from the file manager are imported into the Library, and on a
+        // slot also placed from that slot on - whole or not at all, and never
+        // over an occupied slot. Between the cards they go to the Library only.
+        if (target.valid()) {
+            controller_.dropFilesOnSlot(paths, target);
+        } else {
+            controller_.startImport(paths);
+        }
         return true;
     }
-
-    const SlotRef target = slotRef(row);
     if (!target.valid()) {
         return false;
     }

@@ -9,7 +9,9 @@
 
 #include <QActionGroup>
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -24,6 +26,7 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSettings>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -35,6 +38,39 @@
 namespace k5000::gui {
 
 using namespace k5000::library;
+
+namespace {
+
+/// Mouse 4 / Mouse 5 anywhere in the window walk the navigation history
+/// (specification section 14). Nothing else is bound to an auxiliary button,
+/// and a press in a dialog is left alone.
+class NavigationButtons : public QObject {
+public:
+    explicit NavigationButtons(MainWindow& window) : QObject(&window), window_(window) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::MouseButtonPress) {
+            const Qt::MouseButton button = static_cast<QMouseEvent*>(event)->button();
+            const auto* widget = qobject_cast<QWidget*>(watched);
+            if ((button == Qt::BackButton || button == Qt::ForwardButton) && widget != nullptr &&
+                widget->window() == &window_) {
+                if (button == Qt::BackButton) {
+                    window_.goBack();
+                } else {
+                    window_.goForward();
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    MainWindow& window_;
+};
+
+} // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     resize(1500, 900);
@@ -99,10 +135,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     bodyLayout->setContentsMargins(10, 10, 10, 10);
     diskPanel_ = new DiskImagePanel(controller_, body);
     multisPanel_ = new MultisPanel(controller_, body);
+    settingsPanel_ = new SettingsPanel(body);
     stack_ = new QStackedWidget(body);
-    stack_->addWidget(splitter);     // Destination::Singles
-    stack_->addWidget(diskPanel_);   // Destination::DiskImages
-    stack_->addWidget(multisPanel_); // Destination::Multis
+    stack_->addWidget(splitter);       // Destination::Singles
+    stack_->addWidget(diskPanel_);     // Destination::DiskImages
+    stack_->addWidget(multisPanel_);   // Destination::Multis
+    stack_->addWidget(settingsPanel_); // Destination::Settings
     bodyLayout->addWidget(stack_);
     pageLayout->addWidget(body, 1);
     setCentralWidget(page);
@@ -119,6 +157,49 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     createActions();
     createMenus();
     connectViews();
+
+    // The Settings page shows the same switches as the menus: one action each.
+    for (QAction* action :
+         {enablePresetRenamingAction, enableBankWritingAction, enableImageWritingAction, me1Action}) {
+        settingsPanel_->addSwitch(action);
+    }
+    connect(settingsPanel_, &SettingsPanel::densityChosen, this,
+            [this](int density) { setDensity(static_cast<Density>(std::clamp(density, 0, 2))); });
+    connect(settingsPanel_, &SettingsPanel::layoutChosen, this,
+            [this](int layout) { setBankLayout(static_cast<BankLayout>(std::clamp(layout, 0, 2))); });
+    connect(settingsPanel_, &SettingsPanel::channelChosen, this, [this](int channel) {
+        controller_.setSysexChannel(static_cast<std::uint8_t>(std::clamp(channel, 1, 16) - 1));
+        updateActions();
+    });
+
+    // Mouse 4 / Mouse 5 arrive at whichever widget is under the pointer.
+    qApp->installEventFilter(new NavigationButtons(*this));
+
+    kaaDropPrompt = [this](const QString& file, SlotRef target) {
+        QMessageBox box(
+            QMessageBox::Question, tr("Bank File Dropped"),
+            tr("%1 is a bank file. What should happen with its presets?").arg(QFileInfo(file).fileName()),
+            QMessageBox::NoButton, this);
+        box.setInformativeText(
+            tr("They are added to the Library in every case. An occupied slot is never overwritten: if one "
+               "is in the way, nothing is placed."));
+        const QChar letter = QLatin1Char(bankLetter(target.bank));
+        QAbstractButton* open =
+            box.addButton(tr("Open as Bank %1 (own slot numbers)").arg(letter), QMessageBox::AcceptRole);
+        QAbstractButton* insert =
+            box.addButton(tr("Insert from %1").arg(toQString(target.label())), QMessageBox::ActionRole);
+        QAbstractButton* libraryOnly = box.addButton(tr("Library Only"), QMessageBox::ActionRole);
+        box.addButton(QMessageBox::Cancel);
+        box.exec();
+        return box.clickedButton() == open          ? KaaDropChoice::OpenAsBank
+               : box.clickedButton() == insert      ? KaaDropChoice::InsertAtSlot
+               : box.clickedButton() == libraryOnly ? KaaDropChoice::LibraryOnly
+                                                    : KaaDropChoice::Cancel;
+    };
+    controller_.kaaDropPrompt = [this](const QString& file, SlotRef target) {
+        return kaaDropPrompt(file, target);
+    };
+    connect(multisPanel_, &MultisPanel::filesDropped, this, &MainWindow::openMultiFiles);
 
     unsavedChangesPrompt = [this] {
         const QString name = controller_.projectPath().isEmpty()
@@ -171,16 +252,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(&controller_, &AppController::presetRenamingChanged, this, &MainWindow::updateActions);
     connect(&controller_, &AppController::bankWritingChanged, this, &MainWindow::updateActions);
     connect(&controller_, &AppController::multisChanged, this, &MainWindow::updateActions);
-    connect(diskPanel_, &DiskImagePanel::filesDropped, this, [this](const QStringList& paths) {
-        if (controller_.imageEditable()) {
-            addFilesToImage(paths);
-        } else if (controller_.diskImage() == nullptr) {
-            statusBar()->showMessage(tr("\u26a0 Open or create a disk image first."));
-        } else {
-            statusBar()->showMessage(
-                tr("\u26a0 This image cannot be edited: %1.").arg(controller_.imageEditBlocker()));
-        }
-    });
+    connect(diskPanel_, &DiskImagePanel::filesDropped, this, &MainWindow::dropOnDiskPage);
     addToImagePrompt = [this] {
         return QFileDialog::getOpenFileNames(
             this, tr("Add Files to the Disk Image"), {},
@@ -291,8 +363,9 @@ QWidget* MainWindow::createNavigationBar() {
     layout->addLayout(brand);
     layout->addSpacing(24);
 
-    // The five destinations of the specification. Singles and Disk Images
-    // exist; the others are shown disabled rather than as empty mock pages.
+    // The five destinations of the specification. SysEx (the device) needs a
+    // MIDI port, which this version does not have: it is shown disabled
+    // rather than as an empty mock page.
     const QStringList destinations{tr("Singles"), tr("Multis"), tr("Disk Images"), tr("SysEx"),
                                    tr("Settings")};
     for (int i = 0; i < destinations.size(); ++i) {
@@ -300,10 +373,10 @@ QWidget* MainWindow::createNavigationBar() {
         tab->setObjectName(QStringLiteral("navTab"));
         tab->setCheckable(true);
         tab->setChecked(i == 0);
-        const bool available = i == 0 || i == 1 || i == 2;
+        const bool available = i != 3;
         tab->setEnabled(available);
         if (!available) {
-            tab->setToolTip(tr("Not available in this version."));
+            tab->setToolTip(tr("Not available in this version: it needs a MIDI port."));
         }
         navTabs_.push_back(tab);
         layout->addWidget(tab);
@@ -311,6 +384,7 @@ QWidget* MainWindow::createNavigationBar() {
     connect(navTabs_[0], &QPushButton::clicked, this, [this] { showDestination(Destination::Singles); });
     connect(navTabs_[1], &QPushButton::clicked, this, [this] { showDestination(Destination::Multis); });
     connect(navTabs_[2], &QPushButton::clicked, this, [this] { showDestination(Destination::DiskImages); });
+    connect(navTabs_[4], &QPushButton::clicked, this, [this] { showDestination(Destination::Settings); });
     layout->addStretch(1);
     return bar;
 }
@@ -439,16 +513,8 @@ void MainWindow::createActions() {
     imageFromWorkspaceAction->setToolTip(
         tr("Builds one KAA per non-empty workspace bank (BANKA.KAA ...) into a new image in memory. Needs "
            "experimental bank writing; saving the image needs experimental image writing."));
-    openMultisAction = make(tr("Open &Multis (KCA, KC1, SysEx)..."), {}, [this] {
-        const QStringList paths = multiFilesPrompt();
-        bool any = false;
-        for (const QString& path : paths) {
-            any = controller_.openMultiFile(path) || any;
-        }
-        if (any) {
-            showDestination(Destination::Multis);
-        }
-    });
+    openMultisAction =
+        make(tr("Open &Multis (KCA, KC1, SysEx)..."), {}, [this] { openMultiFiles(multiFilesPrompt()); });
     closeMultisAction = make(tr("Close Multis"), {}, [this] { controller_.closeMultiFiles(); });
     me1Action->setToolTip(tr("Shows banks E and F. Only a K5000 with the ME-1 expansion has them; this "
                              "application cannot detect it."));
@@ -556,6 +622,9 @@ void MainWindow::createActions() {
     deepExtractAction->setToolTip(tr("Copies every file out of the image into a folder and imports the K5000 "
                                      "singles and banks from there."));
 
+    backAction = make(tr("&Back"), QKeySequence(Qt::ALT | Qt::Key_Left), [this] { goBack(); });
+    forwardAction = make(tr("&Forward"), QKeySequence(Qt::ALT | Qt::Key_Right), [this] { goForward(); });
+
     findAction = make(tr("&Find in Library"), QKeySequence::Find, [this] {
         library_->searchField()->setFocus(Qt::ShortcutFocusReason);
         library_->searchField()->selectAll();
@@ -658,6 +727,13 @@ void MainWindow::createMenus() {
         connect(action, &QAction::triggered, this, [this, i] { setBankLayout(static_cast<BankLayout>(i)); });
     }
     densityGroup->setObjectName(QStringLiteral("densityGroup"));
+    layoutGroup->setObjectName(QStringLiteral("layoutGroup"));
+    for (int i = 0; i < layoutGroup->actions().size(); ++i) {
+        layoutGroup->actions()[i]->setData(i);
+    }
+    view->addSeparator();
+    view->addAction(backAction);
+    view->addAction(forwardAction);
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     QAction* support = help->addAction(tr("&Format Support..."));
@@ -771,6 +847,11 @@ void MainWindow::resizeEvent(QResizeEvent* event) {
 
 void MainWindow::setBankLayout(BankLayout layout) {
     bankLayout_ = layout;
+    if (const auto* group = findChild<QActionGroup*>(QStringLiteral("layoutGroup"))) {
+        for (QAction* action : group->actions()) {
+            action->setChecked(action->data().toInt() == static_cast<int>(layout));
+        }
+    }
     updateBankLayout();
 }
 
@@ -803,6 +884,10 @@ void MainWindow::updateBankLayout() {
         break;
     }
     dualShown_ = dual;
+    if (settingsPanel_ != nullptr) {
+        settingsPanel_->showValues(static_cast<int>(density_), static_cast<int>(bankLayout_),
+                                   controller_.sysexChannel() + 1);
+    }
     // The switch is needed in the single layout, and with an ME-1 also in the
     // dual one, which shows a pair: A with D, or E with F.
     bankSwitch_->setVisible(!dual || me1_);
@@ -963,6 +1048,11 @@ void MainWindow::updateActions() {
     removeFromImageAction->setEnabled(editable && selectedInImage >= 1);
     saveImageAsAction->setEnabled(editable && controller_.imageWritingEnabled());
     enableImageWritingAction->setChecked(controller_.imageWritingEnabled());
+
+    backAction->setEnabled(historyAt_ > 0);
+    forwardAction->setEnabled(historyAt_ + 1 < history_.size());
+    settingsPanel_->showValues(static_cast<int>(density_), static_cast<int>(bankLayout_),
+                               controller_.sysexChannel() + 1);
 
     const bool importing = controller_.importRunning();
     importFilesAction->setEnabled(!importing);
@@ -1205,12 +1295,65 @@ void MainWindow::pasteClipboard() {
 }
 
 void MainWindow::showDestination(Destination destination) {
+    if (destination != history_[historyAt_]) {
+        // A new step: whatever lay ahead is dropped, as in a browser.
+        history_.resize(historyAt_ + 1);
+        history_.push_back(destination);
+        ++historyAt_;
+    }
+    presentDestination(destination);
+}
+
+void MainWindow::presentDestination(Destination destination) {
     destination_ = destination;
     stack_->setCurrentIndex(static_cast<int>(destination));
     navTabs_[0]->setChecked(destination == Destination::Singles);
     navTabs_[1]->setChecked(destination == Destination::Multis);
     navTabs_[2]->setChecked(destination == Destination::DiskImages);
+    navTabs_[4]->setChecked(destination == Destination::Settings);
     updateActions();
+}
+
+void MainWindow::goBack() {
+    if (historyAt_ > 0) {
+        presentDestination(history_[--historyAt_]);
+    }
+}
+
+void MainWindow::goForward() {
+    if (historyAt_ + 1 < history_.size()) {
+        presentDestination(history_[++historyAt_]);
+    }
+}
+
+void MainWindow::openMultiFiles(const QStringList& paths) {
+    bool any = false;
+    for (const QString& path : paths) {
+        any = controller_.openMultiFile(path) || any;
+    }
+    if (any) {
+        showDestination(Destination::Multis);
+    }
+}
+
+void MainWindow::dropOnDiskPage(const QStringList& paths) {
+    static const QStringList imageSuffixes{QStringLiteral("img"), QStringLiteral("ima")};
+    if (paths.size() == 1 && imageSuffixes.contains(QFileInfo(paths.front()).suffix().toLower())) {
+        // One image file is opened, like Disk > Open Disk Image. It could not
+        // be added to an image anyway: it is as large as the whole disk.
+        if (maybeSaveImage() && controller_.openDiskImage(paths.front())) {
+            showDestination(Destination::DiskImages);
+        }
+        return;
+    }
+    if (controller_.imageEditable()) {
+        addFilesToImage(paths);
+    } else if (controller_.diskImage() == nullptr) {
+        statusBar()->showMessage(tr("\u26a0 Open or create a disk image first."));
+    } else {
+        statusBar()->showMessage(
+            tr("\u26a0 This image cannot be edited: %1.").arg(controller_.imageEditBlocker()));
+    }
 }
 
 std::vector<library::ExportResult> MainWindow::extractImageFilesTo(const QString& directory, bool all) {

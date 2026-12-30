@@ -28,12 +28,12 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | Bank SysEx | yes, `Experimental` | yes | yes (2026-12-30) | — | Tone map + KA1 images in slot order. 14 of 14 dumps with only `Valid` patches re-encode byte for byte; 13 dumps hold leftover wave-kit blocks, which are skipped and reported (2026-12-19); all 1672 announced Singles are read. 1 dump holds a patch its tone map does not mark; it is reported, not returned, and confirmed by a KAA bank (2026-12-30). Bank B (K5000W ROM) not read |
 | Multi SysEx | partial, `Experimental` | yes | yes, reading bank dumps | — | 8 corpus bank dumps have the documented size, 512 of 512 checksums hold. One-Multi dump from code only |
 | SysEx device protocol (E4) | yes, fake transport only | yes | n/a | — | Requests, bank dumps in pieces, stale/late/foreign replies, cancel, port errors, write replies, identity - all against a simulated K5000. No real port adapter |
-| Windows Explorer drag-in | partial | yes | n/a | n/a | Files and folders onto the Library (and onto a bank, which imports to the Library). Tested with synthetic drop events, not with Explorer itself |
+| Windows Explorer drag-in | yes | yes | n/a | n/a | Files and folders onto the Library; onto a bank slot (imported and placed from there, one KAA asks first); onto the Multis and Disk Images pages. Tested with synthetic drop events, not with Explorer itself |
 | Internal drag-and-drop | yes | yes | n/a | n/a | Library → slot, slot → slot, across banks; Ctrl copies. Tested through the drop handler and synthetic drop events, not a real mouse drag |
-| Drag-out to Explorer | — | — | n/a | n/a | SHOULD, not blocking |
-| Keyboard shortcuts | partial | partial | n/a | n/a | Ctrl+N/O/S/Shift+S (project), Ctrl+I/Shift+I (import), Ctrl+E/F/Z/Y/Shift+Z/X/C/V, Delete, Esc. F2 renames as a new KA1 (experimental). Undo/Redo/Delete/Esc tested as key events, the rest through their actions |
+| Drag-out to Explorer | yes | yes | n/a | n/a | Library rows and bank slots carry byte-exact KA1 copies in a temporary folder, up to 128 per drag. The files and the handlers are tested; a drop in Explorer itself is not |
+| Keyboard shortcuts | partial | partial | n/a | n/a | Ctrl+N/O/S/Shift+S (project), Ctrl+I/Shift+I (import), Ctrl+E/F/Z/Y/Shift+Z/X/C/V, Delete, Esc, Alt+Left/Right (back/forward). F2 renames as a new KA1 (behind its switch). Undo/Redo/Delete/Esc tested as key events, the rest through their actions |
 | Mouse-wheel behaviour | yes | yes | n/a | n/a | Ctrl+Wheel changes card density only |
-| Mouse Back/Forward | — | — | n/a | n/a | — |
+| Mouse Back/Forward | yes | yes | n/a | n/a | History over the destinations visited; Mouse 4 / 5 as synthetic button presses, and the two menu actions |
 | Undo/Redo | yes | yes | n/a | n/a | One history for workspace changes and Library removal; same path for menu, keys and drops. Saved point tracked for the unsaved-changes marker |
 | FAT12 reading | yes | yes | yes (2026-12-18) | n/a | 15 corpus images, 1061 files identical to mtools; synthetic images in Linux CI. Reading `GoldenTested` since 2026-12-18 |
 | FAT12 writing | yes | yes | yes (2026-12-18) | — | `Experimental`, off by default. Every built image is re-read by this reader; tests also run `fsck.fat` and read back through mtools (Linux CI). 6 of 15 corpus images are editable; all 6 rebuild without loss and get the same `fsck.fat` verdict as the original. No Gotek test |
@@ -54,9 +54,9 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 229 |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 230 |
 | Golden (Catch2, private corpus) | `tests/golden` | **no - all 33 skip** | 33 (8 parser, 8 library, 5 disk image, 5 KA1 rename, 2 SysEx survey, 5 bank builder / Multi / SysEx) |
-| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 50 cases in one CTest entry |
+| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 56 cases in one CTest entry |
 
 The skipped golden tests are listed by name at the end of every `ctest`
 run. A green public run says nothing about the corpus.

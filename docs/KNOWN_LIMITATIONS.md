@@ -8,7 +8,8 @@ A native desktop application (Qt 6 Widgets) for an **offline patch library**:
 
 - **Import** — KA1 files, KAA banks, `.SYX` files with K5000 Single dumps
   (one-Single and bank dumps) and folders (recursively), from the menu,
-  by dropping them on the Library, or as command-line arguments. Read-only.
+  by dropping them on the Library or on a bank slot, or as command-line
+  arguments. Read-only.
   Every file gets its own line in the Import Report; one bad file never stops
   a batch.
 - **Library** — name, source slot (bank presets only), source file, ADD/PCM
@@ -132,7 +133,8 @@ preset imported from two files appears twice (no deduplication,
 specification §21).
 
 **Shortcuts changed:** `Ctrl+O` now opens a project (specification §13). Import
-moved to `Ctrl+I` (files) and `Ctrl+Shift+I` (folder).
+moved to `Ctrl+I` (files) and `Ctrl+Shift+I` (folder). `Alt+Left` / `Alt+Right`
+and Mouse 4 / Mouse 5 go back and forward between the pages.
 
 **Some presets are listed but cannot be placed or exported.** Anything whose
 exact byte extent is not established - trailing bytes after the patch, an
@@ -202,10 +204,21 @@ files - and saved **as a new file**. Limits, all deliberate:
 **Banks E/F need the user's word.** The application cannot detect an ME-1;
 E and F are shown only when the user marks one as installed (Bank menu).
 
-**GUI gaps against `UI_SPEC.md`:** SysEx (device) and Settings are visible but
-disabled - there is no MIDI port to drive; the Disk Images page has no drag-and-drop yet; there is no navigation history (Mouse 4/5), no drag-out
-to the file manager, and a file dropped on a bank goes to the Library rather
-than straight into a slot.
+**GUI gaps against `UI_SPEC.md`:** SysEx (device) is visible but disabled - there
+is no MIDI port to drive. The Multis, Disk Images and Settings pages have no
+written layout specification yet; what they do is listed in `UI_SPEC.md`.
+
+**Dragging presets out writes temporary copies.** A drag from the Library or a
+bank carries KA1 files for the file manager. They are byte-exact copies, written
+to a temporary folder when the drag starts and removed when the application
+closes; a drag of more than 128 presets carries none. Not tried with Windows
+Explorer itself: the tests check the files and the drop handlers.
+
+**Files dropped on a slot are placed whole or not at all.** They are imported in
+any case. If a destination slot is occupied, or the presets do not fit before
+the end of the bank, nothing is placed and the status bar says why. Undo takes
+back the placement, not the import. *Open as Bank* needs every slot number of
+the bank file to be free in the target bank.
 
 ## Structural limitations of Version 1
 

@@ -7,11 +7,16 @@
 #include "k5000/sysex/K5000.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QRandomGenerator>
+#include <QTemporaryDir>
 #include <QThread>
+#include <QTimer>
 
 #include <algorithm>
+#include <set>
 
 namespace k5000::gui {
 
@@ -77,6 +82,116 @@ ImportOptions AppController::importOptions() const {
     options.recursive = true;
     options.knownSources = library_.knownSources();
     return options;
+}
+
+void AppController::importInto(const QStringList& paths, SlotRef target, bool keepSourceSlots) {
+    if (importRunning()) {
+        Q_EMIT statusMessage(tr("An import is already running."), true);
+        return;
+    }
+    if (!target.valid() || toPaths(paths).empty()) {
+        return;
+    }
+    pendingPlacement_ = PendingPlacement{target, keepSourceSlots};
+    startImport(paths);
+}
+
+void AppController::dropFilesOnSlot(const QStringList& paths, SlotRef target) {
+    const bool oneBank =
+        paths.size() == 1 &&
+        QFileInfo(paths.front()).suffix().compare(QLatin1String("kaa"), Qt::CaseInsensitive) == 0;
+    if (!oneBank) {
+        importInto(paths, target);
+        return;
+    }
+    // Asked after the drop event has returned: a dialog inside it would keep
+    // the file manager waiting for its drag to end.
+    QTimer::singleShot(0, this, [this, paths, target] {
+        const KaaDropChoice choice =
+            kaaDropPrompt ? kaaDropPrompt(paths.front(), target) : KaaDropChoice::LibraryOnly;
+        switch (choice) {
+        case KaaDropChoice::OpenAsBank:
+            importInto(paths, target, true);
+            break;
+        case KaaDropChoice::InsertAtSlot:
+            importInto(paths, target);
+            break;
+        case KaaDropChoice::LibraryOnly:
+            startImport(paths);
+            break;
+        case KaaDropChoice::Cancel:
+            break;
+        }
+    });
+}
+
+void AppController::placeImported(const std::vector<PresetPtr>& added) {
+    const PendingPlacement pending = *pendingPlacement_;
+    // The files this import looked at: those it read, and those it skipped
+    // because the Library already holds them.
+    std::set<std::filesystem::path> files;
+    for (const FileReport& report : lastReport_) {
+        files.insert(normalizedSource(report.path));
+    }
+    std::set<std::uint64_t> fresh;
+    for (const PresetPtr& preset : added) {
+        fresh.insert(preset->id);
+    }
+    std::vector<PresetPtr> presets;
+    for (const PresetPtr& preset : library_.presets()) {
+        if (preset->usable() &&
+            (fresh.count(preset->id) != 0 || files.count(normalizedSource(preset->sourceFile)) != 0)) {
+            presets.push_back(preset);
+        }
+    }
+    if (presets.empty()) {
+        Q_EMIT statusMessage(tr("Nothing was placed: the dropped files hold no preset that can be placed."),
+                             true);
+        return;
+    }
+    if (pending.keepSourceSlots) {
+        placeAtSourceSlots(presets, pending.target.bank);
+    } else {
+        placeAt(presets, pending.target);
+    }
+}
+
+QList<QUrl> AppController::filesForDrag(const std::vector<ExportItem>& items) {
+    if (items.empty() || items.size() > static_cast<std::size_t>(kMaxDragFiles)) {
+        return {};
+    }
+    if (!dragDir_) {
+        dragDir_ = std::make_unique<QTemporaryDir>();
+    }
+    if (!dragDir_->isValid()) {
+        return {};
+    }
+    // One folder per drag, so equal names of two drags never meet. The folder
+    // of the drag before the last one is no longer needed by anybody.
+    ++dragCount_;
+    QDir(dragDir_->filePath(QString::number(dragCount_ - 2))).removeRecursively();
+    const QString folder = dragDir_->filePath(QString::number(dragCount_));
+    if (!QDir().mkpath(folder)) {
+        return {};
+    }
+    // Two presets of the same name both get a file.
+    std::vector<ExportItem> unique = items;
+    std::set<std::string> taken;
+    for (ExportItem& item : unique) {
+        const std::filesystem::path name(item.fileName);
+        std::string candidate = item.fileName;
+        for (int n = 2; !taken.insert(candidate).second; ++n) {
+            candidate = name.stem().string() + " (" + std::to_string(n) + ")" + name.extension().string();
+        }
+        item.fileName = candidate;
+    }
+    QList<QUrl> urls;
+    for (const ExportResult& result : exportBatch(unique, toPath(folder))) {
+        if (result.ok()) {
+            urls.push_back(QUrl::fromLocalFile(toQString(result.target)));
+        }
+    }
+    return urls;
 }
 
 void AppController::startImport(const QStringList& paths) {
@@ -152,9 +267,10 @@ ImportSummary AppController::finishImport(ImportResult result) {
 
     lastReport_ = std::move(result.files);
 
+    std::vector<PresetPtr> added;
     if (!result.presets.empty()) {
         const int first = static_cast<int>(library_.size());
-        const auto added = library_.add(std::move(result.presets));
+        added = library_.add(std::move(result.presets));
         summary.presetsUsable = static_cast<int>(
             std::count_if(added.begin(), added.end(), [](const PresetPtr& p) { return p->usable(); }));
         Q_EMIT presetsAdded(first, first + static_cast<int>(added.size()) - 1);
@@ -168,6 +284,14 @@ ImportSummary AppController::finishImport(ImportResult result) {
         text += tr(", %n file(s) with problems - see Import Report", nullptr, summary.problems);
     }
     Q_EMIT statusMessage(text, summary.problems > 0);
+    if (pendingPlacement_) {
+        // A cancelled import places nothing: only part of what was dropped
+        // would arrive, in slots chosen for all of it.
+        if (!summary.cancelled) {
+            placeImported(added);
+        }
+        pendingPlacement_.reset();
+    }
     Q_EMIT importFinished(summary);
     return summary;
 }
@@ -217,6 +341,24 @@ bool AppController::placeAt(const std::vector<PresetPtr>& presets, SlotRef start
         }
     }
     return applyPlan(workspace_.planPlace(presets, start));
+}
+
+bool AppController::placeAtSourceSlots(const std::vector<PresetPtr>& presets, BankId bank) {
+    std::vector<std::pair<SlotRef, PresetPtr>> placements;
+    for (const PresetPtr& preset : presets) {
+        if (!preset || library_.find(preset->id) != preset) {
+            Q_EMIT statusMessage(tr("Nothing was placed: a preset is no longer in the Library."), true);
+            return false;
+        }
+        if (!preset->sourceSlot) {
+            Q_EMIT statusMessage(tr("Nothing was placed: %1 has no slot number of its own.")
+                                     .arg(toQString(preset->single.trimmedName())),
+                                 true);
+            return false;
+        }
+        placements.emplace_back(SlotRef{bank, *preset->sourceSlot}, preset);
+    }
+    return applyPlan(workspace_.planPlaceEach(placements));
 }
 
 bool AppController::moveSlots(const std::vector<SlotRef>& sources, SlotRef target) {

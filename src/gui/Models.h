@@ -27,6 +27,11 @@ std::vector<library::PresetPtr> decodePresetIds(const QByteArray& data, const li
 QByteArray encodeSlots(const std::vector<library::SlotRef>& slots, quint64 instance);
 std::vector<library::SlotRef> decodeSlots(const QByteArray& data, quint64 instance);
 
+/// True when a drag carries presets or slots of this application. Such a drag
+/// also carries KA1 files for the file manager (AppController::filesForDrag);
+/// inside the application the internal payload always wins over those files.
+[[nodiscard]] bool isInternalDrag(const QMimeData* data);
+
 /// Text and tooltip for a validation state, shared by every view.
 QString statusText(const library::Preset& preset);
 QString sourceText(const library::Preset& preset);
@@ -114,7 +119,8 @@ public:
 
     /// The one entry point for anything dropped on slot `row`: presets dragged
     /// from the Library, slots dragged from either bank, or files dragged from
-    /// the file manager. `copy` asks for a copy of dragged slots, not a move.
+    /// the file manager, which are imported and placed from that slot on (row
+    /// -1: imported only). `copy` asks for a copy of dragged slots, not a move.
     bool handleDrop(const QMimeData* data, int row, bool copy);
 
 private:
