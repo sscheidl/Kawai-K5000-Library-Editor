@@ -658,6 +658,14 @@ reply either. One Single dump and a bank dump sent to it are each answered with
 instrument sends Active Sensing (`FE`) every 270 ms. The bank request was
 answered with and without the trailing `00`.
 
+**Multis over MIDI** (`HardwareObserved`, K5000S, 2026-12-30): the one-Multi
+request `F0 40 cc 00 00 0A 20 00 NN F7` is answered within 41 ms by
+`F0 40 cc 20 00 0A 20 NN <103> F7` (112 bytes); the same request without the
+`00` before the number gets no reply. The bank request
+`F0 40 cc 01 00 0A 20 00 00 F7` is answered after 2.1 s by 6600 bytes; the
+short form `F0 40 cc 01 00 0A 20 F7` gets no reply. After a request the
+instrument does not answer, the next one went unanswered too, twice.
+
 **Slots 127 and 128 in a bank dump** (`HardwareObserved`, K5000S with ME-1,
 2026-12-30, banks A, D, E and F):
 

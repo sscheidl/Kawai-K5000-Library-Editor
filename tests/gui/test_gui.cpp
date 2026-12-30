@@ -146,6 +146,8 @@ public:
     std::uint8_t channel = 0;
     std::map<std::pair<SingleBank, int>, std::vector<std::uint8_t>> singles;
     bool repliesToWrites = false;
+    /// The 64 Multis (a KCA's bytes); empty: no answer to a Multi bank request.
+    std::vector<std::uint8_t> multis;
     /// A real K5000 never marks slots 127 and 128 in the dump it sends.
     bool leavesLastSlotsUnmarked = false;
     std::uint8_t writeReplyCode = 0x40;
@@ -211,6 +213,10 @@ public:
                     dump[8 + 18] = 0;
                 }
                 reply(dump);
+            }
+        } else if (c.type == MessageType::MultiBlockRequest) {
+            if (!multis.empty()) {
+                reply(k5000::sysex::encodeMultiBlock(channel, multis).frame);
             }
         } else if ((c.type == MessageType::OneSingleDump || c.type == MessageType::SingleBlockDump) &&
                    repliesToWrites) {
@@ -333,6 +339,7 @@ private Q_SLOTS:
     void cancellingBeforeTheWorkerStartsSendsNoDump();
     void switchingProjectsDuringReceiveDoesNotPlaceInTheNewProject();
     void closingDuringAnExchangeWaitsWithoutBlocking();
+    void theMultisAreReceivedAndListed();
     void screenshot();
 };
 
@@ -2576,6 +2583,45 @@ void GuiTest::closingDuringAnExchangeWaitsWithoutBlocking() {
     QVERIFY(s.window.isVisible());
     QTRY_VERIFY_WITH_TIMEOUT(!s.window.isVisible(), 5000);
     QVERIFY(!s.window.device().busy());
+}
+
+void GuiTest::theMultisAreReceivedAndListed() {
+    Session s(false);
+    FakeK5000Port* k = plugInFakeK5000(s.window);
+    DevicePanel* panel = s.window.devicePanel();
+    TempDir out;
+    QString target = qpath(out.path() / "multis.syx");
+    QStringList suggestions;
+    s.window.newFilePrompt = [&](const QString&, const QString& suggestion, const QString&, const QString&) {
+        suggestions << suggestion;
+        return target;
+    };
+    QSignalSpy finished(&s.window.device(), &DeviceController::finished);
+
+    // No answer: nothing is asked for and nothing is listed.
+    panel->receiveMultisButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), false);
+    QVERIFY(suggestions.isEmpty());
+    QVERIFY(s.window.controller().multiFiles().empty());
+
+    // The bank is saved as it arrived and listed; the SysEx page stays in front.
+    k->multis = makeKca(256);
+    panel->receiveMultisButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), true);
+    QVERIFY(suggestions.last().startsWith(QStringLiteral("K5000_Multis_")));
+    QVERIFY(k5000::test::readAll(out.path() / "multis.syx") ==
+            k5000::sysex::encodeMultiBlock(0, k->multis).frame);
+    QCOMPARE(s.window.controller().multiFiles().size(), std::size_t{1});
+    QVERIFY(s.window.destination() == MainWindow::Destination::SysEx);
+    QVERIFY(k->received().back() == k5000::sysex::multiBlockRequest(0));
+
+    // An existing file is never replaced.
+    panel->receiveMultisButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), false);
+    QCOMPARE(s.window.controller().multiFiles().size(), std::size_t{1});
 }
 
 void GuiTest::screenshot() {

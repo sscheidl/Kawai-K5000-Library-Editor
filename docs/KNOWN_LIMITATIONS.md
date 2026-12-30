@@ -194,7 +194,9 @@ way the sources say a K5000 does - that is what hardware must confirm first.
   2026-12-30 used `k5000cli` and a script that drives the SysEx page
   (`k5000_gui_hardware_tests`) on a K5000S with ME-1; only Bank A, no K5000W
   or R, no other MIDI interface, and nobody listened to the result.
-- **Multis are not requested or sent**, and the identity reply switches nothing.
+- **Multis are received, not sent.** *Receive Multis* saves the bank of 64 as it
+  arrived and lists it on the Multis page; one Multi alone is not requested
+  from the page, and no Multi is sent. The identity reply switches nothing.
 - The ports are chosen anew in every session; the choice is not saved.
 
 **In rare banks the wave kits of a preset lie away from its header.** This is the

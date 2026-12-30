@@ -33,6 +33,7 @@ public:
     [[nodiscard]] QPushButton* receiveSingleButton() const noexcept { return receiveSingle_; }
     [[nodiscard]] QPushButton* receiveBankButton() const noexcept { return receiveBank_; }
     [[nodiscard]] QPushButton* receiveManualButton() const noexcept { return receiveManual_; }
+    [[nodiscard]] QPushButton* receiveMultisButton() const noexcept { return receiveMultis_; }
     [[nodiscard]] QPushButton* sendSlotButton() const noexcept { return sendSlot_; }
     [[nodiscard]] QPushButton* sendBankButton() const noexcept { return sendBank_; }
     [[nodiscard]] QPushButton* cancelButton() const noexcept { return cancel_; }
@@ -63,6 +64,7 @@ private:
     QPushButton* receiveSingle_;
     QPushButton* receiveBank_;
     QPushButton* receiveManual_;
+    QPushButton* receiveMultis_;
     QCheckBox* waitReply_;
     QPushButton* sendSlot_;
     QPushButton* sendBank_;
