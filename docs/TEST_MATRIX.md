@@ -54,7 +54,7 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 228 |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 229 |
 | Golden (Catch2, private corpus) | `tests/golden` | **no - all 33 skip** | 33 (8 parser, 8 library, 5 disk image, 5 KA1 rename, 2 SysEx survey, 5 bank builder / Multi / SysEx) |
 | GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 50 cases in one CTest entry |
 

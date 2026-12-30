@@ -140,9 +140,9 @@ std::string_view toString(DiagnosticCode code) noexcept {
     case DiagnosticCode::SysexPatchAmbiguous:
         return "leftover bytes allow more than one reading of a patch in the dump; it was left out";
     case DiagnosticCode::SysexUnannouncedPatch:
-        return "the dump holds one patch more than it announces; the last one was left out, and if another "
-               "is "
-               "the extra one, the patches behind that are one slot off";
+        // message() puts the offset and the name of that last patch behind this.
+        return "the dump holds one patch more than it announces, so slots may be one off; left out the last "
+               "patch";
     }
     return "unknown diagnostic";
 }

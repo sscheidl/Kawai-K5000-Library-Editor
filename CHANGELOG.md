@@ -13,6 +13,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   128. The 84 announced patches were and are read right. The last one is now
   reported by name (`SysexUnannouncedPatch`) and left out, because the dump does not
   say which slot it has. Such a dump reads as `StructurallyAmbiguous`.
+- The import message says which bank dump of a file holds more than it announces,
+  also where the dump stays `Malformed`.
 - `docs/FORMAT_NOTES.md` said that slot 84 of this dump might hold the wrong patch.
   It does not.
 

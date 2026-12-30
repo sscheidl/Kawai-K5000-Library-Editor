@@ -207,7 +207,7 @@ void importSyx(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
     std::size_t singleDumps = 0;
     std::size_t multiDumps = 0;
     std::size_t other = 0;
-    std::string extraPatches;
+    std::string leftovers;
     bool allValid = split.reports.empty() && !split.endsInsideFrame;
     for (const sysex::Frame& frame : split.frames) {
         const sysex::MessageType type = sysex::classify(frame).type;
@@ -225,9 +225,16 @@ void importSyx(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
                                   decoded.diagnostics.end());
         report.occupiedSlotsFailed += static_cast<int>(decoded.unreadableSlots.size());
         for (const Diagnostic& d : decoded.diagnostics) {
+            // Named by its number among the Single dumps: a file may hold several.
+            const std::string dump = "; Single dump " + std::to_string(singleDumps) + " (bank " +
+                                     sysex::bankLetter(decoded.bank) + ")";
             if (d.code == DiagnosticCode::SysexUnannouncedPatch) {
-                extraPatches += "; one patch more than the dump announces: the last one (" + d.detail +
-                                ") was left out, and slots may be one off";
+                leftovers += dump + " holds one patch more than it announces: the last one (" + d.detail +
+                             ") was left out, and slots may be one off";
+            } else if (d.code == DiagnosticCode::SysexTrailingBytes) {
+                leftovers += dump + " holds more than it announces" +
+                             (d.detail.empty() ? std::string() : " (" + d.detail + ")") +
+                             ": that was left out, and slots may be wrong";
             }
         }
         allValid = allValid && decoded.validationState == ValidationState::Valid;
@@ -261,7 +268,7 @@ void importSyx(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
     if (!split.reports.empty() || split.endsInsideFrame) {
         report.message += "; the file holds incomplete or interrupted messages";
     }
-    report.message += extraPatches;
+    report.message += leftovers;
     if (singleDumps == 0) {
         report.outcome = multiDumps != 0 ? FileOutcome::UnsupportedFormat : FileOutcome::Rejected;
         if (multiDumps == 0) {

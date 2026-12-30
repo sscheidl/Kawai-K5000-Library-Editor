@@ -376,6 +376,7 @@ TEST_CASE("one patch more than the tone map marks is reported, not placed", "[sy
             CHECK(x.expected == 3);
             CHECK(x.actual == 4);
             CHECK(x.detail == "\"Extra\"");
+            CHECK(x.message().find("left out the last patch at offset 0x") != std::string::npos);
             REQUIRE(x.offset);
             CHECK(std::equal(extra.begin(), extra.end(), f.begin() + static_cast<std::ptrdiff_t>(*x.offset)));
             CHECK(*x.offset + extra.size() + 1 == f.size());
@@ -391,12 +392,20 @@ TEST_CASE("one patch more than the tone map marks is reported, not placed", "[sy
         REQUIRE(d.singles.size() == 3);
         CHECK(d.singles[1].single.validationState == ValidationState::ChecksumMismatch);
     }
-    SECTION("an extra patch in between looks the same, so the dump stays ambiguous") {
+    SECTION("an extra patch in between shifts those behind it, which is why the dump is ambiguous") {
         Frame f = encodeSingleBlock(0, SingleBank::A, entries).frame;
-        f.insert(f.begin() + 27, extra.begin(), extra.end());
+        f.insert(f.begin() + 27 + static_cast<std::ptrdiff_t>(entries[0].patch.size()), extra.begin(),
+                 extra.end());
         const DecodedSingles d = decodeSingles(f);
         CHECK(d.validationState == ValidationState::StructurallyAmbiguous);
-        CHECK(codes(d, DiagnosticCode::SysexUnannouncedPatch) == 1);
+        REQUIRE(d.singles.size() == 3);
+        CHECK(d.singles[0].single.rawPayload == entries[0].patch);
+        CHECK(d.singles[1].single.rawPayload == extra);
+        CHECK(d.singles[2].slot == 2);
+        CHECK(d.singles[2].single.rawPayload == entries[1].patch); // belongs in slot 1
+        REQUIRE(d.diagnostics.size() == 1);
+        CHECK(d.diagnostics[0].code == DiagnosticCode::SysexUnannouncedPatch);
+        CHECK(d.diagnostics[0].detail == "\"Three\"");
     }
     SECTION("not when the missing slot could lie between the marked ones") {
         checkMalformed(withoutBit(3, 1)); // slots 1, 3 and 4 are marked
