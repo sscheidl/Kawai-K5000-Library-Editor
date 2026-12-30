@@ -59,6 +59,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     cancels what can be cancelled and closes when the exchange has ended.
   - A MIDI output that went away is reported as that and ends sending only; a
     receive on an input that is still there goes on.
+  - A received dump is no longer lost over an unusable file name: the
+    question comes again for the same bytes, and a name with another ending
+    gets `.syx` so the file can be imported.
+  - Files dragged out of the application stay until it ends, and two presets
+    whose names differ in case only both get a file.
 ### Added — the K5000 on a real MIDI port (decision Q9)
 
 - **SysEx page (Windows):** choose the MIDI input and output, connect, and
