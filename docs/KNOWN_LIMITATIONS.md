@@ -171,6 +171,9 @@ way the sources say a K5000 does - that is what hardware must confirm first.
   backup and no write to flash from here. "Sent" means the port took the data:
   the K5000 confirms nothing unless *Wait for the write reply* is on. A K5000S
   answered one Single and one bank dump with write complete (2026-12-30).
+  With the wait on, a reply that does not come (in time, or because the wait
+  was cancelled) is a warning, not a success: the data went out, and only
+  reading it back tells whether the instrument took it.
 - **A running send cannot be cancelled.** Cancel stops waiting for replies; a
   bank dump the port has taken (up to about a minute at MIDI speed) goes out.
   Closing the window meanwhile waits for it: the window stays usable and

@@ -89,7 +89,7 @@ enum class SendOutcome {
     Sent,          ///< the port took it; nothing is known about the instrument
     WriteComplete, ///< the instrument replied 0x40
     WriteFailed,   ///< the instrument replied with an error code (see `reply`)
-    NoWriteReply,  ///< a reply was waited for and none came
+    NoWriteReply,  ///< a reply was waited for and none came: whether the instrument took the data is unknown
     PortError,
     Refused ///< nothing was sent: the data or the address is not valid
 };

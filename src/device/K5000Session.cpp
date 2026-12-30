@@ -269,9 +269,13 @@ SendResult K5000Session::sendFrame(const Frame& frame, bool waitForReply, const 
         result.port = wait.port;
         break;
     case WaitOutcome::Cancelled:
+        result.outcome = SendOutcome::NoWriteReply;
+        result.message = "the wait was cancelled";
+        break;
     case WaitOutcome::Timeout:
     case WaitOutcome::TooManyFrames:
         result.outcome = SendOutcome::NoWriteReply;
+        result.message = "the instrument did not answer in time";
         break;
     }
     return result;
