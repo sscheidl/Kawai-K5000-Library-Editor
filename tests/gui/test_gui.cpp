@@ -153,6 +153,8 @@ public:
     bool leavesLastSlotsUnmarked = false;
     std::uint8_t writeReplyCode = 0x40;
     bool openFails = false;
+    /// Answers a one-Single request with a dump cut off inside its patch.
+    bool cutsSinglesShort = false;
     /// What send() answers; anything but Ok takes nothing.
     std::atomic<k5000::device::PortStatus> sendStatus{k5000::device::PortStatus::Ok};
     /// How often the port was asked for bytes.
@@ -208,7 +210,12 @@ public:
         if (c.type == MessageType::OneSingleRequest) {
             const auto bank = *k5000::sysex::singleBankFromByte(f[7]);
             if (const auto it = singles.find({bank, f[8]}); it != singles.end()) {
-                reply(k5000::sysex::encodeOneSingle(channel, bank, f[8], it->second).frame);
+                Frame dump = k5000::sysex::encodeOneSingle(channel, bank, f[8], it->second).frame;
+                if (cutsSinglesShort) {
+                    dump.resize(40);
+                    dump.push_back(0xF7);
+                }
+                reply(dump);
             }
         } else if (c.type == MessageType::SingleBlockRequest) {
             const auto bank = *k5000::sysex::singleBankFromByte(f[7]);
@@ -353,6 +360,7 @@ private Q_SLOTS:
     void closingDuringAnExchangeWaitsWithoutBlocking();
     void theMultisAreReceivedAndListed();
     void identifyTellsWhyNobodyAnswered();
+    void anUnreadableDumpIsKeptForDiagnosisOnly();
     void screenshot();
 };
 
@@ -2694,6 +2702,36 @@ void GuiTest::identifyTellsWhyNobodyAnswered() {
     QVERIFY(finished.wait(5000));
     QCOMPARE(finished.last().first().toBool(), false);
     QVERIFY(panel->log()->toPlainText().contains(QStringLiteral("No identity reply")));
+}
+
+void GuiTest::anUnreadableDumpIsKeptForDiagnosisOnly() {
+    Session s(false);
+    FakeK5000Port* k = plugInFakeK5000(s.window);
+    k->singles[{k5000::sysex::SingleBank::A, 0}] = makeSingle("Lead", {{false}});
+    k->cutsSinglesShort = true;
+    DevicePanel* panel = s.window.devicePanel();
+    panel->setAddress({BankId::A, 0});
+    TempDir out;
+    QStringList suggestions;
+    s.window.newFilePrompt = [&](const QString&, const QString& suggestion, const QString&, const QString&) {
+        suggestions << suggestion;
+        return qpath(out.path() / "capture.syx");
+    };
+    QSignalSpy finished(&s.window.device(), &DeviceController::finished);
+    QSignalSpy started(&s.window.controller(), &AppController::importStarted);
+
+    panel->receiveSingleButton()->click();
+    QVERIFY(finished.wait(5000));
+    // Saved as it arrived under a marked name, reported as a warning, not imported.
+    QCOMPARE(finished.last().first().toBool(), false);
+    QCOMPARE(suggestions.size(), 1);
+    QVERIFY(suggestions.first().endsWith(QStringLiteral("_unreadable.syx")));
+    const auto saved = k5000::test::readAll(out.path() / "capture.syx");
+    QCOMPARE(saved.size(), std::size_t{41});
+    QVERIFY(panel->log()->toPlainText().contains(QStringLiteral("It was not imported")));
+    QTest::qWait(100);
+    QCOMPARE(started.count(), 0);
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 0);
 }
 
 void GuiTest::screenshot() {
