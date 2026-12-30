@@ -2078,6 +2078,13 @@ void GuiTest::draggedPresetsCarryKa1FilesForTheFileManager() {
     QVERIFY(bankA->handleDrop(pad.get(), 10, false));
     const std::unique_ptr<QMimeData> twins(bankA->mimeData({bankA->index(9), bankA->index(10)}));
     QCOMPARE(twins->urls().size(), 2);
+    // Names that differ in case only are one file on Windows: both still get one.
+    const auto& warmPad = s.window.controller().workspace().at({BankId::A, 9});
+    const QList<QUrl> cased = s.window.controller().filesForDrag(
+        {k5000::library::ExportItem{warmPad, "Pad.KA1"}, k5000::library::ExportItem{warmPad, "PAD.KA1"}});
+    QCOMPARE(cased.size(), 2);
+    // The files of the first drag are still there after several later ones.
+    QVERIFY(QFileInfo::exists(padFile));
 
     // On the Disk Images page the dragged preset arrives as a file. (A fresh
     // drag: the files of an earlier one are only kept until the next but one.)
@@ -2345,6 +2352,23 @@ void GuiTest::presetsAreReceivedFromTheInstrument() {
     QVERIFY(finished.wait(5000));
     QCOMPARE(finished.last().first().toBool(), false);
 
+    // A name that cannot be used is asked for again, for the same bytes: the
+    // instrument is not asked twice. Another ending becomes .syx.
+    const int rowsBefore = s.window.libraryPanel()->model()->rowCount();
+    const std::size_t requestsBefore = k->received().size();
+    QStringList answers{qpath(out.path() / "lead.syx"), qpath(out.path() / "again.txt")};
+    const auto promptBefore = s.window.newFilePrompt;
+    s.window.newFilePrompt = [&](const QString&, const QString&, const QString&, const QString&) {
+        return answers.isEmpty() ? QString() : answers.takeFirst();
+    };
+    panel->receiveSingleButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), true);
+    QVERIFY(answers.isEmpty());
+    QCOMPARE(k->received().size(), requestsBefore + 1);
+    QVERIFY(QFileInfo::exists(qpath(out.path() / "again.txt.syx")));
+    QTRY_COMPARE(s.window.libraryPanel()->model()->rowCount(), rowsBefore + 1);
+    s.window.newFilePrompt = promptBefore;
     // The wrong unit channel reads as no reply.
     s.window.controller().setSysexChannel(4);
     panel->receiveSingleButton()->click();

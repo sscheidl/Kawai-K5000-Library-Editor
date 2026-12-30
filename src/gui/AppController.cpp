@@ -166,10 +166,10 @@ QList<QUrl> AppController::filesForDrag(const std::vector<ExportItem>& items) {
     if (!dragDir_->isValid()) {
         return {};
     }
-    // One folder per drag, so equal names of two drags never meet. The folder
-    // of the drag before the last one is no longer needed by anybody.
+    // One folder per drag, so equal names of two drags never meet. The folders
+    // stay until the application ends: the target of a drag may open its files
+    // long after later drags have started. They hold a few kilobytes each.
     ++dragCount_;
-    QDir(dragDir_->filePath(QString::number(dragCount_ - 2))).removeRecursively();
     const QString folder = dragDir_->filePath(QString::number(dragCount_));
     if (!QDir().mkpath(folder)) {
         return {};
@@ -180,7 +180,9 @@ QList<QUrl> AppController::filesForDrag(const std::vector<ExportItem>& items) {
     for (ExportItem& item : unique) {
         const std::filesystem::path name(item.fileName);
         std::string candidate = item.fileName;
-        for (int n = 2; !taken.insert(candidate).second; ++n) {
+        // Names that differ in case only are one file on Windows.
+        const auto key = [](const std::string& s) { return toQString(s).toLower().toStdString(); };
+        for (int n = 2; !taken.insert(key(candidate)).second; ++n) {
             candidate = name.stem().string() + " (" + std::to_string(n) + ")" + name.extension().string();
         }
         item.fileName = candidate;

@@ -250,23 +250,47 @@ bool DeviceController::reportRequest(const device::SinglesReply& reply, const QS
     return false;
 }
 
+QString DeviceController::saveCapture(const std::vector<std::uint8_t>& bytes, const QString& suggestion) {
+    // The instrument is not asked twice for what it already sent: a name that
+    // cannot be used gets another question for the same bytes. Naming the same
+    // file again, or cancelling, ends it.
+    QString refused;
+    for (;;) {
+        QString file = captureFilePrompt ? captureFilePrompt(suggestion) : QString();
+        if (file.isEmpty()) {
+            return {};
+        }
+        if (QFileInfo(file).suffix().compare(QLatin1String("syx"), Qt::CaseInsensitive) != 0) {
+            // Under another ending the file would not be read as SysEx again.
+            file += QStringLiteral(".syx");
+            say(tr("The name was given the ending .syx, so the file can be imported."));
+        }
+        if (file == refused) {
+            return {};
+        }
+        const ExportResult written = writeNewFileExactly(bytes, toPath(file));
+        if (written.ok()) {
+            return file;
+        }
+        say(tr("The dump was not saved as %1: %2. Choose another name.")
+                .arg(QFileInfo(file).fileName(), toQString(written.message)),
+            true);
+        refused = file;
+    }
+}
+
 bool DeviceController::keepDump(const device::SinglesReply& reply, const QString& suggestion,
                                 std::optional<SlotRef> placeAt, bool keepSourceSlots,
                                 const sysex::Frame& also) {
     const std::size_t count = reply.decoded.singles.size() + (also.empty() ? 0 : 1);
     say(tr("Received %1 bytes with %n preset(s).", nullptr, static_cast<int>(count)).arg(reply.frame.size()),
         count == 0);
-    const QString file = captureFilePrompt ? captureFilePrompt(suggestion) : QString();
-    if (file.isEmpty()) {
-        say(tr("The dump was not saved and is gone; nothing was imported."), true);
-        return false;
-    }
     // The bytes as they arrived - not decoded and encoded again.
     std::vector<std::uint8_t> bytes = reply.frame;
     bytes.insert(bytes.end(), also.begin(), also.end());
-    const ExportResult written = writeNewFileExactly(bytes, toPath(file));
-    if (!written.ok()) {
-        say(tr("The dump was not saved: %1.").arg(toQString(written.message)), true);
+    const QString file = saveCapture(bytes, suggestion);
+    if (file.isEmpty()) {
+        say(tr("The dump was not saved and is gone; nothing was imported."), true);
         return false;
     }
     say(tr("Saved the dump as %1.").arg(QFileInfo(file).fileName()));
@@ -331,15 +355,10 @@ bool DeviceController::receiveMultis() {
                 count == 0);
             const QString suggestion =
                 QStringLiteral("K5000_Multis_%1.syx").arg(QDate::currentDate().toString(Qt::ISODate));
-            const QString file = captureFilePrompt ? captureFilePrompt(suggestion) : QString();
+            // The bytes as they arrived - not decoded and encoded again.
+            const QString file = saveCapture(reply.frame, suggestion);
             if (file.isEmpty()) {
                 say(tr("The dump was not saved and is gone."), true);
-                return false;
-            }
-            // The bytes as they arrived - not decoded and encoded again.
-            const ExportResult written = writeNewFileExactly(reply.frame, toPath(file));
-            if (!written.ok()) {
-                say(tr("The dump was not saved: %1.").arg(toQString(written.message)), true);
                 return false;
             }
             say(tr("Saved the dump as %1; it is listed on the Multis page.").arg(QFileInfo(file).fileName()));
