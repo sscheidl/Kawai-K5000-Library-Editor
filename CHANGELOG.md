@@ -22,6 +22,18 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   limit was 3 s. It is now 15 s (overall 150 s).
 - Active Sensing from the instrument no longer counts as activity, so the idle
   limit works while a K5000 is connected.
+- From the independent review of 2026-12-30 (`docs/REVIEW_2026-12-30_MIDI.md`):
+  - **Cancel before the first byte now prevents the send** (and the request);
+    before, a cancelled bank dump could still go out.
+  - **A send is refused if SysEx writing was switched off or the unit channel
+    changed while the confirmation was open.**
+  - The MIDI ports connect again after a failed open or close, without
+    restarting the application.
+  - A late callback of an earlier connection no longer reaches the new one.
+  - The MIDI input keeps at most 1 MiB unread; more is dropped and reported as
+    data loss instead of growing while the application idles.
+  - A dump requested for one project is saved but not placed when another
+    project was created or opened in the meantime.
 ### Added — the K5000 on a real MIDI port (decision Q9)
 
 - **SysEx page (Windows):** choose the MIDI input and output, connect, and

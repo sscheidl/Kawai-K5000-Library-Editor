@@ -33,7 +33,9 @@ QString modelName(sysex::Model model) {
 } // namespace
 
 DeviceController::DeviceController(AppController& app, QObject* parent)
-    : QObject(parent), app_(app), port_(device::makeSystemMidiPort()) {}
+    : QObject(parent), app_(app), port_(device::makeSystemMidiPort()) {
+    connect(&app_, &AppController::libraryReset, this, [this] { ++projectEpoch_; });
+}
 
 DeviceController::~DeviceController() {
     cancel_.cancelled.store(true);
@@ -177,6 +179,7 @@ bool DeviceController::start(const QString& what, bool needsOutput, bool needsIn
         return refuse(tr("%1 needs a MIDI input.").arg(what));
     }
     cancel_.cancelled.store(false);
+    startedInEpoch_ = projectEpoch_;
     device::SessionOptions sessionOptions = options;
     sessionOptions.channel = app_.sysexChannel();
     say(tr("%1 (unit channel %2)...").arg(what).arg(sessionOptions.channel + 1));
@@ -261,6 +264,12 @@ bool DeviceController::keepDump(const device::SinglesReply& reply, const QString
         return false;
     }
     say(tr("Saved the dump as %1.").arg(QFileInfo(file).fileName()));
+    if (startedInEpoch_ != projectEpoch_) {
+        say(tr("The project changed while the dump was on its way; %1 was saved but not imported.")
+                .arg(QFileInfo(file).fileName()),
+            true);
+        return true;
+    }
     if (app_.importRunning()) {
         say(tr("An import is running; import %1 yourself when it has finished.")
                 .arg(QFileInfo(file).fileName()),
@@ -402,6 +411,18 @@ bool DeviceController::reportSend(const device::SendResult& result, const QStrin
     return ok;
 }
 
+bool DeviceController::confirmed(const QString& question) {
+    const int channel = app_.sysexChannel();
+    if (!confirmSend || !confirmSend(question)) {
+        return refuse(tr("Nothing sent."));
+    }
+    if (!app_.bankWritingEnabled() || app_.sysexChannel() != channel) {
+        return refuse(
+            tr("Nothing sent: SysEx writing or the unit channel changed while the question was open."));
+    }
+    return true;
+}
+
 bool DeviceController::sendSlot(SlotRef slot, bool waitForReply) {
     if (!app_.bankWritingEnabled()) {
         return refuse(tr("Nothing sent: SysEx writing is off. Turn on \"Enable Bank and SysEx Writing\" for "
@@ -416,11 +437,10 @@ bool DeviceController::sendSlot(SlotRef slot, bool waitForReply) {
     }
     const QString label = toQString(slot.label());
     const QString name = toQString(preset->single.name).trimmed();
-    if (!confirmSend ||
-        !confirmSend(tr("\"%1\" will be sent to %2 of the instrument and replaces what is there in its "
-                        "working memory.")
-                         .arg(name, label))) {
-        return refuse(tr("Nothing sent."));
+    if (!confirmed(tr("\"%1\" will be sent to %2 of the instrument and replaces what is there in its "
+                      "working memory.")
+                       .arg(name, label))) {
+        return false;
     }
     const std::vector<std::uint8_t> patch = preset->single.rawPayload;
     return start(tr("Sending \"%1\" to %2").arg(name, label), true, waitForReply,
@@ -441,12 +461,11 @@ bool DeviceController::sendBank(BankId bank, bool waitForReply) {
         return refuse(tr("Nothing sent: %1.").arg(toQString(content.message)));
     }
     const QChar letter = QLatin1Char(bankLetter(bank));
-    if (!confirmSend ||
-        !confirmSend(tr("Bank %1 with %n preset(s) will be sent to the instrument. A bank dump replaces the "
-                        "whole Bank %1 in its working memory, including slots that are empty here.",
-                        nullptr, static_cast<int>(content.slots.size()))
-                         .arg(letter))) {
-        return refuse(tr("Nothing sent."));
+    if (!confirmed(tr("Bank %1 with %n preset(s) will be sent to the instrument. A bank dump replaces the "
+                      "whole Bank %1 in its working memory, including slots that are empty here.",
+                      nullptr, static_cast<int>(content.slots.size()))
+                       .arg(letter))) {
+        return false;
     }
     std::vector<sysex::BlockEntry> entries;
     for (const auto& [slot, patch] : content.slots) {

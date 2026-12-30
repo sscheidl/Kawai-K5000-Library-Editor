@@ -36,6 +36,7 @@ struct Script {
     };
     bool enumerateFails = false;
     bool openFails = false;
+    bool keepFailedState = false;
     bool sendFails = false;
     eng::MidiErrorCode sendError = eng::MidiErrorCode::native_api_error;
     eng::MidiConnectionRequest opened;
@@ -69,6 +70,9 @@ public:
     eng::MidiTransportCapabilities capabilities() const noexcept override { return {true, true}; }
     eng::MidiTransportDiagnostics diagnostics() const noexcept override { return {}; }
     eng::TransportState state() const noexcept override {
+        if (failed_) {
+            return eng::TransportState::failed;
+        }
         return open_ ? eng::TransportState::open : eng::TransportState::closed;
     }
     eng::Result<std::vector<eng::MidiEndpointDescriptor>> enumerate() override {
@@ -77,7 +81,11 @@ public:
                                  : R::success(s_.endpoints);
     }
     eng::Result<void> open(const eng::MidiConnectionRequest& request) override {
+        if (failed_) {
+            return eng::Result<void>::failure({eng::MidiErrorCode::invalid_state, "close before retry"});
+        }
         if (s_.openFails) {
+            failed_ = s_.keepFailedState;
             return eng::Result<void>::failure(
                 {eng::MidiErrorCode::open_failure, "port in use", "midiInOpen", 4});
         }
@@ -87,6 +95,7 @@ public:
     }
     eng::Result<void> close() override {
         ++s_.closes;
+        failed_ = false;
         open_ = false;
         return eng::Result<void>::success();
     }
@@ -116,6 +125,7 @@ public:
 private:
     Script& s_;
     bool open_ = false;
+    bool failed_ = false;
 };
 
 struct Rig {
@@ -162,14 +172,16 @@ TEST_CASE("opening names exactly the chosen ports and a refusal leaves nothing o
 
     // Input only: receiving works, sending is refused before the engine sees it.
     REQUIRE(r.port.open(0, std::nullopt));
-    CHECK(r.script.closes == 1);
+    // One close for the refused open above (the engine needs it to recover),
+    // one for the connection this open replaced.
+    CHECK(r.script.closes == 2);
     CHECK_FALSE(r.script.opened.transmit_route.has_value());
     CHECK_FALSE(r.port.canSend());
     CHECK(r.port.send(std::vector<std::uint8_t>{0xF0, 0xF7}) == PortStatus::NotOpen);
     CHECK(r.script.sent.empty());
     r.port.close();
     CHECK_FALSE(r.port.isOpen());
-    CHECK(r.script.closes == 2);
+    CHECK(r.script.closes == 3);
 }
 
 TEST_CASE("bytes arrive in order across engine messages and are handed over once", "[device][midi]") {
@@ -228,6 +240,38 @@ TEST_CASE("send failures keep their meaning", "[device][midi]") {
     CHECK(r.port.lastError() == "send refused");
     r.script.sendError = eng::MidiErrorCode::transport_disconnected;
     CHECK(r.port.send(frame) == PortStatus::Disconnected);
+}
+
+TEST_CASE("the MIDI port can reopen after an engine failure that requires close", "[device][midi]") {
+    Rig r;
+    REQUIRE(r.port.refresh());
+    r.script.keepFailedState = true; // WinMM requires close() to leave failed.
+    r.script.openFails = true;
+    REQUIRE_FALSE(r.port.open(0, 0));
+
+    r.script.openFails = false;
+    CHECK(r.port.open(1, 0));
+}
+
+TEST_CASE("a late loss callback belongs to the old MIDI connection", "[device][midi]") {
+    Rig r;
+    REQUIRE(r.port.refresh());
+    REQUIRE(r.port.open(0, 0));
+    const auto oldHandler = r.script.stream;
+    r.port.close();
+    REQUIRE(r.port.open(1, 0));
+
+    eng::MidiStreamEvent late;
+    eng::MidiDataLossEvent loss;
+    loss.detail = "old input failed";
+    late.payload = loss;
+    oldHandler(late);
+    const std::vector<std::uint8_t> frame{0xF0, 0x40, 0xF7};
+    r.script.deliver(frame);
+
+    std::vector<std::uint8_t> in;
+    REQUIRE(r.port.poll(in) == PortStatus::Ok);
+    CHECK(in == frame);
 }
 
 TEST_CASE("the K5000 protocol runs over the engine port in real time", "[device][midi]") {

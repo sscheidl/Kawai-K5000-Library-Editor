@@ -72,10 +72,8 @@ presets as SysEx (stages E2c, E4).
   checksum can still be exported byte for byte as a KA1, but never written
   into a bank or sent. An empty bank is refused (reported to corrupt the
   instrument's memory).
-- **No real MIDI.** No port is enumerated, opened or written. The protocol code
-  is ready for a transport; which MIDI backend provides it is a separate
-  decision (issue 3, E4). There is no flash write, backup, reset or retry: a
-  dump sent to a K5000 would go to its working memory only.
+- **Real MIDI on Windows only** (see "MIDI" below). There is no flash write,
+  backup, reset or retry: a dump sent to a K5000 goes to its working memory only.
 - **SysEx facts are partly unconfirmed.** The Single dump layouts match three
   third-party captures and 20 of 34 corpus bank dumps; 13 more hold leftover blocks, which are skipped, and one lacks a tone-map bit; the Multi bank dump
   is confirmed by 8 corpus files. The identity reply and the write-complete reply were seen on a
