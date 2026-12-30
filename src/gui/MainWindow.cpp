@@ -1655,14 +1655,26 @@ void MainWindow::rebuildRecentMenu() {
 
 void MainWindow::closeEvent(QCloseEvent* event) {
     // Ask first: if the user cancels, the running import must go on.
-    if (!maybeSave() || !maybeSaveImage()) {
+    if (!closingWhenIdle_ && (!maybeSave() || !maybeSaveImage())) {
         event->ignore();
         return;
     }
     if (controller_.importRunning()) {
         controller_.cancelImport();
     }
-    device_.cancel();
+    if (device_.busy()) {
+        // A dump the port has taken cannot be stopped and may run for a minute.
+        // The window stays usable and closes when the exchange has ended,
+        // instead of freezing until then.
+        device_.cancel();
+        if (!closingWhenIdle_) {
+            closingWhenIdle_ = true;
+            connect(&device_, &DeviceController::finished, this, [this] { close(); }, Qt::QueuedConnection);
+        }
+        statusBar()->showMessage(tr("Closing when the exchange with the instrument has ended..."));
+        event->ignore();
+        return;
+    }
     event->accept();
 }
 
