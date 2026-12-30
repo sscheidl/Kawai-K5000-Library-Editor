@@ -10,7 +10,7 @@ recorded here with its purpose and license.
 | Qt 6 (Core, Gui, Widgets) | >= 6.5 | LGPLv3 / commercial | Desktop GUI |
 | [nlohmann/json](https://github.com/nlohmann/json) | 3.11.3 (pinned, SHA-256 checked) | MIT, Copyright (c) 2013-2022 Niels Lohmann | Reading and writing project files. Header-only, compiled into the library; its MIT notice must travel with binaries, which this file does. |
 
-| [TAUREON MIDI Engine](https://github.com/sscheidl/TAUREON-Synth-Tool-V4) | commit `d96d252` (pinned) | MIT, Copyright (c) 2026 TAUREON | The MIDI port on Windows: the engine core and its WinMM transport, built from the TAUREON Synth Tool V4 sources and linked statically. Nothing else of that project is built or shipped. By the same owner as this project. |
+| [TAUREON MIDI Engine](https://github.com/sscheidl/TAUREON-Synth-Tool-V4) | commit `d96d252` (pinned) | MIT, Copyright (c) 2026 TAUREON | The MIDI port on Windows: the engine core and its WinMM transport, built from the TAUREON Synth Tool V4 sources and linked statically. Nothing else of that project is built or shipped. By the same owner as this project. Its licence text is in the Windows package as `LICENSE-TAUREON-MIDI-ENGINE.txt`. |
 
 Qt is used under the LGPL. The application links Qt dynamically and ships the Qt
 DLLs produced by `windeployqt`; Qt sources are not modified.
