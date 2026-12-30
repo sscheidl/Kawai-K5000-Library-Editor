@@ -22,6 +22,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Bank dumps from the instrument lost slots 127 and 128.** A K5000 does not
+  mark them in the dumps it sends but appends their patches; the decoder called
+  that "bytes left over" and the dump malformed. Two such patches are now read
+  as slots 127 and 128. Found and confirmed on a K5000S; see
+  `docs/FORMAT_NOTES.md`.
 - **Receiving a bank ended with "no reply" on the real instrument.** The dump
   starts 5-8 s after the request and arrives in pieces 5 s apart; the idle
   limit was 3 s. It is now 15 s (overall 150 s).

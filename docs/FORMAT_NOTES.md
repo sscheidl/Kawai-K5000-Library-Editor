@@ -658,14 +658,37 @@ reply either. One Single dump and a bank dump sent to it are each answered with
 instrument sends Active Sensing (`FE`) every 270 ms. The bank request was
 answered with and without the trailing `00`.
 
-Bank D of the same instrument (2026-12-30): the dump announces 126 patches in
-its tone map and carries 508 more bytes after the last of them. Slots 127 and
-128, which the map leaves out, each answer a one-Single request with 254 bytes
-of patch data named `--------`; two of those are the 508 bytes. So the bytes
-the decoder reports as left over are, in this dump, two patches the map does
-not announce (`HardwareObserved` for this one bank; why the map leaves them
-out is not known). One patch of that bank has a wrong ADD wave kit checksum in
-the instrument itself.
+**Slots 127 and 128 in a bank dump** (`HardwareObserved`, K5000S with ME-1,
+2026-12-30, banks A, D, E and F):
+
+- A dump the instrument **sends** never marks slots 127 and 128 in its tone map
+  (the 19th byte is always `00`). If they hold patches, these follow the marked
+  ones, 127 before 128. Bank D (126 marked, both last slots occupied) carries
+  two patches more; Bank F holding only F128 marks nothing and carries one
+  patch; after a patch was written to F127 it carried two, in that order.
+- With **one** such patch the dump is the same whether it sits in 127 or 128:
+  the instrument's own dump does not say which. A one-Single request does.
+- A dump the instrument **receives** is read by the tone map, including the
+  bits of slots 127 and 128: a dump marking only slot 127 put its patch there
+  and emptied 128, and the other way round. A dump with an empty tone map and
+  one patch is answered with "write complete" and changes nothing. So a dump of
+  such a bank, sent back as it was received, loses the last slots; it has to be
+  encoded again with the bits set, as `encodeSingleBlock` does.
+- A slot that is really empty gives no reply to a one-Single request (seen on
+  ten slots). A patch named `--------` is a stored patch, not an empty slot.
+- An empty bank (E) answers a bank request with the 28 bytes of header, empty
+  tone map and `F7`.
+- One patch of Bank D has a wrong ADD wave kit checksum in the instrument
+  itself, the same in the bank dump and in its own dump.
+
+The decoder reads two patches behind the marked ones as slots 127 and 128
+(`SysexLastSlotsUnmarked`, the dump stays `Valid`) and reports one alone as
+before (`SysexUnannouncedPatch`).
+
+How much a bank holds (not verified here): the owner's manual says there is no
+fixed number of ADD patches in a Single bank and that "Memory Full" means
+choosing another bank; a third-party K5000W note gives 137 ADD sources per
+bank. Nothing in this application checks that number.
 
 Behaviour (`Hypothesis`, ED): a request for an empty slot gets no reply; dumps
 go to RAM only; making RAM permanent is a separate remote "backup" command

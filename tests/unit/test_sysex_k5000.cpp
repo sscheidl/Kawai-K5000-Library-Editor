@@ -334,6 +334,55 @@ TEST_CASE("two different patches that fit the same slot are not guessed between"
     CHECK(d.unreadableSlots == std::vector<int>{1});
 }
 
+TEST_CASE("slots 127 and 128 follow unmarked, as a K5000 sends them", "[sysex][k5000][unannounced]") {
+    // Seen on a K5000S: its dumps never mark the last two slots.
+    const auto unmarked = [](std::vector<BlockEntry> entries) {
+        Frame f = encodeSingleBlock(0, SingleBank::F, std::move(entries)).frame;
+        f[8 + 18] = 0;
+        return f;
+    };
+    const auto last = makeSingle("Last", {pcm, add}, 9);
+    const auto butOne = makeSingle("ButOne", {add}, 4);
+
+    SECTION("both: read at their slots, and the dump is Valid") {
+        const Frame f = unmarked({{0, makeSingle("One", {pcm}, 3)}, {126, butOne}, {127, last}});
+        const DecodedSingles d = decodeSingles(f);
+        CHECK(d.validationState == ValidationState::Valid);
+        REQUIRE(d.singles.size() == 3);
+        CHECK(d.singles[1].slot == 126);
+        CHECK(d.singles[1].single.rawPayload == butOne);
+        CHECK(d.singles[2].slot == 127);
+        CHECK(d.singles[2].single.rawPayload == last);
+        REQUIRE(d.diagnostics.size() == 1);
+        CHECK(d.diagnostics[0].code == DiagnosticCode::SysexLastSlotsUnmarked);
+    }
+    SECTION("both in a bank that holds nothing else") {
+        const DecodedSingles d = decodeSingles(unmarked({{126, butOne}, {127, last}}));
+        CHECK(d.validationState == ValidationState::Valid);
+        REQUIRE(d.singles.size() == 2);
+        CHECK(d.singles[0].slot == 126);
+        CHECK(d.singles[1].slot == 127);
+    }
+    SECTION("one alone is slot 127 or 128, which the dump does not say: reported, not placed") {
+        for (const int slot : {126, 127}) {
+            const DecodedSingles d = decodeSingles(unmarked({{slot, last}}));
+            CHECK(d.validationState == ValidationState::StructurallyAmbiguous);
+            CHECK(d.singles.empty());
+            REQUIRE(d.diagnostics.size() == 1);
+            CHECK(d.diagnostics[0].code == DiagnosticCode::SysexUnannouncedPatch);
+            CHECK(d.diagnostics[0].detail == "\"Last\"");
+        }
+    }
+    SECTION("an empty tone map with nothing behind it is still refused") {
+        Frame f = unmarked({{127, last}});
+        f.erase(f.begin() + 27, f.end() - 1);
+        const DecodedSingles d = decodeSingles(f);
+        CHECK(d.validationState == ValidationState::Malformed);
+        REQUIRE(d.diagnostics.size() == 1);
+        CHECK(d.diagnostics[0].code == DiagnosticCode::SysexToneMapEmpty);
+    }
+}
+
 TEST_CASE("one patch more than the tone map marks is reported, not placed", "[sysex][k5000][unannounced]") {
     const auto extra = makeSingle("Extra", {pcm, add}, 9);
     std::vector<BlockEntry> entries{{0, makeSingle("One", {pcm, pcm}, 3)},
@@ -427,15 +476,20 @@ TEST_CASE("one patch more than the tone map marks is reported, not placed", "[sy
         f[27 + 45] ^= 1;
         checkMalformed(f);
     }
-    SECTION("not when more than that one patch follows") {
+    SECTION("not when a stray byte follows that patch") {
         Frame f = withoutBit(127, 127);
-        SECTION("a second patch") {
-            f.insert(f.end() - 1, extra.begin(), extra.end());
-        }
-        SECTION("a stray byte") {
-            f.insert(f.end() - 1, 0);
-        }
+        f.insert(f.end() - 1, 0);
         checkMalformed(f);
+    }
+    SECTION("two patches behind the marked ones are slots 127 and 128") {
+        Frame f = withoutBit(127, 127);
+        f.insert(f.end() - 1, extra.begin(), extra.end());
+        const DecodedSingles d = decodeSingles(f);
+        CHECK(d.validationState == ValidationState::Valid);
+        REQUIRE(d.singles.size() == 5);
+        CHECK(d.singles[3].slot == 126);
+        CHECK(d.singles[4].slot == 127);
+        CHECK(codes(d, DiagnosticCode::SysexLastSlotsUnmarked) == 1);
     }
     SECTION("not when all 128 slots are marked") {
         std::vector<BlockEntry> full;
