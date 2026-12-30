@@ -166,6 +166,34 @@ Plan Workspace::planPlace(const std::vector<PresetPtr>& presets, SlotRef start) 
     return plan;
 }
 
+Plan Workspace::planPlaceEach(const std::vector<std::pair<SlotRef, PresetPtr>>& placements) const {
+    if (placements.empty()) {
+        return refuse("Nothing to place.");
+    }
+    Plan plan;
+    for (const auto& [where, preset] : placements) {
+        if (!where.valid()) {
+            return refuse("A destination slot does not exist.");
+        }
+        if (!preset || !preset->usable()) {
+            return refuse("A preset with an unknown or damaged structure, or whose source is missing or has "
+                          "changed, cannot be placed in a bank. It stays in the Library for inspection.");
+        }
+        if (occupied(where)) {
+            return refuse("Slot " + where.label() + " is occupied. Nothing was overwritten.");
+        }
+        for (const SlotChange& earlier : plan.changes) {
+            if (earlier.where == where) {
+                return refuse("Slot " + where.label() + " is named twice. Nothing was placed.");
+            }
+        }
+        plan.changes.push_back(SlotChange{where, nullptr, preset});
+    }
+    plan.ok = true;
+    plan.text = "Place " + countText(placements.size());
+    return plan;
+}
+
 Plan Workspace::planFill(const std::vector<PresetPtr>& presets, SlotRef start) const {
     if (presets.empty()) {
         return refuse("Nothing to place.");

@@ -88,6 +88,34 @@ TEST_CASE("placing onto an occupied slot is refused and overwrites nothing", "[w
     CHECK(rig.stack.size() == 1);
 }
 
+TEST_CASE("placing presets at named slots keeps the slots and is one undo step", "[workspace][undo]") {
+    Rig rig;
+    const auto presets = rig.add({"First", "Middle", "Last", "Resident"});
+    const Plan plan = rig.workspace.planPlaceEach(
+        {{{BankId::D, 0}, presets[0]}, {{BankId::D, 41}, presets[1]}, {{BankId::D, 127}, presets[2]}});
+    REQUIRE(plan.ok);
+    REQUIRE(rig.workspace.apply(plan, rig.stack));
+    CHECK(rig.nameAt(BankId::D, 0) == "First");
+    CHECK(rig.nameAt(BankId::D, 41) == "Middle");
+    CHECK(rig.nameAt(BankId::D, 127) == "Last");
+    CHECK(rig.workspace.occupiedCount(BankId::D) == 3);
+    rig.stack.undo();
+    CHECK(rig.workspace.occupiedCount(BankId::D) == 0);
+    rig.stack.redo();
+
+    // One occupied destination refuses the whole plan.
+    const Plan onto =
+        rig.workspace.planPlaceEach({{{BankId::D, 5}, presets[3]}, {{BankId::D, 41}, presets[3]}});
+    CHECK_FALSE(onto.ok);
+    CHECK(onto.message.find("D042") != std::string::npos);
+    CHECK(rig.nameAt(BankId::D, 5).empty());
+
+    // So does a slot named twice, an invalid slot, and an empty list.
+    CHECK_FALSE(rig.workspace.planPlaceEach({{{BankId::A, 7}, presets[0]}, {{BankId::A, 7}, presets[1]}}).ok);
+    CHECK_FALSE(rig.workspace.planPlaceEach({{{BankId::A, 128}, presets[0]}}).ok);
+    CHECK_FALSE(rig.workspace.planPlaceEach({}).ok);
+}
+
 TEST_CASE("placing past the end of a bank is refused", "[workspace]") {
     Rig rig;
     const auto presets = rig.add({"One", "Two"});

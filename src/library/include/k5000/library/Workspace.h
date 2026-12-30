@@ -93,6 +93,12 @@ public:
     /// destination must be free, otherwise the whole plan is refused.
     [[nodiscard]] Plan planPlace(const std::vector<PresetPtr>& presets, SlotRef start) const;
 
+    /// Put each preset into the slot named with it - not necessarily
+    /// consecutive ones, as when a bank file is opened with its own slot
+    /// numbers. Every destination must be free and named once, otherwise the
+    /// whole plan is refused.
+    [[nodiscard]] Plan planPlaceEach(const std::vector<std::pair<SlotRef, PresetPtr>>& placements) const;
+
     /// Put `presets` into the free slots at or after `start`, skipping occupied
     /// ones. Presets that do not fit are returned in `unplaced`, never dropped
     /// in silence.

@@ -11,11 +11,15 @@
 #include <QFrame>
 #include <QTableView>
 
+class QAction;
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
+class QSpinBox;
 class QTableWidget;
+class QVBoxLayout;
 
 namespace k5000::gui {
 
@@ -150,12 +154,49 @@ public:
     [[nodiscard]] QTableWidget* table() const noexcept { return table_; }
     [[nodiscard]] QLabel* summary() const noexcept { return summary_; }
 
+Q_SIGNALS:
+    /// Files dropped from the file manager onto the table.
+    void filesDropped(const QStringList& paths);
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     void refresh();
 
     AppController& controller_;
     QLabel* summary_;
     QTableWidget* table_;
+};
+
+/// The Settings destination. It holds no state of its own: every switch is
+/// one of the window's menu actions, and the three values are shown from, and
+/// reported to, the window.
+class SettingsPanel : public QFrame {
+    Q_OBJECT
+
+public:
+    explicit SettingsPanel(QWidget* parent = nullptr);
+
+    /// A checkbox that triggers `action` and follows its checked state.
+    QCheckBox* addSwitch(QAction* action);
+    /// Show the current values without reporting them back.
+    void showValues(int density, int layout, int channel);
+
+    [[nodiscard]] QComboBox* densityBox() const noexcept { return density_; }
+    [[nodiscard]] QComboBox* layoutBox() const noexcept { return layout_; }
+    [[nodiscard]] QSpinBox* channelBox() const noexcept { return channel_; }
+
+Q_SIGNALS:
+    void densityChosen(int density);
+    void layoutChosen(int layout);
+    void channelChosen(int channel); ///< 1..16
+
+private:
+    QVBoxLayout* switches_;
+    QComboBox* density_;
+    QComboBox* layout_;
+    QSpinBox* channel_;
 };
 
 class ImportReportDialog : public QDialog {

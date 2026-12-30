@@ -38,8 +38,10 @@ public:
     void setMe1Enabled(bool enabled);
     [[nodiscard]] InspectorPanel* inspector() const noexcept { return inspector_; }
     [[nodiscard]] MultisPanel* multisPanel() const noexcept { return multisPanel_; }
+    [[nodiscard]] SettingsPanel* settingsPanel() const noexcept { return settingsPanel_; }
 
     void setBankLayout(BankLayout layout);
+    [[nodiscard]] BankLayout bankLayout() const noexcept { return bankLayout_; }
     /// True when two banks (A and D, or E and F) are shown side by side.
     [[nodiscard]] bool dualBankShown() const noexcept { return dualShown_; }
     void setDensity(Density density);
@@ -96,6 +98,8 @@ public:
     QAction* openProjectAction = nullptr;
     QAction* saveProjectAction = nullptr;
     QAction* saveProjectAsAction = nullptr;
+    QAction* backAction = nullptr;
+    QAction* forwardAction = nullptr;
     QMenu* recentMenu = nullptr;
 
     // --- project, callable without dialogs ---------------------------------
@@ -142,6 +146,8 @@ public:
     std::function<QStringList()> multiFilesPrompt;
     /// Replaceable for tests: asks whether to save unsaved image edits.
     std::function<UnsavedChoice()> unsavedImagePrompt;
+    /// Replaceable for tests: what to do with a KAA dropped on a bank slot.
+    std::function<KaaDropChoice(const QString& file, library::SlotRef target)> kaaDropPrompt;
 
     /// Ask about unsaved image edits if there are any; true when the image may
     /// be dropped now.
@@ -152,9 +158,20 @@ public:
     /// Replaceable for tests: shows files that could not be extracted.
     std::function<void(const QString& summary, const QStringList& details)> extractionReport;
 
-    enum class Destination { Singles = 0, DiskImages = 1, Multis = 2 };
+    enum class Destination { Singles = 0, DiskImages = 1, Multis = 2, Settings = 3 };
+    /// Show a destination and add it to the navigation history.
     void showDestination(Destination destination);
     [[nodiscard]] Destination destination() const noexcept { return destination_; }
+    /// Navigation history (specification section 14: Mouse 4 / Mouse 5, also
+    /// Alt+Left / Alt+Right). It walks the destinations visited; it changes
+    /// no data.
+    void goBack();
+    void goForward();
+    /// Open the files dropped on the Multis page.
+    void openMultiFiles(const QStringList& paths);
+    /// Files dropped on the Disk Images page: one image file is opened, anything
+    /// else is added to the open image.
+    void dropOnDiskPage(const QStringList& paths);
     [[nodiscard]] DiskImagePanel* diskImagePanel() const noexcept { return diskPanel_; }
     /// Extract into `directory` (no dialog): the selected files, or all.
     std::vector<library::ExportResult> extractImageFilesTo(const QString& directory, bool all);
@@ -210,10 +227,14 @@ private:
     void rebuildRecentMenu();
     [[nodiscard]] library::ViewSettings viewSettings() const;
     void applyViewSettings(const library::ViewSettings& view);
+    void presentDestination(Destination destination);
 
     AppController controller_;
     DiskImagePanel* diskPanel_ = nullptr;
     MultisPanel* multisPanel_ = nullptr;
+    SettingsPanel* settingsPanel_ = nullptr;
+    std::vector<Destination> history_{Destination::Singles};
+    std::size_t historyAt_ = 0;
     QStackedWidget* stack_ = nullptr;
     QList<QPushButton*> navTabs_;
     Destination destination_ = Destination::Singles;

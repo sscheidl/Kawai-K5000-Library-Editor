@@ -6,6 +6,28 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added — the remaining GUI items of the UI specification
+
+- **Files dropped on a bank slot are placed there.** They are imported and then
+  put into consecutive slots from the drop slot, as one undoable step. If a slot
+  is occupied or the presets do not fit, nothing is placed; they are then in the
+  Library only. A file the Library already holds is placed from there.
+- **A KAA dropped on a bank slot asks first:** open as bank (every preset in the
+  slot number it has in the file), insert from the drop slot, Library only, or
+  cancel.
+- **Presets can be dragged out to the file manager** from the Library and from a
+  bank, as byte-exact KA1 copies. Dragged onto the Disk Images page they are added
+  to the image.
+- **Back / Forward** between the pages: Mouse 4 / Mouse 5, `Alt+Left` /
+  `Alt+Right`, View menu.
+- **Settings page:** the per-session writing switches and the ME-1 switch (the
+  same actions as the menu entries), card density, bank layout and the SysEx unit
+  channel.
+- Files dropped on the Multis page are opened; one `.img` dropped on the Disk
+  Images page is opened.
+
+The SysEx (device) page stays disabled: there is no MIDI port.
+
 ### Changed — texts follow the verification levels
 
 - The CLI, the GUI and the documentation called the KA1 rename `Experimental`,

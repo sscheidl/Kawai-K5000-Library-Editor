@@ -4,8 +4,10 @@
 #include "k5000/ka1/Parser.h"
 #include "k5000/kaa/Bank.h"
 
+#include <QAction>
 #include <QCheckBox>
 #include <QColor>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -16,6 +18,8 @@
 #include <QLocale>
 #include <QMimeData>
 #include <QPlainTextEdit>
+#include <QSignalBlocker>
+#include <QSpinBox>
 #include <QTableWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -26,9 +30,12 @@ using namespace k5000::library;
 
 namespace {
 
-QStringList localPaths(const QMimeData* data) {
+/// Files dragged in from outside. A drag of this application's own presets
+/// carries files too, for the file manager; with `ownDrags` false those do not
+/// count, so that dragging a Library row over the Library imports nothing.
+QStringList localPaths(const QMimeData* data, bool ownDrags = false) {
     QStringList paths;
-    if (data != nullptr && data->hasUrls()) {
+    if (data != nullptr && data->hasUrls() && (ownDrags || !isInternalDrag(data))) {
         for (const QUrl& url : data->urls()) {
             if (url.isLocalFile()) {
                 paths.push_back(url.toLocalFile());
@@ -473,9 +480,90 @@ MultisPanel::MultisPanel(AppController& controller, QWidget* parent)
     layout->addWidget(table_, 1);
     layout->addWidget(hint);
 
+    table_->viewport()->setAcceptDrops(true);
+    table_->viewport()->installEventFilter(this);
+
     connect(&controller_, &AppController::multisChanged, this, &MultisPanel::refresh);
     connect(&controller_, &AppController::workspaceChanged, this, &MultisPanel::refresh);
     refresh();
+}
+
+// --- SettingsPanel -------------------------------------------------------------
+
+SettingsPanel::SettingsPanel(QWidget* parent)
+    : QFrame(parent), switches_(new QVBoxLayout), density_(new QComboBox(this)), layout_(new QComboBox(this)),
+      channel_(new QSpinBox(this)) {
+    setObjectName(QStringLiteral("panel"));
+
+    auto* writingNote = makeLabel(
+        tr("Each switch holds for this session only. Every start begins with all of them off, so the choice "
+           "is made again knowingly. Nothing written by this application has been loaded on a K5000 yet."),
+        "hint", this);
+    writingNote->setWordWrap(true);
+
+    density_->addItems({tr("Compact"), tr("Normal"), tr("Detailed")});
+    density_->setAccessibleName(tr("Card density"));
+    layout_->addItems({tr("Automatic"), tr("Two banks side by side"), tr("One bank")});
+    layout_->setAccessibleName(tr("Bank layout"));
+    channel_->setRange(1, 16);
+    channel_->setAccessibleName(tr("SysEx unit channel"));
+    connect(density_, &QComboBox::activated, this, &SettingsPanel::densityChosen);
+    connect(layout_, &QComboBox::activated, this, &SettingsPanel::layoutChosen);
+    connect(channel_, &QSpinBox::valueChanged, this, &SettingsPanel::channelChosen);
+
+    auto* form = new QFormLayout;
+    form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+    form->addRow(tr("Card density"), density_);
+    form->addRow(tr("Bank layout"), layout_);
+    form->addRow(tr("SysEx unit channel"), channel_);
+
+    auto* viewNote = makeLabel(
+        tr("Card density and bank layout are saved with a project. The unit channel is the K5000's system "
+           "channel; it is written into SysEx files. No MIDI port is opened by this version."),
+        "hint", this);
+    viewNote->setWordWrap(true);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(10, 10, 10, 10);
+    layout->setSpacing(8);
+    layout->addWidget(makeLabel(tr("Settings"), "panelTitle", this));
+    layout->addWidget(makeLabel(tr("Writing and instrument"), "inspectorKey", this));
+    layout->addLayout(switches_);
+    layout->addWidget(writingNote);
+    layout->addSpacing(12);
+    layout->addWidget(makeLabel(tr("View and SysEx files"), "inspectorKey", this));
+    layout->addLayout(form);
+    layout->addWidget(viewNote);
+    layout->addStretch(1);
+}
+
+QCheckBox* SettingsPanel::addSwitch(QAction* action) {
+    // The box triggers the action and follows it, so the menu entry and this
+    // page are one switch with one command behind it.
+    QString text = action->text();
+    text.remove(QLatin1Char('&'));
+    auto* box = new QCheckBox(text, this);
+    box->setChecked(action->isChecked());
+    box->setToolTip(action->toolTip());
+    connect(box, &QCheckBox::clicked, action, [action] { action->trigger(); });
+    connect(action, &QAction::toggled, box, &QCheckBox::setChecked);
+    switches_->addWidget(box);
+    if (!action->toolTip().isEmpty() && action->toolTip() != text) {
+        auto* note = makeLabel(action->toolTip(), "hint", this);
+        note->setWordWrap(true);
+        note->setIndent(22);
+        switches_->addWidget(note);
+    }
+    return box;
+}
+
+void SettingsPanel::showValues(int density, int layout, int channel) {
+    const QSignalBlocker blockDensity(density_);
+    const QSignalBlocker blockLayout(layout_);
+    const QSignalBlocker blockChannel(channel_);
+    density_->setCurrentIndex(density);
+    layout_->setCurrentIndex(layout);
+    channel_->setValue(channel);
 }
 
 void MultisPanel::refresh() {
@@ -529,7 +617,7 @@ std::vector<std::size_t> DiskImagePanel::selectedIndexes() const {
     return indexes;
 }
 
-bool DiskImagePanel::eventFilter(QObject* watched, QEvent* event) {
+bool MultisPanel::eventFilter(QObject* watched, QEvent* event) {
     if (watched == table_->viewport()) {
         if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove) {
             auto* drag = static_cast<QDragMoveEvent*>(event);
@@ -541,6 +629,32 @@ bool DiskImagePanel::eventFilter(QObject* watched, QEvent* event) {
         } else if (event->type() == QEvent::Drop) {
             auto* drop = static_cast<QDropEvent*>(event);
             const QStringList paths = localPaths(drop->mimeData());
+            if (!paths.isEmpty()) {
+                // Copy, never move: the file manager must not delete the originals.
+                drop->setDropAction(Qt::CopyAction);
+                drop->accept();
+                Q_EMIT filesDropped(paths);
+                return true;
+            }
+        }
+    }
+    return QFrame::eventFilter(watched, event);
+}
+
+bool DiskImagePanel::eventFilter(QObject* watched, QEvent* event) {
+    // Presets dragged from the Library or a bank count here too: they arrive
+    // as KA1 files and are added to the image like any other file.
+    if (watched == table_->viewport()) {
+        if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove) {
+            auto* drag = static_cast<QDragMoveEvent*>(event);
+            if (!localPaths(drag->mimeData(), true).isEmpty()) {
+                drag->setDropAction(Qt::CopyAction);
+                drag->accept();
+                return true;
+            }
+        } else if (event->type() == QEvent::Drop) {
+            auto* drop = static_cast<QDropEvent*>(event);
+            const QStringList paths = localPaths(drop->mimeData(), true);
             if (!paths.isEmpty()) {
                 // Copy, never move: the file manager must not delete the originals.
                 drop->setDropAction(Qt::CopyAction);

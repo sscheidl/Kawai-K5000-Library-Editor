@@ -17,17 +17,30 @@
 #include "k5000/library/Project.h"
 #include "k5000/library/Workspace.h"
 
+#include <QList>
 #include <QObject>
 #include <QStringList>
+#include <QUrl>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
 
+class QTemporaryDir;
 class QThread;
 
 namespace k5000::gui {
+
+/// What to do with a KAA bank file dropped on a bank slot (docs/UI_SPEC.md,
+/// "Drag-and-drop"): the choice is the user's, never made silently.
+enum class KaaDropChoice {
+    OpenAsBank,   ///< every preset goes to the slot number it has in the file
+    InsertAtSlot, ///< the presets go to consecutive slots from the drop slot
+    LibraryOnly,  ///< the file is imported and nothing is placed
+    Cancel
+};
 
 struct ImportSummary {
     int presetsAdded = 0;
@@ -61,9 +74,35 @@ public:
         return lastReport_;
     }
 
+    // --- files dropped on a bank slot ----------------------------------------
+    /// Import `paths`, then place the usable presets of those files in one
+    /// undoable step: in consecutive slots from `target`, or, with
+    /// `keepSourceSlots`, each in the slot of `target.bank` that it has in its
+    /// bank file. A file that is already in the Library is not imported again;
+    /// its presets are placed from there. An occupied destination refuses the
+    /// placement whole - the presets are then in the Library and nowhere else.
+    void importInto(const QStringList& paths, library::SlotRef target, bool keepSourceSlots = false);
+    /// The entry point for files dropped on a slot. One KAA asks
+    /// `kaaDropPrompt` first, after the drop has returned to the file manager;
+    /// anything else is imported and placed from `target` on.
+    void dropFilesOnSlot(const QStringList& paths, library::SlotRef target);
+    /// Set by the window. Unset, a dropped KAA goes to the Library only.
+    std::function<KaaDropChoice(const QString& file, library::SlotRef target)> kaaDropPrompt;
+
+    // --- dragging presets out to the file manager -----------------------------
+    /// More presets than one bank holds are not written out for a drag.
+    static constexpr int kMaxDragFiles = library::kSlotsPerBank;
+    /// Write byte-exact KA1 copies of `items` into a temporary folder of this
+    /// session and return their locations, for a drag that may end in the file
+    /// manager. Empty when there is nothing to write or too much. The folder
+    /// is removed when the application closes; no source file is touched.
+    [[nodiscard]] QList<QUrl> filesForDrag(const std::vector<library::ExportItem>& items);
+
     // --- workspace: each returns false and reports why when refused ------
     bool addToBank(const std::vector<library::PresetPtr>& presets, library::BankId bank);
     bool placeAt(const std::vector<library::PresetPtr>& presets, library::SlotRef start);
+    /// Each preset of a bank file into the slot of `bank` it has in that file.
+    bool placeAtSourceSlots(const std::vector<library::PresetPtr>& presets, library::BankId bank);
     bool moveSlots(const std::vector<library::SlotRef>& sources, library::SlotRef target);
     bool copySlotsTo(const std::vector<library::SlotRef>& sources, library::SlotRef target);
     bool swapSlots(library::SlotRef a, library::SlotRef b);
@@ -234,6 +273,17 @@ private:
     std::vector<library::FileReport> lastReport_;
 
     void dropStaleCut();
+    void placeImported(const std::vector<library::PresetPtr>& added);
+
+    struct PendingPlacement {
+        library::SlotRef target;
+        bool keepSourceSlots = false;
+    };
+    /// Set while an import started by importInto() is running.
+    std::optional<PendingPlacement> pendingPlacement_;
+
+    std::unique_ptr<QTemporaryDir> dragDir_;
+    int dragCount_ = 0;
 
     quint64 instanceToken_ = 0;
 

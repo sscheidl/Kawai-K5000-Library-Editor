@@ -15,7 +15,7 @@ the specification; it records how far the code has come.
 | Item | Status |
 | --- | --- |
 | Visual direction (graphite, gold accent, standard desktop behaviour) | implemented, colours taken from `prototype/gui/styles.css` |
-| Main navigation, five destinations | shown; `Singles` and `Disk Images` are enabled, the other three are disabled, not mocked |
+| Main navigation, five destinations | `Singles`, `Multis`, `Disk Images` and `Settings` are enabled; `SysEx` is shown disabled, not mocked - it needs a MIDI port |
 | Singles: Library / Bank A + D / Inspector | implemented |
 | Responsive rule (dual from 1920 px, single below or at Detailed) | implemented, with a View-menu override |
 | Inactive bank as drop target in single-bank mode | hovering a drag over the `A` / `D` switch brings that bank forward |
@@ -25,17 +25,20 @@ the specification; it records how far the code has come.
 | Keyboard | `Ctrl+N` `Ctrl+O` `Ctrl+S` `Ctrl+Shift+S` (project), `Ctrl+I` `Ctrl+Shift+I` (import), `Ctrl+E` `Ctrl+F` `Ctrl+C/X/V` `Ctrl+Z/Y/Shift+Z` `Ctrl+A` `Delete` `Esc`. `F2` renames the selected preset as a new KA1 (off until enabled). `Delete` clears bank slots, or removes Library entries when the Library has focus |
 | Project files (E2a) | New / Open / Open Recent / Save / Save As; `*` in the title for unsaved work; Save / Discard / Cancel before anything is lost; a report listing presets that open as placeholders |
 | Selection: Ctrl-click, Shift-click, lasso | provided by the views (extended selection, rubber band) |
-| Mouse 4 / 5 navigation history | not implemented - there is one destination |
+| Mouse 4 / 5 navigation history | implemented: Back / Forward over the destinations visited, also `Alt+Left` / `Alt+Right` and the View menu. It changes no data |
 | One command path for every entry point | implemented, see `ARCHITECTURE.md` |
 | File-manager drop on the Library | implemented |
-| File-manager drop on a bank | imports into the Library; it does not place into slots |
-| Dropping a KAA offers "open as bank / insert / add to Library" | not implemented - a KAA is always added to the Library. Opening as a bank needs bank semantics that do not exist yet |
+| File-manager drop on a bank | on a slot: imported, then placed in consecutive slots from there as one undoable step - whole or not at all, never over an occupied slot (the presets are then in the Library only). A file the Library already holds is placed from there. Between the cards: imported only |
+| Dropping a KAA offers "open as bank / insert / add to Library" | implemented for one KAA dropped on a bank slot: *Open as Bank* puts every preset in the slot number it has in the file, *Insert* in consecutive slots from the drop slot, *Library Only* places nothing; Cancel imports nothing. A KAA dropped on the Library is added to the Library without a question |
+| Drag-out to the file manager | Library rows and bank slots carry byte-exact KA1 copies (written to a temporary folder of the session when the drag starts; up to 128 presets per drag). Inside the application the internal payload wins. Dropped on the Disk Images page they are added to the image |
+| File-manager drop on Multis and Disk Images | Multis: the files are opened like *File → Open Multis*. Disk Images: one `.img` is opened, anything else is added to the open image |
 | Rename (E2b) | *Edit → Rename as New KA1...* (`F2`, Library context menu): one preset that reads as `Valid`; asks for a name (1-8 printable ASCII characters, asked again with the reason when refused) and a new file; writes a copy in which only the name and the checksum differ and adds it to the Library. Off until *Edit → Enable Experimental Preset Renaming* for the session |
 | Disk Images workspace (E3a, E3b) | one image at a time: file table (name, bytes, clusters, fragmented, start, status), used/free space, diagnostics; Extract Selected / Extract All; New, Add Files (also by drop from the file manager), Replace, Rename, Remove, Save Image As (new file only, behind *Enable Experimental Image Writing*). The title shows unsaved changes or why an image is read-only |
 | Multis workspace (E2d) | read-only table of opened KCA/KC1/SysEx Multis; each section shows what it plays in the current workspace, empty targets marked; File → Open Multis / Close Multis |
 | Bank writing (E2c, E4) | Bank menu: Enable Experimental Bank and SysEx Writing (per session), Save Bank as KAA, Save Bank as SysEx, Export Slot as SysEx, SysEx Unit Channel; Disk menu: New Image from Workspace Banks, Extract All into the Library |
 | Banks E/F (ME-1) | Bank menu: ME-1 Memory Expansion Installed; adds E/F switch buttons and Add to Bank E/F; dual layout shows the pair of the shown bank |
-| SysEx (device), Settings workspaces | not started - no MIDI port in this version |
+| Settings workspace | the per-session writing switches and the ME-1 switch (the same actions as the menu entries), card density, bank layout, SysEx unit channel. It stores nothing itself |
+| SysEx (device) workspace | not started - no MIDI port in this version |
 
 Two terms the application keeps apart, because confusing them loses work:
 
@@ -175,7 +178,6 @@ by Q5.
   (`Multi → Part/Zone → Bank/Slot → Single`)
 - Disk Image workspace
 - SysEx workspace
-- Settings
 - Progress and cancellation presentation for long operations
 - Error presentation (specification §35: source filename, detected format,
   offset, expected vs. actual — never raw exception text as the only diagnostic)

@@ -247,8 +247,8 @@ void BankView::dragMoveEvent(QDragMoveEvent* event) {
         return;
     }
     const QModelIndex index = indexAt(event->position().toPoint());
-    const bool files = event->mimeData()->hasUrls();
-    setDropRow(files ? -1 : index.row());
+    const bool files = !isInternalDrag(event->mimeData());
+    setDropRow(index.row());
     if (files || index.isValid()) {
         event->acceptProposedAction();
     } else {
@@ -264,7 +264,7 @@ void BankView::dragLeaveEvent(QDragLeaveEvent* event) {
 void BankView::dropEvent(QDropEvent* event) {
     setDropRow(-1);
     const QModelIndex index = indexAt(event->position().toPoint());
-    const bool files = event->mimeData()->hasUrls();
+    const bool files = !isInternalDrag(event->mimeData());
     if (!acceptable(event->mimeData()) || (!files && !index.isValid())) {
         event->ignore();
         return;
