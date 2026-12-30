@@ -143,6 +143,8 @@ std::string_view toString(DiagnosticCode code) noexcept {
         // message() puts the offset and the name of that last patch behind this.
         return "the dump holds one patch more than it announces, so slots may be one off; left out the last "
                "patch";
+    case DiagnosticCode::SysexLastSlotsUnmarked:
+        return "the dump holds slots 127 and 128 without marking them, as a K5000 sends them";
     }
     return "unknown diagnostic";
 }

@@ -176,6 +176,12 @@ way the sources say a K5000 does - that is what hardware must confirm first.
 - **No pacing.** The dump is handed to the driver in one piece. If a K5000 or
   an interface drops bytes at full speed, this version has no delay setting.
   One K5000S on one interface took a whole bank this way without loss.
+- **A bank dump does not say whether a single last patch is slot 127 or 128.**
+  The K5000 marks neither in the dumps it sends. Two such patches are read as
+  127 and 128; one alone is reported and left out - receive that slot on its
+  own. This also applies to `.SYX` files made from such dumps.
+- **How many ADD sources a bank can hold is not checked** before a bank is
+  sent (one source says 137); the instrument may answer "memory full".
 - **The instrument ignores requests while it is busy.** A request sent during
   a running dump, or shortly after a bank was sent to it, gets no reply; wait
   and ask again. Receiving a bank takes about 35 s, and progress arrives in

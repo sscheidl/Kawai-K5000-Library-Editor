@@ -229,8 +229,10 @@ void importSyx(const fs::path& path, const std::vector<std::uint8_t>& bytes, Fil
             const std::string dump = "; Single dump " + std::to_string(singleDumps) + " (bank " +
                                      sysex::bankLetter(decoded.bank) + ")";
             if (d.code == DiagnosticCode::SysexUnannouncedPatch) {
-                leftovers += dump + " holds one patch more than it announces: the last one (" + d.detail +
-                             ") was left out, and slots may be one off";
+                leftovers +=
+                    dump + " holds one patch more than it announces: the last one (" + d.detail +
+                    ") was left out, and slots may be one off. A K5000 does not mark slots 127 and 128 in "
+                    "its dumps: if the patch is one of them, receive that slot on its own";
             } else if (d.code == DiagnosticCode::SysexTrailingBytes) {
                 leftovers += dump + " holds more than it announces" +
                              (d.detail.empty() ? std::string() : " (" + d.detail + ")") +

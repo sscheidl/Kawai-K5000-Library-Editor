@@ -85,7 +85,11 @@ enum class DiagnosticCode {
     SysexTrailingBytes,
     SysexSurplusBlocks,
     SysexPatchAmbiguous,
-    SysexUnannouncedPatch
+    SysexUnannouncedPatch,
+    /// A K5000 does not mark slots 127 and 128 in the tone map of the dumps it
+    /// sends, but appends their patches. Two patches behind the marked ones are
+    /// these two. Information, not a defect.
+    SysexLastSlotsUnmarked
 };
 
 std::string_view toString(DiagnosticCode code) noexcept;

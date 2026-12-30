@@ -117,7 +117,8 @@ TEST_CASE("the import message says which dump holds more than it announces", "[s
         result.files[0].message ==
         "6 presets from 4 Single dump(s)"
         "; Single dump 2 (bank D) holds one patch more than it announces: the last one (\"Three\") was left "
-        "out, and slots may be one off"
+        "out, and slots may be one off. A K5000 does not mark slots 127 and 128 in its dumps: if the "
+        "patch is one of them, receive that slot on its own"
         "; Single dump 3 (bank E) holds more than it announces (an intact patch, \"Three\"): that was left "
         "out, and slots may be wrong"
         "; Single dump 4 (bank F) holds more than it announces: that was left out, and slots may be wrong");

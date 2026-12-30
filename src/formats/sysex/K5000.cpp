@@ -588,7 +588,9 @@ DecodedSingles decodeSingles(const Frame& f) {
                                 kBlockSingleHeader));
         return finish();
     }
-    if (map->none()) {
+    // An instrument's dump of a bank that holds only slot 127 or 128 marks
+    // nothing and still carries the patch (see below).
+    if (map->none() && body.size() == kBlockSingleHeader + kToneMapSize) {
         sink.add(makeDiagnostic(DiagnosticCode::SysexToneMapEmpty, ValidationState::Malformed,
                                 kBlockSingleHeader));
         return finish();
@@ -597,7 +599,7 @@ DecodedSingles decodeSingles(const Frame& f) {
     // Only a dump that breaks the documented layout is searched for leftovers.
     // Where no split explains it, it is read as documented, as far as that goes.
     std::vector<std::optional<std::size_t>> starts;
-    if (!followsLayout(body, offset, map->count())) {
+    if (!map->none() && !followsLayout(body, offset, map->count())) {
         starts = SurplusSolver(body).solve(offset, static_cast<int>(map->count()));
     }
     const bool split = !starts.empty();
@@ -660,6 +662,37 @@ DecodedSingles decodeSingles(const Frame& f) {
         // The dump alone does not prove it - an extra patch in between would
         // look the same - so the result stays ambiguous. With a gap, even a
         // missing bit could shift the slots.
+        // Seen on a K5000S (2026-12-30): the tone map of a dump it sends never
+        // marks slots 127 and 128; their patches follow the marked ones, 127
+        // first. Two patches that end the message exactly are therefore these
+        // two. One alone is either of them - the instrument's dump is the same
+        // for both - and is handled below.
+        if (!map->test(126) && !map->test(127)) {
+            ka1::ParseResult first = ka1::parse(body.subspan(offset), embedded);
+            if (first.structureKnown && offset + first.single.structuralSize < body.size()) {
+                const std::size_t next = offset + first.single.structuralSize;
+                ka1::ParseResult second = ka1::parse(body.subspan(next), embedded);
+                if (second.structureKnown && next + second.single.structuralSize == body.size()) {
+                    int slot = 126;
+                    std::size_t at = offset;
+                    for (ka1::ParseResult* parsed : {&first, &second}) {
+                        for (Diagnostic d : parsed->single.diagnostics) {
+                            if (d.offset) {
+                                *d.offset += at;
+                            }
+                            d.detail = "slot " + std::to_string(slot + 1) +
+                                       (d.detail.empty() ? "" : "; " + d.detail);
+                            sink.add(std::move(d));
+                        }
+                        at += parsed->single.structuralSize;
+                        out.singles.push_back(DumpSingle{slot++, std::move(parsed->single), true});
+                    }
+                    sink.add(makeDiagnostic(DiagnosticCode::SysexLastSlotsUnmarked, ValidationState::Valid,
+                                            offset));
+                    return finish();
+                }
+            }
+        }
         const std::size_t count = map->count();
         const bool gapless = count < static_cast<std::size_t>(kSinglesPerBank) && (*map >> count).none();
         const auto extra = lastPatch(body, offset);
