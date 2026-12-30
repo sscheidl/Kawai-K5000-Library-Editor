@@ -146,6 +146,8 @@ public:
     std::uint8_t channel = 0;
     std::map<std::pair<SingleBank, int>, std::vector<std::uint8_t>> singles;
     bool repliesToWrites = false;
+    /// A real K5000 never marks slots 127 and 128 in the dump it sends.
+    bool leavesLastSlotsUnmarked = false;
     std::uint8_t writeReplyCode = 0x40;
     bool openFails = false;
 
@@ -204,7 +206,11 @@ public:
                 }
             }
             if (!entries.empty()) {
-                reply(k5000::sysex::encodeSingleBlock(channel, bank, entries).frame);
+                Frame dump = k5000::sysex::encodeSingleBlock(channel, bank, entries).frame;
+                if (leavesLastSlotsUnmarked) {
+                    dump[8 + 18] = 0;
+                }
+                reply(dump);
             }
         } else if ((c.type == MessageType::OneSingleDump || c.type == MessageType::SingleBlockDump) &&
                    repliesToWrites) {
@@ -320,6 +326,7 @@ private Q_SLOTS:
     void filesDroppedOnTheMultisAndDiskPagesOpen();
     void theSysExPageListsAndOpensPorts();
     void presetsAreReceivedFromTheInstrument();
+    void aBankDumpThatLeavesItsLastPatchOpenIsCompletedByAsking();
     void aDumpStartedAtTheInstrumentIsReceivedAndWaitingCanBeCancelled();
     void sendingNeedsTheSwitchAndAConfirmation();
     void disablingWritingWhileConfirmingRefusesSend();
@@ -2336,6 +2343,45 @@ void GuiTest::presetsAreReceivedFromTheInstrument() {
     QVERIFY(finished.wait(5000));
     QCOMPARE(finished.last().first().toBool(), false);
     QVERIFY(k->received().back() == k5000::sysex::oneSingleRequest(4, k5000::sysex::SingleBank::A, 9));
+}
+
+void GuiTest::aBankDumpThatLeavesItsLastPatchOpenIsCompletedByAsking() {
+    using k5000::sysex::SingleBank;
+    for (const int slot : {126, 127}) {
+        Session s(false);
+        FakeK5000Port* k = plugInFakeK5000(s.window);
+        k->leavesLastSlotsUnmarked = true;
+        DevicePanel* panel = s.window.devicePanel();
+        const auto century = makeSingle("Century", {{true}});
+        k->singles[{SingleBank::D, 3}] = makeSingle("Organ", {{false}});
+        k->singles[{SingleBank::D, slot}] = century;
+
+        TempDir out;
+        const QString target = qpath(out.path() / "bank.syx");
+        s.window.newFilePrompt = [&](const QString&, const QString&, const QString&, const QString&) {
+            return target;
+        };
+        QSignalSpy finished(&s.window.device(), &DeviceController::finished);
+        QSignalSpy imported(&s.window.controller(), &AppController::importFinished);
+        panel->setAddress({BankId::D, 0});
+        panel->placeBox()->setChecked(true);
+        panel->receiveBankButton()->click();
+        QVERIFY(finished.wait(10000));
+        QCOMPARE(finished.last().first().toBool(), true);
+        QVERIFY(imported.count() > 0 || imported.wait(10000));
+
+        // The file holds what arrived: the bank dump, then the one Single that settles the slot.
+        auto expected = k5000::sysex::encodeSingleBlock(
+                            0, SingleBank::D, {{3, k->singles[{SingleBank::D, 3}]}, {slot, century}})
+                            .frame;
+        expected[8 + 18] = 0;
+        const auto single = k5000::sysex::encodeOneSingle(0, SingleBank::D, slot, century).frame;
+        expected.insert(expected.end(), single.begin(), single.end());
+        QVERIFY(k5000::test::readAll(out.path() / "bank.syx") == expected);
+        QCOMPARE(nameAt(s.window, BankId::D, 3), QStringLiteral("Organ"));
+        QCOMPARE(nameAt(s.window, BankId::D, slot), QStringLiteral("Century"));
+        QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::D), 2);
+    }
 }
 
 void GuiTest::aDumpStartedAtTheInstrumentIsReceivedAndWaitingCanBeCancelled() {

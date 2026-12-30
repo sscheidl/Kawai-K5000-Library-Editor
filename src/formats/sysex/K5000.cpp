@@ -697,7 +697,10 @@ DecodedSingles decodeSingles(const Frame& f) {
         const bool gapless = count < static_cast<std::size_t>(kSinglesPerBank) && (*map >> count).none();
         const auto extra = lastPatch(body, offset);
         const std::string name = extra ? "\"" + extra->trimmedName() + "\"" : std::string();
-        if (extra && gapless && checksumsHold) {
+        // With the last two slots unmarked, one patch more is what a K5000 sends
+        // for a bank that holds slot 127 or 128, whatever gaps the others have.
+        const bool lastTwoUnmarked = !map->test(126) && !map->test(127);
+        if (extra && (gapless || lastTwoUnmarked) && checksumsHold) {
             sink.add(makeDiagnostic(
                 DiagnosticCode::SysexUnannouncedPatch, ValidationState::StructurallyAmbiguous, offset,
                 static_cast<std::int64_t>(count), static_cast<std::int64_t>(count + 1), name));

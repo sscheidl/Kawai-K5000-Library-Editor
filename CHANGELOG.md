@@ -20,6 +20,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   run on a K5000S: all steps pass, including Bank A sent as this application
   encodes it and read back byte-identical.
 
+- *Receive Bank* asks the instrument for slots 127 and 128 when the bank dump
+  holds one patch it does not place, and saves the answer behind the dump in
+  the same file, so the patch reaches its slot.
+
 ### Fixed
 
 - **Bank dumps from the instrument lost slots 127 and 128.** A K5000 does not

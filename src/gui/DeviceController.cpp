@@ -8,6 +8,9 @@
 #include <QFileInfo>
 #include <QThread>
 
+#include <algorithm>
+#include <span>
+
 namespace k5000::gui {
 
 using namespace k5000::library;
@@ -248,8 +251,9 @@ bool DeviceController::reportRequest(const device::SinglesReply& reply, const QS
 }
 
 bool DeviceController::keepDump(const device::SinglesReply& reply, const QString& suggestion,
-                                std::optional<SlotRef> placeAt, bool keepSourceSlots) {
-    const std::size_t count = reply.decoded.singles.size();
+                                std::optional<SlotRef> placeAt, bool keepSourceSlots,
+                                const sysex::Frame& also) {
+    const std::size_t count = reply.decoded.singles.size() + (also.empty() ? 0 : 1);
     say(tr("Received %1 bytes with %n preset(s).", nullptr, static_cast<int>(count)).arg(reply.frame.size()),
         count == 0);
     const QString file = captureFilePrompt ? captureFilePrompt(suggestion) : QString();
@@ -258,7 +262,9 @@ bool DeviceController::keepDump(const device::SinglesReply& reply, const QString
         return false;
     }
     // The bytes as they arrived - not decoded and encoded again.
-    const ExportResult written = writeNewFileExactly(reply.frame, toPath(file));
+    std::vector<std::uint8_t> bytes = reply.frame;
+    bytes.insert(bytes.end(), also.begin(), also.end());
+    const ExportResult written = writeNewFileExactly(bytes, toPath(file));
     if (!written.ok()) {
         say(tr("The dump was not saved: %1.").arg(toQString(written.message)), true);
         return false;
@@ -317,15 +323,54 @@ bool DeviceController::receiveBank(BankId bank, bool place) {
                         this, [this, bytes] { Q_EMIT progressed(tr("%1 bytes received").arg(bytes)); },
                         Qt::QueuedConnection);
                 });
-            return Completion([this, reply, bank, place, letter] {
+            // A K5000 marks neither slot 127 nor 128 in the dump it sends. With
+            // one patch behind the marked ones the dump does not say which of
+            // the two it is, so both are asked for: the one that answers with
+            // exactly that patch is saved behind the bank dump.
+            sysex::Frame last;
+            int lastSlot = -1;
+            const auto extra = std::find_if(
+                reply.decoded.diagnostics.begin(), reply.decoded.diagnostics.end(),
+                [](const Diagnostic& d) { return d.code == DiagnosticCode::SysexUnannouncedPatch; });
+            if (reply.outcome == device::RequestOutcome::Received &&
+                extra != reply.decoded.diagnostics.end() && extra->offset &&
+                *extra->offset < reply.frame.size()) {
+                const std::span<const std::uint8_t> patch(reply.frame.data() + *extra->offset,
+                                                          reply.frame.size() - *extra->offset - 1);
+                int answers = 0;
+                for (const int slot : {kSlotsPerBank - 2, kSlotsPerBank - 1}) {
+                    const device::SinglesReply one = session.requestSingle(deviceBank(bank), slot, &cancel_);
+                    if (one.outcome != device::RequestOutcome::Received) {
+                        continue;
+                    }
+                    ++answers;
+                    const std::size_t header = 9; // F0 40 cc 20 00 0A 00 BB NN
+                    if (one.frame.size() == header + patch.size() + 1 &&
+                        std::equal(patch.begin(), patch.end(), one.frame.begin() + header)) {
+                        last = one.frame;
+                        lastSlot = slot;
+                    }
+                }
+                if (answers != 1) {
+                    last.clear(); // both hold patches, or neither: the dump means something else
+                    lastSlot = -1;
+                }
+            }
+            return Completion([this, reply, bank, place, letter, last, lastSlot] {
                 if (!reportRequest(reply, tr("Bank %1 was not received").arg(letter))) {
                     return false;
+                }
+                if (lastSlot >= 0) {
+                    say(tr("The bank dump does not say where its last patch belongs; the instrument has it "
+                           "in %1%2. Saved with the dump.")
+                            .arg(letter)
+                            .arg(lastSlot + 1, 3, 10, QLatin1Char('0')));
                 }
                 const QString suggestion = QStringLiteral("K5000_Bank%1_%2.syx")
                                                .arg(letter)
                                                .arg(QDate::currentDate().toString(Qt::ISODate));
                 return keepDump(reply, suggestion, place ? std::optional(SlotRef{bank, 0}) : std::nullopt,
-                                true);
+                                true, last);
             });
         });
 }

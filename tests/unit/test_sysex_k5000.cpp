@@ -456,10 +456,14 @@ TEST_CASE("one patch more than the tone map marks is reported, not placed", "[sy
         CHECK(d.diagnostics[0].code == DiagnosticCode::SysexUnannouncedPatch);
         CHECK(d.diagnostics[0].detail == "\"Three\"");
     }
-    SECTION("not when the missing slot could lie between the marked ones") {
-        checkMalformed(withoutBit(3, 1)); // slots 1, 3 and 4 are marked
-        entries[2].slot = 5;
-        checkMalformed(withoutBit(9, 9)); // slots 1, 2 and 6 are marked
+    SECTION("also with gaps between the marked ones, as long as the last two slots are unmarked") {
+        const DecodedSingles d = decodeSingles(withoutBit(3, 1)); // slots 1, 3 and 4 are marked
+        CHECK(d.validationState == ValidationState::StructurallyAmbiguous);
+        CHECK(codes(d, DiagnosticCode::SysexUnannouncedPatch) == 1);
+    }
+    SECTION("not when a last slot is marked and the missing one could lie between") {
+        entries[2].slot = 127;
+        checkMalformed(withoutBit(9, 9)); // slots 1, 2 and 128 are marked
     }
     SECTION("not when it is damaged") {
         Frame f = withoutBit(127, 127);

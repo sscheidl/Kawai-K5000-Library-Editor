@@ -101,8 +101,11 @@ private:
     /// Asks before a send, and refuses if writing was switched off or the unit
     /// channel changed while the question was open.
     bool confirmed(const QString& question);
+    /// `also` is a second dump saved behind the first in the same file: the
+    /// slot a bank dump left open (see receiveBank).
     bool keepDump(const device::SinglesReply& reply, const QString& suggestion,
-                  std::optional<library::SlotRef> placeAt, bool keepSourceSlots);
+                  std::optional<library::SlotRef> placeAt, bool keepSourceSlots,
+                  const sysex::Frame& also = {});
     bool reportRequest(const device::SinglesReply& reply, const QString& what);
     bool reportSend(const device::SendResult& result, const QString& what);
     [[nodiscard]] QString portError() const;
