@@ -35,7 +35,11 @@ namespace k5000::device {
 struct SessionOptions {
     std::uint8_t channel = 0; ///< unit channel, 0..15 (shown as 1..16); anything else is refused
     WaitOptions oneDump{2000, 1000, 5, 16 * 1024, 64};
-    WaitOptions bankDump{60000, 3000, 5, 256 * 1024, 64};
+    /// Measured on a K5000S over WinMM (2026-12-30): the first bytes of a bank
+    /// dump arrive about 8 s after the request and then in 16 KiB pieces 5.2 s
+    /// apart, because the driver hands over full buffers. A full bank takes
+    /// about 45 s. The idle limit must cover such a gap.
+    WaitOptions bankDump{150000, 15000, 5, 256 * 1024, 64};
     WaitOptions writeReply{5000, 5000, 5, 64, 64};
 };
 

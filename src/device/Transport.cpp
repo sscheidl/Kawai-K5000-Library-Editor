@@ -131,7 +131,14 @@ WaitResult Receiver::collect(const std::function<Verdict(const sysex::Frame&)>& 
             return finish(WaitOutcome::PortError);
         }
         if (!buffer.empty()) {
-            lastByte = clock_.nowMs();
+            // Real-time bytes (F8..FF) do not count as activity: a K5000 sends
+            // Active Sensing (FE) every 270 ms while idle, which would otherwise
+            // keep the idle limit from ever being reached.
+            const bool data =
+                std::any_of(buffer.begin(), buffer.end(), [](std::uint8_t b) { return b < 0xF8; });
+            if (data) {
+                lastByte = clock_.nowMs();
+            }
             result.bytesReceived += buffer.size();
             assembler.feed(buffer);
             for (auto& report : assembler.takeReports()) {

@@ -6,6 +6,22 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added — MIDI from the command line, and first results on a K5000S
+
+- `k5000cli midi-identify`, `midi-get` (one Single or a bank to a new `.SYX`),
+  `midi-send --experimental` (Single dumps of a `.SYX`, byte for byte) and
+  `midi-raw` (send bytes, list what comes back), for scripted hardware tests.
+- First measurements on a K5000S with ME-1 (2026-12-30): identity, receiving a
+  Single and a bank, and sending a Single and a bank all work, with byte-
+  identical read-back. See `docs/HARDWARE_ACCEPTANCE.md`.
+
+### Fixed
+
+- **Receiving a bank ended with "no reply" on the real instrument.** The dump
+  starts 5-8 s after the request and arrives in pieces 5 s apart; the idle
+  limit was 3 s. It is now 15 s (overall 150 s).
+- Active Sensing from the instrument no longer counts as activity, so the idle
+  limit works while a K5000 is connected.
 ### Added — the K5000 on a real MIDI port (decision Q9)
 
 - **SysEx page (Windows):** choose the MIDI input and output, connect, and
