@@ -98,6 +98,9 @@ private:
                std::function<Completion(device::K5000Session&)> work);
     void say(const QString& line, bool warning = false);
     bool refuse(const QString& why);
+    /// Asks before a send, and refuses if writing was switched off or the unit
+    /// channel changed while the question was open.
+    bool confirmed(const QString& question);
     bool keepDump(const device::SinglesReply& reply, const QString& suggestion,
                   std::optional<library::SlotRef> placeAt, bool keepSourceSlots);
     bool reportRequest(const device::SinglesReply& reply, const QString& what);
@@ -109,6 +112,10 @@ private:
     device::SteadyClock clock_;
     device::CancelToken cancel_;
     QThread* thread_ = nullptr;
+    /// Counts Library resets (new or opened project). A dump requested for one
+    /// project is saved, but never placed in another.
+    quint64 projectEpoch_ = 0;
+    quint64 startedInEpoch_ = 0;
 };
 
 } // namespace k5000::gui

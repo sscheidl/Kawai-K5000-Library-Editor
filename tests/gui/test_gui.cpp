@@ -322,6 +322,9 @@ private Q_SLOTS:
     void presetsAreReceivedFromTheInstrument();
     void aDumpStartedAtTheInstrumentIsReceivedAndWaitingCanBeCancelled();
     void sendingNeedsTheSwitchAndAConfirmation();
+    void disablingWritingWhileConfirmingRefusesSend();
+    void cancellingBeforeTheWorkerStartsSendsNoDump();
+    void switchingProjectsDuringReceiveDoesNotPlaceInTheNewProject();
     void screenshot();
 };
 
@@ -2453,6 +2456,65 @@ void GuiTest::sendingNeedsTheSwitchAndAConfirmation() {
     const auto before = k->received().size();
     QVERIFY(!s.window.device().sendBank(BankId::D, false));
     QCOMPARE(k->received().size(), before);
+}
+
+void GuiTest::disablingWritingWhileConfirmingRefusesSend() {
+    Session s;
+    FakeK5000Port* k = plugInFakeK5000(s.window);
+    selectLibraryRows(s.window.libraryPanel(), {"WarmPad"});
+    QVERIFY(s.window.controller().placeAt(s.window.libraryPanel()->selectedPresets(), {BankId::A, 3}));
+    s.window.controller().setBankWritingEnabled(true);
+    s.window.sendConfirmPrompt = [&](const QString&) {
+        s.window.controller().setBankWritingEnabled(false);
+        return true;
+    };
+
+    QSignalSpy finished(&s.window.device(), &DeviceController::finished);
+    if (s.window.device().sendSlot({BankId::A, 3}, false)) {
+        QVERIFY(finished.wait(5000));
+    }
+    QVERIFY(k->received().empty());
+}
+
+void GuiTest::cancellingBeforeTheWorkerStartsSendsNoDump() {
+    Session s;
+    FakeK5000Port* k = plugInFakeK5000(s.window);
+    selectLibraryRows(s.window.libraryPanel(), {"WarmPad"});
+    QVERIFY(s.window.controller().placeAt(s.window.libraryPanel()->selectedPresets(), {BankId::A, 3}));
+    s.window.controller().setBankWritingEnabled(true);
+    s.window.sendConfirmPrompt = [](const QString&) { return true; };
+
+    DeviceController& device = s.window.device();
+    QObject::connect(&device, &DeviceController::stateChanged, &device, [&] {
+        if (device.busy()) {
+            device.cancel();
+        }
+    });
+    QSignalSpy finished(&device, &DeviceController::finished);
+    if (device.sendBank(BankId::A, false)) {
+        QVERIFY(finished.wait(5000));
+    }
+    QVERIFY(k->received().empty());
+}
+
+void GuiTest::switchingProjectsDuringReceiveDoesNotPlaceInTheNewProject() {
+    Session s(false);
+    FakeK5000Port* k = plugInFakeK5000(s.window);
+    k->singles[{k5000::sysex::SingleBank::D, 41}] = s.corpus.padPayload;
+    const QString file = qpath(s.corpus.dir.path() / "incoming.syx");
+    s.window.device().captureFilePrompt = [&](const QString&) { return file; };
+
+    QSignalSpy finished(&s.window.device(), &DeviceController::finished);
+    QSignalSpy imported(&s.window.controller(), &AppController::importFinished);
+    QVERIFY(s.window.device().receiveBank(BankId::D, true));
+    // Both calls run before the queued device completion can reach the GUI thread.
+    QVERIFY(s.window.newProject());
+    QVERIFY(finished.wait(5000));
+    QVERIFY(QFileInfo::exists(file));
+    if (s.window.controller().importRunning()) {
+        QVERIFY(imported.wait(5000));
+    }
+    QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::D), 0);
 }
 
 void GuiTest::screenshot() {

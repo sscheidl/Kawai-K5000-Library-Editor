@@ -78,19 +78,26 @@ bool EngineMidiPort::open(std::optional<std::size_t> input, std::optional<std::s
         setError("no such MIDI port; read the port list again");
         return false;
     }
-    {
-        const std::lock_guard lock(inbox_->mutex);
-        inbox_->bytes.clear();
-        inbox_->lost = false;
-        inbox_->gone = false;
-        inbox_->detail.clear();
+    if (needsClose_) {
+        // A failed open or close leaves the engine in a state only close() ends.
+        (void)transport_->close();
+        needsClose_ = false;
     }
-    // The handlers hold the inbox, not this object: the engine may still call
-    // one for a moment after it was replaced.
+    // Every connection gets its own inbox. The handlers hold the inbox, not
+    // this object: the engine may still call an old one for a moment after it
+    // was replaced, and that must not reach the new connection.
+    inbox_ = std::make_shared<Inbox>();
     transport_->set_stream_event_handler([inbox = inbox_](const eng::MidiStreamEvent& event) {
         const std::lock_guard lock(inbox->mutex);
         if (const auto* message = std::get_if<eng::NativeMidiMessage>(&event.payload)) {
             if (const auto* midi1 = std::get_if<eng::Midi1NativeMessage>(&message->data)) {
+                if (inbox->bytes.size() + midi1->bytes.size() > kInboxLimit) {
+                    // Nobody reads while no exchange runs; do not grow without end.
+                    std::vector<std::uint8_t>().swap(inbox->bytes);
+                    inbox->lost = true;
+                    inbox->detail = "too much arrived unread";
+                    return;
+                }
                 inbox->bytes.insert(inbox->bytes.end(), midi1->bytes.begin(), midi1->bytes.end());
             }
         } else if (const auto* loss = std::get_if<eng::MidiDataLossEvent>(&event.payload)) {
@@ -117,6 +124,7 @@ bool EngineMidiPort::open(std::optional<std::size_t> input, std::optional<std::s
     }
     if (const auto opened = transport_->open(request); !opened) {
         setError(describe(opened.error()));
+        needsClose_ = true;
         transport_->set_stream_event_handler({});
         transport_->set_endpoint_change_handler({});
         return false;
@@ -135,6 +143,7 @@ void EngineMidiPort::close() {
     receiving_ = false;
     if (const auto closed = transport_->close(); !closed) {
         setError(describe(closed.error()));
+        needsClose_ = true;
     }
     transport_->set_stream_event_handler({});
     transport_->set_endpoint_change_handler({});

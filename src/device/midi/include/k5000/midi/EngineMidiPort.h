@@ -56,7 +56,11 @@ private:
 
     std::unique_ptr<taureon::midi::IMidiTransport> transport_;
     std::string backendName_;
+    /// More than a full bank dump several times over; reached only when
+    /// nothing reads for a long time.
+    static constexpr std::size_t kInboxLimit = 1024 * 1024;
     std::shared_ptr<Inbox> inbox_ = std::make_shared<Inbox>();
+    bool needsClose_ = false;
     std::vector<taureon::midi::MidiEndpointDescriptor> inputs_;
     std::vector<taureon::midi::MidiEndpointDescriptor> outputs_;
     std::vector<std::string> inputNames_;

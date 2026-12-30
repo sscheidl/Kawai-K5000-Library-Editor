@@ -77,6 +77,10 @@ SinglesReply K5000Session::requestSingle(sysex::SingleBank bank, int slot, const
     }
     Receiver receiver(transport_, clock_);
     reply.staleDiscarded = receiver.drain(options_.oneDump.maxFrameSize).size();
+    if (cancel != nullptr && cancel->cancelled.load()) {
+        reply.outcome = RequestOutcome::Cancelled;
+        return reply;
+    }
     const PortStatus sent = transport_.send(sysex::oneSingleRequest(options_.channel, bank, slot));
     if (sent != PortStatus::Ok) {
         reply.outcome = RequestOutcome::PortError;
@@ -117,6 +121,10 @@ SinglesReply K5000Session::requestSingleBank(sysex::SingleBank bank, const Cance
     }
     Receiver receiver(transport_, clock_);
     reply.staleDiscarded = receiver.drain(options_.bankDump.maxFrameSize).size();
+    if (cancel != nullptr && cancel->cancelled.load()) {
+        reply.outcome = RequestOutcome::Cancelled;
+        return reply;
+    }
     const PortStatus sent = transport_.send(sysex::singleBlockRequest(options_.channel, bank));
     if (sent != PortStatus::Ok) {
         reply.outcome = RequestOutcome::PortError;
@@ -220,6 +228,12 @@ SendResult K5000Session::sendFrame(const Frame& frame, bool waitForReply, const 
     SendResult result;
     Receiver receiver(transport_, clock_);
     (void)receiver.drain(options_.writeReply.maxFrameSize);
+    if (cancel != nullptr && cancel->cancelled.load()) {
+        // Cancelled before the first byte: the instrument keeps what it has.
+        result.outcome = SendOutcome::Refused;
+        result.message = "cancelled before anything was sent";
+        return result;
+    }
     const PortStatus sent = transport_.send(frame);
     if (sent != PortStatus::Ok) {
         result.outcome = SendOutcome::PortError;
