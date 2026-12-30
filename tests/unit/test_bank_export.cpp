@@ -100,12 +100,12 @@ TEST_CASE("the import message says which dump holds more than it announces", "[s
     const auto two = makeSingle("Two", {{false, 401}});
     const auto three = makeSingle("Three", {{false, 402}});
     const auto clean = sysex::encodeSingleBlock(0, sysex::SingleBank::A, {{0, one}}).frame;
-    // Bank D marks slots 1 and 2 of three, bank E slots 1 and 3: a gap, so the
-    // missing slot may be the one in between.
+    // Bank D marks slots 1 and 2 of three. Bank E marks slots 1 and 128 and holds
+    // one patch more: with a last slot marked, the missing one may lie in between.
     auto last = sysex::encodeSingleBlock(0, sysex::SingleBank::D, {{0, one}, {1, two}, {2, three}}).frame;
     last[8] = 0x03;
-    auto gap = sysex::encodeSingleBlock(0, sysex::SingleBank::E, {{0, one}, {1, two}, {2, three}}).frame;
-    gap[8] = 0x05;
+    auto gap = sysex::encodeSingleBlock(0, sysex::SingleBank::E, {{0, one}, {1, two}, {127, three}}).frame;
+    gap[8] = 0x01;
     auto stray = sysex::encodeSingleBlock(0, sysex::SingleBank::F, {{0, one}}).frame;
     stray.insert(stray.end() - 1, 0x00);
 

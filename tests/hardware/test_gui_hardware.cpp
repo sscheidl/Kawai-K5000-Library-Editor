@@ -24,6 +24,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <array>
 #include <memory>
 
 using namespace k5000::gui;
@@ -52,6 +53,7 @@ private Q_SLOTS:
     void sendSlotIsConfirmedAndReadsBackUnchanged();
     void receiveBankPlacesEveryPreset();
     void sendBankIsConfirmedAndReadsBackUnchanged();
+    void aBankWithOneUnmarkedLastPatchIsCompleted();
 
 private:
     /// Clicks `button` and waits for the exchange; false if it never ended.
@@ -241,6 +243,36 @@ void GuiHardwareTest::sendBankIsConfirmedAndReadsBackUnchanged() {
     }
     QCOMPARE(after.size(), bank_.size());
     QVERIFY2(after == bank_, "Bank A in the instrument is not what it was; restore it from your backup");
+}
+
+// K5000_HW_LAST_SLOT_BANK names a bank (A, D, E or F) that holds exactly one of
+// its slots 127 and 128: the dump does not say which, and the page asks.
+void GuiHardwareTest::aBankWithOneUnmarkedLastPatchIsCompleted() {
+    const QString letter = qEnvironmentVariable("K5000_HW_LAST_SLOT_BANK");
+    const int index = QStringLiteral("ADEF").indexOf(letter);
+    if (letter.size() != 1 || index < 0) {
+        QSKIP("No bank named in K5000_HW_LAST_SLOT_BANK.");
+    }
+    const BankId bank =
+        std::array{BankId::A, BankId::D, BankId::E, BankId::F}[static_cast<std::size_t>(index)];
+    QVERIFY(window_->newProject());
+    if (bank == BankId::E || bank == BankId::F) {
+        window_->setMe1Enabled(true);
+    }
+    panel_->setAddress({bank, 0});
+    panel_->placeBox()->setChecked(true);
+    bool ok = false;
+    nextFile(QStringLiteral("last_slot_bank.syx"));
+    QVERIFY(run(panel_->receiveBankButton(), 180000, &ok));
+    QVERIFY(ok);
+    waitUntilImported();
+    QVERIFY(
+        panel_->log()->toPlainText().contains(QStringLiteral("does not say where its last patch belongs")));
+    const auto& workspace = window_->controller().workspace();
+    const bool in127 = workspace.at(SlotRef{bank, 126}) != nullptr;
+    const bool in128 = workspace.at(SlotRef{bank, 127}) != nullptr;
+    qInfo() << "placed in slot 127:" << in127 << " in slot 128:" << in128;
+    QVERIFY(in127 != in128);
 }
 
 QTEST_MAIN(GuiHardwareTest)

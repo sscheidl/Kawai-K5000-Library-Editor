@@ -178,8 +178,10 @@ way the sources say a K5000 does - that is what hardware must confirm first.
   One K5000S on one interface took a whole bank this way without loss.
 - **A bank dump does not say whether a single last patch is slot 127 or 128.**
   The K5000 marks neither in the dumps it sends. Two such patches are read as
-  127 and 128; one alone is reported and left out - receive that slot on its
-  own. This also applies to `.SYX` files made from such dumps.
+  127 and 128. With one alone, *Receive Bank* asks the instrument for both
+  slots and saves the one that answers behind the bank dump in the same file,
+  so it is placed. A `.SYX` file that holds only such a bank dump (from another
+  program, or from `k5000cli midi-get`) still leaves that patch out.
 - **How many ADD sources a bank can hold is not checked** before a bank is
   sent (one source says 137); the instrument may answer "memory full".
 - **The instrument ignores requests while it is busy.** A request sent during
