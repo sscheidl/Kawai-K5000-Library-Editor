@@ -658,6 +658,15 @@ reply either. One Single dump and a bank dump sent to it are each answered with
 instrument sends Active Sensing (`FE`) every 270 ms. The bank request was
 answered with and without the trailing `00`.
 
+Bank D of the same instrument (2026-12-30): the dump announces 126 patches in
+its tone map and carries 508 more bytes after the last of them. Slots 127 and
+128, which the map leaves out, each answer a one-Single request with 254 bytes
+of patch data named `--------`; two of those are the 508 bytes. So the bytes
+the decoder reports as left over are, in this dump, two patches the map does
+not announce (`HardwareObserved` for this one bank; why the map leaves them
+out is not known). One patch of that bank has a wrong ADD wave kit checksum in
+the instrument itself.
+
 Behaviour (`Hypothesis`, ED): a request for an empty slot gets no reply; dumps
 go to RAM only; making RAM permanent is a separate remote "backup" command
 that acts on all patches. **This version sends no backup, reset, mode change or

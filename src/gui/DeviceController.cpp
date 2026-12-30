@@ -220,9 +220,9 @@ bool DeviceController::identify() {
                     true);
                 return false;
             }
-            // How the reply is read rests on one source (docs/FORMAT_NOTES.md).
-            say(tr("The instrument answered: %1, ME-1 %2 (as this version reads the reply; not confirmed "
-                   "on hardware).")
+            // Seen on a K5000S with ME-1; the W and R values rest on one source
+            // (docs/FORMAT_NOTES.md).
+            say(tr("The instrument answered: %1, ME-1 %2.")
                     .arg(modelName(identity->model),
                          identity->me1Installed ? tr("installed") : tr("not installed")));
             Q_EMIT identified(modelName(identity->model), identity->me1Installed);

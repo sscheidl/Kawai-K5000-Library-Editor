@@ -15,6 +15,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Single and a bank, and sending a Single and a bank all work, with byte-
   identical read-back. See `docs/HARDWARE_ACCEPTANCE.md`.
 
+- `k5000_gui_hardware_tests` drives the real SysEx page against a K5000 named
+  by `K5000_HW_MIDI_IN` / `K5000_HW_MIDI_OUT` and skips itself otherwise. First
+  run on a K5000S: all steps pass, including Bank A sent as this application
+  encodes it and read back byte-identical.
+
 ### Fixed
 
 - **Receiving a bank ended with "no reply" on the real instrument.** The dump
@@ -22,6 +27,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   limit was 3 s. It is now 15 s (overall 150 s).
 - Active Sensing from the instrument no longer counts as activity, so the idle
   limit works while a K5000 is connected.
+- **The limits for one Single were too tight** (1 s idle, 2 s overall): a Single
+  of 2854 bytes took 0.92 s, and a larger one would have ended as "no reply".
+  Now 4 s and 8 s.
+- The SysEx page no longer calls the identity reply unconfirmed.
 - From the independent review of 2026-12-30 (`docs/REVIEW_2026-12-30_MIDI.md`):
   - **Cancel before the first byte now prevents the send** (and the request);
     before, a cancelled bank dump could still go out.

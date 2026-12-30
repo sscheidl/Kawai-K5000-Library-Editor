@@ -34,7 +34,10 @@ namespace k5000::device {
 
 struct SessionOptions {
     std::uint8_t channel = 0; ///< unit channel, 0..15 (shown as 1..16); anything else is refused
-    WaitOptions oneDump{2000, 1000, 5, 16 * 1024, 64};
+    /// A Single arrives in one piece when it is complete (WinMM): 2854 bytes
+    /// took 0.92 s on a K5000S, and a Single with six ADD sources is about twice
+    /// that. The limits must cover the whole dump, not a gap between bytes.
+    WaitOptions oneDump{8000, 4000, 5, 16 * 1024, 64};
     /// Measured on a K5000S over WinMM (2026-12-30): the first bytes of a bank
     /// dump arrive about 8 s after the request and then in 16 KiB pieces 5.2 s
     /// apart, because the driver hands over full buffers. A full bank takes
