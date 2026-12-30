@@ -96,7 +96,8 @@ SinglesReply K5000Session::requestSingle(sysex::SingleBank bank, int slot, const
     reply.port = wait.port;
     reply.ignored = wait.ignored.size();
     if (reply.outcome == RequestOutcome::Received) {
-        reply.decoded = sysex::decodeSingles(wait.accepted.front());
+        reply.frame = wait.accepted.front();
+        reply.decoded = sysex::decodeSingles(reply.frame);
     }
     return reply;
 }
@@ -135,7 +136,8 @@ SinglesReply K5000Session::requestSingleBank(sysex::SingleBank bank, const Cance
     reply.port = wait.port;
     reply.ignored = wait.ignored.size();
     if (reply.outcome == RequestOutcome::Received) {
-        reply.decoded = sysex::decodeSingles(wait.accepted.front());
+        reply.frame = wait.accepted.front();
+        reply.decoded = sysex::decodeSingles(reply.frame);
     } else if (wait.bytesReceived > 0 && reply.outcome == RequestOutcome::NoReply) {
         reply.message = "part of a dump arrived (" + std::to_string(wait.bytesReceived) +
                         " bytes) but it did not complete; nothing was kept";

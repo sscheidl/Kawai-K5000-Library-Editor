@@ -60,7 +60,7 @@ behind it.
 | Single SysEx (one and bank dump) | required | `Observed`; the documented bank layout holds for 20 of 34 corpus dumps | `Experimental` | `Experimental` | `Experimental` (KA1/KAA ↔ SysEx, framing only) |
 | KC1 / KCA (multi) | required | size and checksum `GoldenTested`, fields `Hypothesis` | `GoldenTested` | `Unsupported` (KC1 = byte-exact slice of a KCA) | `Unsupported` |
 | Multi SysEx | only if verifiable | bank dump `GoldenTested`, one-Multi dump `Hypothesis` | `Experimental` | `Experimental` (wraps KC1/KCA bytes) | n/a |
-| K5000 dump protocol | E4 codecs + fake transport | `Hypothesis` / `Observed` | `Experimental` | `Experimental` | n/a — no real MIDI port |
+| K5000 dump protocol | E4 codecs, fake transport, real MIDI port (Windows) | `Hypothesis` / `Observed` | `Experimental` | `Experimental` | not yet - nothing sent to or received from a K5000 |
 | KRA (arpeggio) | pass-through only | `Observed` (3 public and 5 corpus files, all 1824 bytes) | `Unsupported` | `Unsupported` | n/a |
 | FAT12 / 1.44 MB IMG | required | `GoldenTested` (15 corpus images) | `GoldenTested` | `Experimental` | n/a |
 | Bank capacity model | required | `VerifiedAgainstCorpus` | `Unsupported` | n/a | n/a |
@@ -722,8 +722,10 @@ files, 1824 bytes each, not 7-bit, no parser anywhere - pass-through only).
 | 128 slots and 131 072 bytes (`0x20000`) per bank, A/D/E/F alike | KAA layout (`GoldenTested`); a replacement board "ME-256k-16" = 256 KiB for two banks; no source gives a different limit |
 | Without an ME-1, writing to E/F answers `45` (no expansion) | KK, KS (`Hypothesis`) |
 
-The application cannot detect an ME-1 (there is no MIDI port); the user says
-whether one is installed, and only then are banks E and F shown. The PCM wave
+The application does not decide by itself whether an ME-1 is installed: the user
+says so, and only then are banks E and F shown. *Identify Instrument* on the
+SysEx page reports the ME-1 byte of the identity reply, but how that reply is
+read is a `Hypothesis` (one source), so it switches nothing. The PCM wave
 numbers 341..511 seen in A/D/E/F patches match ED's statement that bank B uses
 0-340.
 
@@ -834,8 +836,10 @@ Currently in force:
   off until enabled for the session.
 - **No Multi writer, no KRA parser.** Only byte-exact slices and SysEx framing
   of existing Multi bytes.
-- **No real MIDI port.** The protocol runs against a fake transport only; a port
-  adapter waits for the owner's decision (issue 3, E4).
+- **The real MIDI port is untried on hardware.** The protocol is tested against
+  a simulated instrument; the port (TAUREON MIDI Engine, WinMM, decision Q9) has
+  listed this machine's ports and nothing more. No byte has gone to or come from
+  a K5000.
 - **Nothing is `HardwareVerified`.** No generated file has been loaded on a real
   K5000S.
 

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "AppController.h"
+#include "DeviceController.h"
+#include "DevicePanel.h"
 #include "Panels.h"
 
 #include <QMainWindow>
@@ -39,6 +41,8 @@ public:
     [[nodiscard]] InspectorPanel* inspector() const noexcept { return inspector_; }
     [[nodiscard]] MultisPanel* multisPanel() const noexcept { return multisPanel_; }
     [[nodiscard]] SettingsPanel* settingsPanel() const noexcept { return settingsPanel_; }
+    [[nodiscard]] DeviceController& device() noexcept { return device_; }
+    [[nodiscard]] DevicePanel* devicePanel() const noexcept { return devicePanel_; }
 
     void setBankLayout(BankLayout layout);
     [[nodiscard]] BankLayout bankLayout() const noexcept { return bankLayout_; }
@@ -146,6 +150,9 @@ public:
     std::function<QStringList()> multiFilesPrompt;
     /// Replaceable for tests: asks whether to save unsaved image edits.
     std::function<UnsavedChoice()> unsavedImagePrompt;
+    /// Replaceable for tests: confirms sending to the instrument, given what
+    /// the send will overwrite.
+    std::function<bool(const QString& what)> sendConfirmPrompt;
     /// Replaceable for tests: what to do with a KAA dropped on a bank slot.
     std::function<KaaDropChoice(const QString& file, library::SlotRef target)> kaaDropPrompt;
 
@@ -158,7 +165,7 @@ public:
     /// Replaceable for tests: shows files that could not be extracted.
     std::function<void(const QString& summary, const QStringList& details)> extractionReport;
 
-    enum class Destination { Singles = 0, DiskImages = 1, Multis = 2, Settings = 3 };
+    enum class Destination { Singles = 0, DiskImages = 1, Multis = 2, Settings = 3, SysEx = 4 };
     /// Show a destination and add it to the navigation history.
     void showDestination(Destination destination);
     [[nodiscard]] Destination destination() const noexcept { return destination_; }
@@ -230,6 +237,8 @@ private:
     void presentDestination(Destination destination);
 
     AppController controller_;
+    DeviceController device_{controller_};
+    DevicePanel* devicePanel_ = nullptr;
     DiskImagePanel* diskPanel_ = nullptr;
     MultisPanel* multisPanel_ = nullptr;
     SettingsPanel* settingsPanel_ = nullptr;

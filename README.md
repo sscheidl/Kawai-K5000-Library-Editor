@@ -33,9 +33,14 @@ KC1, SysEx) shown read-only with what each section plays; Deep Extract from an
 image; and the K5000 dump protocol, tested against a simulated instrument.
 Each of these writers is `Experimental` and off until switched on for the session.
 
-What it does **not** do yet: talk to a real MIDI port (the protocol waits for a
-transport chosen separately), write or edit a Multi, change any part of a preset
-other than its name, or read KRA files. Nothing has been tested on a real K5000.
+On Windows it also talks to the K5000 over MIDI (SysEx page): receive one Single
+or a whole bank into a `.SYX` file and the Library, and send a workspace slot or
+bank to the instrument's working memory, behind the same switch. The MIDI port
+is the TAUREON MIDI Engine (decision Q9).
+
+What it does **not** do yet: write or edit a Multi, change any part of a preset
+other than its name, or read KRA files. Nothing has been tested on a real K5000 -
+no file loaded, no byte exchanged over MIDI.
 Against the private corpus, 32 of the 33 golden tests pass; the last one needs
 mtools and is skipped on Windows.
 See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).

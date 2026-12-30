@@ -117,9 +117,15 @@ step removes the temporary file and reports why.
   only Valid payloads; decoders report and never repair.
 - `src/device` - the transport contract (`Transport`, `Clock`), a deterministic
   `FakeTransport`/`FakeClock`, the bounded `Receiver`, and `K5000Session` (the
-  dump protocol). There is deliberately no real port adapter: issue 3 leaves the
-  MIDI backend to a separate decision, and a future adapter only has to
-  implement `Transport::send/poll`.
+  dump protocol). `MidiPort` is a `Transport` that can also list and open the
+  system's ports. `src/device/midi` implements it as `EngineMidiPort` over the
+  TAUREON MIDI Engine's `IMidiTransport` (decision Q9); `k5000::midi` always
+  provides `makeSystemMidiPort()`, which returns null in a build without the
+  engine. The engine's types stay inside `src/device/midi`.
+- `src/gui/DeviceController` - one exchange with the instrument at a time on a
+  worker thread; results are handled on the GUI thread. A received dump becomes
+  a file first and is then imported through `AppController`, so there is no
+  second way for a preset to enter the Library.
 - `src/library/BankExport.cpp` - workspace bank → KAA or SysEx file, slot →
   SysEx file, through `writeNewFileExactly`. The importer reads `.SYX` Singles
   (container `SyxDump`, with bank letter and slot).
@@ -200,13 +206,13 @@ switched on experimental image writing for the session (decision Q4).
 ## MIDI / SysEx headroom
 
 By [decision Q8](OPEN_QUESTIONS.md) the K5000 SysEx protocol is part of
-Version 1 (stage E4), no longer Version 1.5. Nothing of it exists yet, and
-nothing in the model may make it impossible. The split to keep:
+Version 1 (stage E4), no longer Version 1.5. The split that was kept, and that
+further work must keep:
 
 - **Codecs** - SysEx framing, bank/slot addressing, checksums, tone maps - are
   format code: a `src/formats/sysex` sibling of `ka1`/`kaa`, pure functions over
   bytes, tested without any port.
 - **Transport** - sending and receiving - sits behind an interface with a
-  deterministic fake implementation for tests. The real adapter is chosen by a
-  separate owner decision and is not part of this repository yet. No second
+  deterministic fake implementation for tests. The real adapter is the owner's
+  TAUREON MIDI Engine (decision Q9), fetched and pinned, not copied. No second
   general-purpose MIDI engine is written here.

@@ -51,6 +51,8 @@ std::string_view toString(RequestOutcome outcome) noexcept;
 
 struct SinglesReply {
     RequestOutcome outcome = RequestOutcome::NoReply;
+    /// The dump exactly as it arrived, 0xF0 to 0xF7; empty unless Received.
+    sysex::Frame frame;
     sysex::DecodedSingles decoded;
     std::size_t staleDiscarded = 0; ///< messages already waiting before the request
     std::size_t ignored = 0;        ///< other messages that arrived during the wait

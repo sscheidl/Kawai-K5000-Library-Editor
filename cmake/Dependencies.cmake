@@ -80,3 +80,51 @@ function(k5000_provide_json)
     set(JSON_Install OFF CACHE INTERNAL "")
     FetchContent_MakeAvailable(nlohmann_json)
 endfunction()
+
+# ---------------------------------------------------------------------------
+# TAUREON MIDI Engine - the real MIDI port (OPEN_QUESTIONS Q8, decided
+# 2026-12-30)
+#
+# The owner's own MIT-licensed engine, built from the TAUREON Synth Tool V4
+# sources: the Qt-free core and its WinMM transport, nothing else of that
+# project. It promises no source compatibility between revisions, so it is
+# pinned to one commit; moving the pin is a deliberate, committed change.
+#
+# Windows only: the engine has no transport for another system. Elsewhere, and
+# with K5000_ENABLE_MIDI=OFF, the application builds without a MIDI port and
+# says so on its SysEx page.
+# ---------------------------------------------------------------------------
+set(K5000_MIDI_ENGINE_REVISION "d96d252cead0457d18d1b9df17f3cbf16d9b48a0" CACHE STRING
+    "Pinned commit of the TAUREON MIDI Engine")
+if(WIN32)
+    option(K5000_ENABLE_MIDI "Build the real MIDI port (TAUREON MIDI Engine, WinMM)" ON)
+else()
+    set(K5000_ENABLE_MIDI OFF)
+endif()
+
+function(k5000_provide_midi_engine)
+    if(NOT K5000_ENABLE_MIDI)
+        message(STATUS "MIDI: no port in this build")
+        return()
+    endif()
+    message(STATUS "MIDI: fetching TAUREON MIDI Engine ${K5000_MIDI_ENGINE_REVISION}")
+    # Only the engine and its WinMM transport: no product application, no
+    # Windows MIDI Services transport (it needs a preview SDK).
+    set(TAUREON_BUILD_PRODUCT_APP OFF CACHE BOOL "" FORCE)
+    set(TAUREON_BUILD_WINMM_TRANSPORT ON CACHE BOOL "" FORCE)
+    set(TAUREON_ENABLE_WMS_TRANSPORT OFF CACHE BOOL "" FORCE)
+    set(exclude "")
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+        set(exclude EXCLUDE_FROM_ALL) # keeps its install rules out of ours
+    endif()
+    FetchContent_Declare(taureon_midi_engine
+        GIT_REPOSITORY https://github.com/sscheidl/TAUREON-Synth-Tool-V4.git
+        GIT_TAG        ${K5000_MIDI_ENGINE_REVISION}
+        ${exclude})
+    FetchContent_MakeAvailable(taureon_midi_engine)
+    if(NOT TARGET TaureonMidiEngine::WinmmTransport)
+        message(FATAL_ERROR
+            "The TAUREON MIDI Engine at ${K5000_MIDI_ENGINE_REVISION} did not provide its WinMM "
+            "transport. Configure with -DK5000_ENABLE_MIDI=OFF to build without a MIDI port.")
+    endif()
+endfunction()

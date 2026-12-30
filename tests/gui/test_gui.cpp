@@ -7,6 +7,7 @@
 #include "MainWindow.h"
 #include "TempDir.h"
 #include "Theme.h"
+#include "k5000/device/MidiPort.h"
 #include "k5000/fat12/Writer.h"
 #include "k5000/ka1/Layout.h"
 #include "k5000/kaa/Bank.h"
@@ -22,6 +23,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QPlainTextEdit>
+#include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
@@ -34,6 +37,8 @@
 #include <QWheelEvent>
 #include <optional>
 
+#include <map>
+#include <mutex>
 using namespace k5000;
 using namespace k5000::gui;
 using namespace k5000::library;
@@ -131,6 +136,115 @@ QString nameAt(MainWindow& window, BankId bank, int slot) {
 
 /// A window that is shown and active, so focus-dependent actions behave as
 /// they do for a user.
+/// A scripted K5000 behind a MIDI port: it answers requests from its memory on
+/// its unit channel and records everything sent to it. No real port is opened.
+class FakeK5000Port final : public k5000::device::MidiPort {
+public:
+    using SingleBank = k5000::sysex::SingleBank;
+    using Frame = k5000::sysex::Frame;
+
+    std::uint8_t channel = 0;
+    std::map<std::pair<SingleBank, int>, std::vector<std::uint8_t>> singles;
+    bool repliesToWrites = false;
+    std::uint8_t writeReplyCode = 0x40;
+    bool openFails = false;
+
+    [[nodiscard]] std::vector<Frame> received() {
+        const std::lock_guard lock(mutex_);
+        return received_;
+    }
+    /// As if a dump were started at the instrument's panel.
+    void push(const Frame& frame) {
+        const std::lock_guard lock(mutex_);
+        inbox_.insert(inbox_.end(), frame.begin(), frame.end());
+    }
+
+    std::string backendName() const override { return "scripted K5000"; }
+    bool refresh() override { return true; }
+    const std::vector<std::string>& inputs() const override { return inputs_; }
+    const std::vector<std::string>& outputs() const override { return outputs_; }
+    bool open(std::optional<std::size_t> input, std::optional<std::size_t> output) override {
+        open_ = !openFails;
+        in_ = open_ && input.has_value();
+        out_ = open_ && output.has_value();
+        return open_;
+    }
+    void close() override { open_ = in_ = out_ = false; }
+    bool isOpen() const override { return open_; }
+    bool canSend() const override { return out_; }
+    bool canReceive() const override { return in_; }
+    std::string lastError() const override { return "the port is in use"; }
+
+    k5000::device::PortStatus send(std::span<const std::uint8_t> bytes) override {
+        const std::lock_guard lock(mutex_);
+        const Frame f(bytes.begin(), bytes.end());
+        received_.push_back(f);
+        const auto reply = [this](const Frame& r) { inbox_.insert(inbox_.end(), r.begin(), r.end()); };
+        if (f.size() == 6 && f[1] == 0x7E) {
+            reply({0xF0, 0x7E, channel, 0x06, 0x02, 0x40, 0x00, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x00, 0x01,
+                   0xF7});
+            return k5000::device::PortStatus::Ok;
+        }
+        const k5000::sysex::Classified c = k5000::sysex::classify(f);
+        if (c.channel != channel) {
+            return k5000::device::PortStatus::Ok; // another unit: silence
+        }
+        using k5000::sysex::MessageType;
+        if (c.type == MessageType::OneSingleRequest) {
+            const auto bank = *k5000::sysex::singleBankFromByte(f[7]);
+            if (const auto it = singles.find({bank, f[8]}); it != singles.end()) {
+                reply(k5000::sysex::encodeOneSingle(channel, bank, f[8], it->second).frame);
+            }
+        } else if (c.type == MessageType::SingleBlockRequest) {
+            const auto bank = *k5000::sysex::singleBankFromByte(f[7]);
+            std::vector<k5000::sysex::BlockEntry> entries;
+            for (const auto& [key, patch] : singles) {
+                if (key.first == bank) {
+                    entries.push_back({key.second, patch});
+                }
+            }
+            if (!entries.empty()) {
+                reply(k5000::sysex::encodeSingleBlock(channel, bank, entries).frame);
+            }
+        } else if ((c.type == MessageType::OneSingleDump || c.type == MessageType::SingleBlockDump) &&
+                   repliesToWrites) {
+            reply({0xF0, 0x40, channel, writeReplyCode, 0x00, 0x0A, 0xF7});
+        }
+        return k5000::device::PortStatus::Ok;
+    }
+    k5000::device::PortStatus poll(std::vector<std::uint8_t>& into) override {
+        const std::lock_guard lock(mutex_);
+        into.insert(into.end(), inbox_.begin(), inbox_.end());
+        inbox_.clear();
+        return k5000::device::PortStatus::Ok;
+    }
+
+private:
+    std::mutex mutex_;
+    std::vector<std::uint8_t> inbox_;
+    std::vector<Frame> received_;
+    std::vector<std::string> inputs_{"K5000 In"};
+    std::vector<std::string> outputs_{"K5000 Out"};
+    bool open_ = false;
+    bool in_ = false;
+    bool out_ = false;
+};
+
+/// Put a scripted K5000 on the window's SysEx page, with short timeouts, and connect it.
+FakeK5000Port* plugInFakeK5000(MainWindow& window, bool connect = true) {
+    auto port = std::make_unique<FakeK5000Port>();
+    FakeK5000Port* k = port.get();
+    window.device().setPort(std::move(port));
+    window.device().options.oneDump = {250, 250, 2, 16 * 1024, 64};
+    window.device().options.bankDump = {400, 400, 2, 256 * 1024, 64};
+    window.device().options.writeReply = {250, 250, 2, 64, 64};
+    window.showDestination(MainWindow::Destination::SysEx);
+    if (connect) {
+        window.devicePanel()->connectButton()->click();
+    }
+    return k;
+}
+
 struct Session {
     Corpus corpus;
     MainWindow window;
@@ -204,6 +318,10 @@ private Q_SLOTS:
     void backAndForwardWalkTheDestinations();
     void theSettingsPageDrivesTheMenuSwitches();
     void filesDroppedOnTheMultisAndDiskPagesOpen();
+    void theSysExPageListsAndOpensPorts();
+    void presetsAreReceivedFromTheInstrument();
+    void aDumpStartedAtTheInstrumentIsReceivedAndWaitingCanBeCancelled();
+    void sendingNeedsTheSwitchAndAConfirmation();
     void screenshot();
 };
 
@@ -2080,6 +2198,261 @@ void GuiTest::filesDroppedOnTheMultisAndDiskPagesOpen() {
     QVERIFY(s.window.controller().diskImage() != nullptr);
     QCOMPARE(s.window.diskImagePanel()->table()->rowCount(), 1);
     QVERIFY(!s.window.controller().imageModified());
+}
+
+void GuiTest::theSysExPageListsAndOpensPorts() {
+    Session s(false);
+    DevicePanel* panel = s.window.devicePanel();
+
+    // Without a MIDI port the page says so and offers nothing.
+    s.window.device().setPort(nullptr);
+    s.window.showDestination(MainWindow::Destination::SysEx);
+    QVERIFY(s.window.destination() == MainWindow::Destination::SysEx);
+    QVERIFY(!panel->connectButton()->isEnabled());
+    QVERIFY(!panel->receiveSingleButton()->isEnabled());
+    QVERIFY(!panel->sendSlotButton()->isEnabled());
+    QCOMPARE(panel->status()->text(), QStringLiteral("No MIDI port"));
+    QVERIFY(!s.window.device().identify());
+
+    FakeK5000Port* k = plugInFakeK5000(s.window, false);
+    QCOMPARE(panel->inputBox()->currentText(), QStringLiteral("K5000 In"));
+    QCOMPARE(panel->outputBox()->currentText(), QStringLiteral("K5000 Out"));
+    QVERIFY(!panel->identifyButton()->isEnabled()); // not connected yet
+    QVERIFY(!s.window.device().identify());
+    QVERIFY(k->received().empty());
+
+    // A refused port leaves the page unconnected and says why.
+    k->openFails = true;
+    panel->connectButton()->click();
+    QVERIFY(!s.window.device().connected());
+    QVERIFY(panel->log()->toPlainText().contains(QStringLiteral("the port is in use")));
+    k->openFails = false;
+    panel->connectButton()->click();
+    QVERIFY(s.window.device().connected());
+    QCOMPARE(panel->connectButton()->text(), QStringLiteral("Disconnect"));
+    QVERIFY(!panel->inputBox()->isEnabled());
+
+    // The identity request goes out on the unit channel of the Settings page.
+    QSignalSpy finished(&s.window.device(), &DeviceController::finished);
+    QSignalSpy identified(&s.window.device(), &DeviceController::identified);
+    panel->identifyButton()->click();
+    QVERIFY(s.window.device().busy());
+    QVERIFY(panel->cancelButton()->isEnabled());
+    QVERIFY(!panel->connectButton()->isEnabled()); // no closing under a running exchange
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.first().first().toBool(), true);
+    QCOMPARE(identified.first().first().toString(), QStringLiteral("K5000S"));
+    QCOMPARE(identified.first().at(1).toBool(), true);
+    QVERIFY(k->received().front() == k5000::sysex::identityRequest(0));
+    QVERIFY(!s.window.me1Enabled()); // reported, never switched on its own
+
+    panel->connectButton()->click();
+    QVERIFY(!s.window.device().connected());
+    QCOMPARE(panel->status()->text(), QStringLiteral("Not connected"));
+}
+
+void GuiTest::presetsAreReceivedFromTheInstrument() {
+    Session s(false);
+    FakeK5000Port* k = plugInFakeK5000(s.window);
+    DevicePanel* panel = s.window.devicePanel();
+    const auto lead = makeSingle("Lead", {{true}});
+    k->singles[{k5000::sysex::SingleBank::A, 9}] = lead;
+    k->singles[{k5000::sysex::SingleBank::D, 0}] = makeSingle("Organ", {{false}});
+    k->singles[{k5000::sysex::SingleBank::D, 41}] = makeSingle("Bass", {{true}, {false}});
+    k->singles[{k5000::sysex::SingleBank::D, 127}] = makeSingle("Zither", {{false}});
+
+    TempDir out;
+    QStringList suggestions;
+    QString target;
+    s.window.newFilePrompt = [&](const QString&, const QString& suggestion, const QString&, const QString&) {
+        suggestions << suggestion;
+        return target;
+    };
+    QSignalSpy finished(&s.window.device(), &DeviceController::finished);
+    QSignalSpy imported(&s.window.controller(), &AppController::importFinished);
+
+    // One Single, also placed in its slot. The file holds the dump as it arrived.
+    target = qpath(out.path() / "lead.syx");
+    panel->setAddress({BankId::A, 9});
+    panel->placeBox()->setChecked(true);
+    panel->receiveSingleButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), true);
+    QVERIFY(imported.count() > 0 || imported.wait(10000));
+    QCOMPARE(suggestions.last(), QStringLiteral("K5000_A010_Lead.syx"));
+    QVERIFY(k5000::test::readAll(out.path() / "lead.syx") ==
+            k5000::sysex::encodeOneSingle(0, k5000::sysex::SingleBank::A, 9, lead).frame);
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 1);
+    QCOMPARE(nameAt(s.window, BankId::A, 9), QStringLiteral("Lead"));
+    QVERIFY(k->received().back() == k5000::sysex::oneSingleRequest(0, k5000::sysex::SingleBank::A, 9));
+
+    // An empty slot answers nothing: no file is asked for, nothing is imported.
+    const int asked = static_cast<int>(suggestions.size());
+    panel->setAddress({BankId::A, 10});
+    panel->receiveSingleButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), false);
+    QCOMPARE(static_cast<int>(suggestions.size()), asked);
+    QVERIFY(panel->log()->toPlainText().contains(QStringLiteral("no reply")));
+
+    // A whole bank: every preset to the slot it has in the instrument, one undo step.
+    imported.clear();
+    target = qpath(out.path() / "bankd.syx");
+    panel->setAddress({BankId::D, 0});
+    panel->receiveBankButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), true);
+    QVERIFY(imported.count() > 0 || imported.wait(10000));
+    QVERIFY(suggestions.last().startsWith(QStringLiteral("K5000_BankD_")));
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 4);
+    QCOMPARE(nameAt(s.window, BankId::D, 0), QStringLiteral("Organ"));
+    QCOMPARE(nameAt(s.window, BankId::D, 41), QStringLiteral("Bass"));
+    QCOMPARE(nameAt(s.window, BankId::D, 127), QStringLiteral("Zither"));
+    s.window.undoAction->trigger();
+    QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::D), 0);
+
+    // Without "place", and with the file dialog cancelled: the dump is dropped, loudly.
+    panel->placeBox()->setChecked(false);
+    target.clear();
+    panel->setAddress({BankId::A, 9});
+    panel->receiveSingleButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), false);
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 4);
+    QVERIFY(panel->log()->toPlainText().contains(QStringLiteral("not saved")));
+
+    // An existing file is never replaced.
+    target = qpath(out.path() / "lead.syx");
+    panel->receiveSingleButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), false);
+
+    // The wrong unit channel reads as no reply.
+    s.window.controller().setSysexChannel(4);
+    panel->receiveSingleButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), false);
+    QVERIFY(k->received().back() == k5000::sysex::oneSingleRequest(4, k5000::sysex::SingleBank::A, 9));
+}
+
+void GuiTest::aDumpStartedAtTheInstrumentIsReceivedAndWaitingCanBeCancelled() {
+    Session s(false);
+    FakeK5000Port* k = plugInFakeK5000(s.window);
+    DevicePanel* panel = s.window.devicePanel();
+    s.window.device().manualDumpTimeoutMs = 20000;
+    TempDir out;
+    s.window.newFilePrompt = [&](const QString&, const QString&, const QString&, const QString&) {
+        return qpath(out.path() / "manual.syx");
+    };
+    QSignalSpy finished(&s.window.device(), &DeviceController::finished);
+    QSignalSpy imported(&s.window.controller(), &AppController::importFinished);
+
+    // Waiting sends nothing, and Cancel ends it at once.
+    panel->receiveManualButton()->click();
+    QVERIFY(s.window.device().busy());
+    panel->cancelButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), false);
+    QVERIFY(k->received().empty());
+    QVERIFY(panel->log()->toPlainText().contains(QStringLiteral("cancelled")));
+    QVERIFY(!s.window.device().busy());
+
+    // A dump that arrives while waiting is kept, whatever slot it names.
+    const auto choir = makeSingle("Choir", {{false}});
+    panel->receiveManualButton()->click();
+    QTest::qWait(150); // what is already waiting when the wait begins is stale and dropped
+    k->push({0xF0, 0x7E, 0x00, 0x06, 0x01, 0xF7}); // something else first: ignored
+    k->push(k5000::sysex::encodeOneSingle(0, k5000::sysex::SingleBank::D, 77, choir).frame);
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), true);
+    QVERIFY(imported.count() > 0 || imported.wait(10000));
+    QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 1);
+    QVERIFY(k->received().empty());
+    QCOMPARE(s.window.controller().workspace().occupiedCount(BankId::D), 0); // not placed
+}
+
+void GuiTest::sendingNeedsTheSwitchAndAConfirmation() {
+    Session s;
+    FakeK5000Port* k = plugInFakeK5000(s.window);
+    DevicePanel* panel = s.window.devicePanel();
+    selectLibraryRows(s.window.libraryPanel(), {"WarmPad"});
+    QVERIFY(s.window.controller().placeAt(s.window.libraryPanel()->selectedPresets(), {BankId::A, 3}));
+    selectLibraryRows(s.window.libraryPanel(), {"Lead"});
+    QVERIFY(s.window.controller().placeAt(s.window.libraryPanel()->selectedPresets(), {BankId::A, 100}));
+    panel->setAddress({BankId::A, 3});
+    QStringList asked;
+    bool answer = false;
+    s.window.sendConfirmPrompt = [&](const QString& what) {
+        asked << what;
+        return answer;
+    };
+    QSignalSpy finished(&s.window.device(), &DeviceController::finished);
+
+    // Off by default in every session: the button is disabled and the call refused.
+    QVERIFY(!s.window.controller().bankWritingEnabled());
+    QVERIFY(!panel->sendSlotButton()->isEnabled());
+    QVERIFY(!s.window.device().sendSlot({BankId::A, 3}, false));
+    QVERIFY(!s.window.device().sendBank(BankId::A, false));
+    QVERIFY(asked.isEmpty());
+
+    s.window.enableBankWritingAction->trigger();
+    QVERIFY(panel->sendSlotButton()->isEnabled());
+    QVERIFY(panel->sendBankButton()->isEnabled());
+
+    // Every send is confirmed; "no" sends nothing.
+    panel->sendSlotButton()->click();
+    QCOMPARE(asked.size(), 1);
+    QVERIFY(asked.last().contains(QStringLiteral("WarmPad")) &&
+            asked.last().contains(QStringLiteral("A004")));
+    QVERIFY(!s.window.device().busy());
+    QVERIFY(k->received().empty());
+
+    // "Yes": exactly the one-Single dump for that slot and unit channel.
+    answer = true;
+    s.window.controller().setSysexChannel(5);
+    k->channel = 5;
+    panel->sendSlotButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), true);
+    QCOMPARE(static_cast<int>(k->received().size()), 1);
+    QVERIFY(k->received().back() ==
+            k5000::sysex::encodeOneSingle(5, k5000::sysex::SingleBank::A, 3, s.corpus.padPayload).frame);
+    QVERIFY(panel->log()->toPlainText().contains(QStringLiteral("did not confirm")));
+
+    // With a write reply asked for, the instrument's answer is what counts.
+    k->repliesToWrites = true;
+    panel->waitReplyBox()->setChecked(true);
+    panel->sendSlotButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), true);
+    QVERIFY(panel->log()->toPlainText().contains(QStringLiteral("write complete")));
+    k->writeReplyCode = 0x42; // write protected
+    panel->sendSlotButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), false);
+
+    // A bank goes out as one block dump with both presets at their slots.
+    k->repliesToWrites = false;
+    panel->waitReplyBox()->setChecked(false);
+    panel->sendBankButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), true);
+    QVERIFY(asked.last().contains(QStringLiteral("whole Bank A")));
+    const k5000::sysex::DecodedSingles sent = k5000::sysex::decodeSingles(k->received().back());
+    QCOMPARE(static_cast<int>(sent.singles.size()), 2);
+    QCOMPARE(sent.singles[0].slot, 3);
+    QCOMPARE(sent.singles[1].slot, 100);
+    QVERIFY(sent.singles[0].single.rawPayload == s.corpus.padPayload);
+    QCOMPARE(int{sent.channel}, 5);
+
+    // An empty slot and an empty bank offer nothing to send.
+    panel->setAddress({BankId::A, 4});
+    QVERIFY(!panel->sendSlotButton()->isEnabled());
+    panel->setAddress({BankId::D, 0});
+    QVERIFY(!panel->sendBankButton()->isEnabled());
+    const auto before = k->received().size();
+    QVERIFY(!s.window.device().sendBank(BankId::D, false));
+    QCOMPARE(k->received().size(), before);
 }
 
 void GuiTest::screenshot() {

@@ -1,0 +1,465 @@
+#include "DeviceController.h"
+
+#include "Convert.h"
+#include "k5000/library/BankExport.h"
+#include "k5000/library/DiskImage.h"
+
+#include <QDate>
+#include <QFileInfo>
+#include <QThread>
+
+namespace k5000::gui {
+
+using namespace k5000::library;
+using device::RequestOutcome;
+using device::SendOutcome;
+
+namespace {
+
+QString modelName(sysex::Model model) {
+    switch (model) {
+    case sysex::Model::K5000W:
+        return QStringLiteral("K5000W");
+    case sysex::Model::K5000S:
+        return QStringLiteral("K5000S");
+    case sysex::Model::K5000R:
+        return QStringLiteral("K5000R");
+    case sysex::Model::Unknown:
+        break;
+    }
+    return DeviceController::tr("unknown model");
+}
+
+} // namespace
+
+DeviceController::DeviceController(AppController& app, QObject* parent)
+    : QObject(parent), app_(app), port_(device::makeSystemMidiPort()) {}
+
+DeviceController::~DeviceController() {
+    cancel_.cancelled.store(true);
+    if (thread_ != nullptr) {
+        thread_->wait();
+        delete thread_;
+        thread_ = nullptr;
+    }
+}
+
+void DeviceController::setPort(std::unique_ptr<device::MidiPort> port) {
+    if (busy()) {
+        return;
+    }
+    port_ = std::move(port);
+    Q_EMIT portsChanged();
+    Q_EMIT stateChanged();
+}
+
+QString DeviceController::backendName() const {
+    return port_ ? toQString(port_->backendName()) : QString();
+}
+
+void DeviceController::say(const QString& line, bool warning) {
+    Q_EMIT logged(line, warning);
+    Q_EMIT app_.statusMessage(line, warning);
+}
+
+bool DeviceController::refuse(const QString& why) {
+    say(why, true);
+    return false;
+}
+
+QString DeviceController::portError() const {
+    return port_ ? toQString(port_->lastError()) : QString();
+}
+
+// --- ports -----------------------------------------------------------------------
+
+bool DeviceController::refreshPorts() {
+    if (!available()) {
+        return refuse(tr("This build has no MIDI port."));
+    }
+    if (busy()) {
+        return refuse(tr("An exchange with the instrument is running."));
+    }
+    const bool ok = port_->refresh();
+    if (!ok) {
+        say(tr("The MIDI ports could not be listed: %1.").arg(portError()), true);
+    }
+    Q_EMIT portsChanged();
+    return ok;
+}
+
+QStringList DeviceController::inputs() const {
+    QStringList names;
+    if (port_) {
+        for (const std::string& name : port_->inputs()) {
+            names << toQString(name);
+        }
+    }
+    return names;
+}
+
+QStringList DeviceController::outputs() const {
+    QStringList names;
+    if (port_) {
+        for (const std::string& name : port_->outputs()) {
+            names << toQString(name);
+        }
+    }
+    return names;
+}
+
+bool DeviceController::connectPorts(int input, int output) {
+    if (!available()) {
+        return refuse(tr("This build has no MIDI port."));
+    }
+    if (busy()) {
+        return refuse(tr("An exchange with the instrument is running."));
+    }
+    const auto index = [](int i) {
+        return i < 0 ? std::optional<std::size_t>() : std::optional(static_cast<std::size_t>(i));
+    };
+    const bool ok = port_->open(index(input), index(output));
+    if (ok) {
+        const QString in = input < 0 ? tr("none") : inputs().value(input);
+        const QString out = output < 0 ? tr("none") : outputs().value(output);
+        say(tr("MIDI connected. In: %1. Out: %2.").arg(in, out));
+    } else {
+        say(tr("The MIDI ports were not opened: %1.").arg(portError()), true);
+    }
+    Q_EMIT stateChanged();
+    return ok;
+}
+
+void DeviceController::disconnectPorts() {
+    if (!available() || busy() || !port_->isOpen()) {
+        return;
+    }
+    port_->close();
+    say(tr("MIDI disconnected."));
+    Q_EMIT stateChanged();
+}
+
+bool DeviceController::connected() const {
+    return port_ && port_->isOpen();
+}
+
+bool DeviceController::canSend() const {
+    return port_ && port_->canSend();
+}
+
+bool DeviceController::canReceive() const {
+    return port_ && port_->canReceive();
+}
+
+// --- running an exchange ---------------------------------------------------------
+
+void DeviceController::cancel() {
+    if (busy()) {
+        cancel_.cancelled.store(true);
+    }
+}
+
+bool DeviceController::start(const QString& what, bool needsOutput, bool needsInput,
+                             std::function<Completion(device::K5000Session&)> work) {
+    if (!available()) {
+        return refuse(tr("This build has no MIDI port."));
+    }
+    if (busy()) {
+        return refuse(tr("An exchange with the instrument is already running."));
+    }
+    if (!connected()) {
+        return refuse(tr("Connect the MIDI ports first."));
+    }
+    if (needsOutput && !canSend()) {
+        return refuse(tr("%1 needs a MIDI output.").arg(what));
+    }
+    if (needsInput && !canReceive()) {
+        return refuse(tr("%1 needs a MIDI input.").arg(what));
+    }
+    cancel_.cancelled.store(false);
+    device::SessionOptions sessionOptions = options;
+    sessionOptions.channel = app_.sysexChannel();
+    say(tr("%1 (unit channel %2)...").arg(what).arg(sessionOptions.channel + 1));
+
+    thread_ = QThread::create([this, sessionOptions, work = std::move(work)] {
+        // The port belongs to this thread until the completion below has run:
+        // the GUI thread opens, closes and lists nothing while busy() is true.
+        device::K5000Session session(*port_, clock_, sessionOptions);
+        auto completion = std::make_shared<Completion>(work(session));
+        QMetaObject::invokeMethod(
+            this,
+            [this, completion] {
+                if (thread_ != nullptr) {
+                    thread_->wait();
+                    delete thread_;
+                    thread_ = nullptr;
+                }
+                const bool ok = (*completion)();
+                Q_EMIT stateChanged();
+                Q_EMIT finished(ok);
+            },
+            Qt::QueuedConnection);
+    });
+    Q_EMIT stateChanged();
+    thread_->start();
+    return true;
+}
+
+// --- identity --------------------------------------------------------------------
+
+bool DeviceController::identify() {
+    return start(tr("Asking the instrument who it is"), true, true, [this](device::K5000Session& session) {
+        const std::optional<sysex::Identity> identity = session.identify(&cancel_);
+        return Completion([this, identity] {
+            if (!identity) {
+                say(tr("No identity reply. Check the cables, the unit channel, and that the K5000 "
+                       "receives SysEx."),
+                    true);
+                return false;
+            }
+            // How the reply is read rests on one source (docs/FORMAT_NOTES.md).
+            say(tr("The instrument answered: %1, ME-1 %2 (as this version reads the reply; not confirmed "
+                   "on hardware).")
+                    .arg(modelName(identity->model),
+                         identity->me1Installed ? tr("installed") : tr("not installed")));
+            Q_EMIT identified(modelName(identity->model), identity->me1Installed);
+            return true;
+        });
+    });
+}
+
+// --- receiving -------------------------------------------------------------------
+
+bool DeviceController::reportRequest(const device::SinglesReply& reply, const QString& what) {
+    if (reply.outcome == RequestOutcome::Received) {
+        return true;
+    }
+    QString why = toQString(device::toString(reply.outcome));
+    if (reply.outcome == RequestOutcome::PortError) {
+        why += QStringLiteral(": ") + portError();
+    } else if (!reply.message.empty()) {
+        why += QStringLiteral(": ") + toQString(reply.message);
+    }
+    say(tr("%1: %2.").arg(what, why), true);
+    return false;
+}
+
+bool DeviceController::keepDump(const device::SinglesReply& reply, const QString& suggestion,
+                                std::optional<SlotRef> placeAt, bool keepSourceSlots) {
+    const std::size_t count = reply.decoded.singles.size();
+    say(tr("Received %1 bytes with %n preset(s).", nullptr, static_cast<int>(count)).arg(reply.frame.size()),
+        count == 0);
+    const QString file = captureFilePrompt ? captureFilePrompt(suggestion) : QString();
+    if (file.isEmpty()) {
+        say(tr("The dump was not saved and is gone; nothing was imported."), true);
+        return false;
+    }
+    // The bytes as they arrived - not decoded and encoded again.
+    const ExportResult written = writeNewFileExactly(reply.frame, toPath(file));
+    if (!written.ok()) {
+        say(tr("The dump was not saved: %1.").arg(toQString(written.message)), true);
+        return false;
+    }
+    say(tr("Saved the dump as %1.").arg(QFileInfo(file).fileName()));
+    if (app_.importRunning()) {
+        say(tr("An import is running; import %1 yourself when it has finished.")
+                .arg(QFileInfo(file).fileName()),
+            true);
+        return true;
+    }
+    if (placeAt) {
+        app_.importInto({file}, *placeAt, keepSourceSlots);
+    } else {
+        app_.startImport({file});
+    }
+    return true;
+}
+
+bool DeviceController::receiveSingle(SlotRef slot, bool place) {
+    if (!slot.valid()) {
+        return refuse(tr("No such slot."));
+    }
+    const QString label = toQString(slot.label());
+    return start(tr("Requesting %1").arg(label), true, true, [this, slot, place, label](auto& session) {
+        const device::SinglesReply reply = session.requestSingle(deviceBank(slot.bank), slot.slot, &cancel_);
+        return Completion([this, reply, slot, place, label] {
+            if (!reportRequest(reply, tr("%1 was not received").arg(label))) {
+                return false;
+            }
+            const QString name = reply.decoded.singles.empty()
+                                     ? QString()
+                                     : toQString(reply.decoded.singles.front().single.name).trimmed();
+            const std::string suggestion =
+                sanitizeFileName((QStringLiteral("K5000_%1_%2").arg(label, name)).toStdString());
+            return keepDump(reply, toQString(suggestion) + QStringLiteral(".syx"),
+                            place ? std::optional(slot) : std::nullopt, false);
+        });
+    });
+}
+
+bool DeviceController::receiveBank(BankId bank, bool place) {
+    const QChar letter = QLatin1Char(bankLetter(bank));
+    return start(
+        tr("Requesting Bank %1").arg(letter), true, true, [this, bank, place, letter](auto& session) {
+            const device::SinglesReply reply = session.requestSingleBank(
+                deviceBank(bank), &cancel_, [this](const device::Progress& progress) {
+                    const auto bytes = static_cast<qulonglong>(progress.bytesReceived);
+                    QMetaObject::invokeMethod(
+                        this, [this, bytes] { Q_EMIT progressed(tr("%1 bytes received").arg(bytes)); },
+                        Qt::QueuedConnection);
+                });
+            return Completion([this, reply, bank, place, letter] {
+                if (!reportRequest(reply, tr("Bank %1 was not received").arg(letter))) {
+                    return false;
+                }
+                const QString suggestion = QStringLiteral("K5000_Bank%1_%2.syx")
+                                               .arg(letter)
+                                               .arg(QDate::currentDate().toString(Qt::ISODate));
+                return keepDump(reply, suggestion, place ? std::optional(SlotRef{bank, 0}) : std::nullopt,
+                                true);
+            });
+        });
+}
+
+bool DeviceController::receiveManualDump() {
+    const std::uint32_t timeout = manualDumpTimeoutMs;
+    return start(
+        tr("Waiting for a dump sent from the instrument's panel"), false, true,
+        [this, timeout](device::K5000Session& session) {
+            // Any Single dump on this unit channel, whatever its address.
+            device::Receiver receiver(*port_, clock_);
+            device::WaitOptions wait = session.options().bankDump;
+            wait.timeoutMs = timeout;
+            wait.idleTimeoutMs = timeout;
+            const std::uint8_t channel = session.options().channel;
+            receiver.drain(wait.maxFrameSize);
+            const device::WaitResult got = receiver.collect(
+                [channel](const sysex::Frame& frame) {
+                    const sysex::Classified c = sysex::classify(frame);
+                    const bool dump = c.type == sysex::MessageType::OneSingleDump ||
+                                      c.type == sysex::MessageType::SingleBlockDump;
+                    return dump && c.channel == channel ? device::Verdict::Finish : device::Verdict::Ignore;
+                },
+                wait, &cancel_,
+                [this](const device::Progress& progress) {
+                    const auto bytes = static_cast<qulonglong>(progress.bytesReceived);
+                    QMetaObject::invokeMethod(
+                        this, [this, bytes] { Q_EMIT progressed(tr("%1 bytes received").arg(bytes)); },
+                        Qt::QueuedConnection);
+                });
+            device::SinglesReply reply;
+            reply.port = got.port;
+            reply.ignored = got.ignored.size();
+            switch (got.outcome) {
+            case device::WaitOutcome::Finished:
+                reply.outcome = RequestOutcome::Received;
+                reply.frame = got.accepted.front();
+                reply.decoded = sysex::decodeSingles(reply.frame);
+                break;
+            case device::WaitOutcome::Cancelled:
+                reply.outcome = RequestOutcome::Cancelled;
+                break;
+            case device::WaitOutcome::PortError:
+                reply.outcome = RequestOutcome::PortError;
+                break;
+            default:
+                reply.outcome = RequestOutcome::NoReply;
+                break;
+            }
+            return Completion([this, reply] {
+                if (reply.outcome == RequestOutcome::NoReply) {
+                    say(tr("No Single dump arrived on this unit channel (%n other message(s) were "
+                           "ignored).",
+                           nullptr, static_cast<int>(reply.ignored)),
+                        true);
+                    return false;
+                }
+                if (!reportRequest(reply, tr("No dump was received"))) {
+                    return false;
+                }
+                const bool whole = sysex::classify(reply.frame).type == sysex::MessageType::SingleBlockDump;
+                const QString suggestion = QStringLiteral("K5000_%1%2_%3.syx")
+                                               .arg(whole ? QStringLiteral("Bank") : QStringLiteral("Single"))
+                                               .arg(QLatin1Char(sysex::bankLetter(reply.decoded.bank)))
+                                               .arg(QDate::currentDate().toString(Qt::ISODate));
+                return keepDump(reply, suggestion, std::nullopt, false);
+            });
+        });
+}
+
+// --- sending ---------------------------------------------------------------------
+
+bool DeviceController::reportSend(const device::SendResult& result, const QString& what) {
+    QString text = toQString(device::toString(result.outcome));
+    if (result.outcome == SendOutcome::PortError) {
+        text += QStringLiteral(": ") + portError();
+    } else if (!result.message.empty()) {
+        text += QStringLiteral(": ") + toQString(result.message);
+    }
+    const bool ok = result.outcome == SendOutcome::Sent || result.outcome == SendOutcome::WriteComplete ||
+                    result.outcome == SendOutcome::NoWriteReply;
+    say(tr("%1: %2.").arg(what, text), !ok);
+    return ok;
+}
+
+bool DeviceController::sendSlot(SlotRef slot, bool waitForReply) {
+    if (!app_.bankWritingEnabled()) {
+        return refuse(tr("Nothing sent: SysEx writing is off. Turn on \"Enable Bank and SysEx Writing\" for "
+                         "this session first."));
+    }
+    const PresetPtr preset = slot.valid() ? app_.workspace().at(slot) : PresetPtr();
+    if (!preset) {
+        return refuse(tr("Nothing sent: the slot is empty."));
+    }
+    if (!preset->usable() || preset->single.validationState != ValidationState::Valid) {
+        return refuse(tr("Nothing sent: only a preset that reads as Valid is sent."));
+    }
+    const QString label = toQString(slot.label());
+    const QString name = toQString(preset->single.name).trimmed();
+    if (!confirmSend ||
+        !confirmSend(tr("\"%1\" will be sent to %2 of the instrument and replaces what is there in its "
+                        "working memory.")
+                         .arg(name, label))) {
+        return refuse(tr("Nothing sent."));
+    }
+    const std::vector<std::uint8_t> patch = preset->single.rawPayload;
+    return start(tr("Sending \"%1\" to %2").arg(name, label), true, waitForReply,
+                 [this, slot, patch, waitForReply, label](device::K5000Session& session) {
+                     const device::SendResult result =
+                         session.sendSingle(deviceBank(slot.bank), slot.slot, patch, waitForReply, &cancel_);
+                     return Completion([this, result, label] { return reportSend(result, label); });
+                 });
+}
+
+bool DeviceController::sendBank(BankId bank, bool waitForReply) {
+    if (!app_.bankWritingEnabled()) {
+        return refuse(tr("Nothing sent: SysEx writing is off. Turn on \"Enable Bank and SysEx Writing\" for "
+                         "this session first."));
+    }
+    const BankContent content = bankContent(app_.workspace(), bank);
+    if (!content.ok) {
+        return refuse(tr("Nothing sent: %1.").arg(toQString(content.message)));
+    }
+    const QChar letter = QLatin1Char(bankLetter(bank));
+    if (!confirmSend ||
+        !confirmSend(tr("Bank %1 with %n preset(s) will be sent to the instrument. A bank dump replaces the "
+                        "whole Bank %1 in its working memory, including slots that are empty here.",
+                        nullptr, static_cast<int>(content.slots.size()))
+                         .arg(letter))) {
+        return refuse(tr("Nothing sent."));
+    }
+    std::vector<sysex::BlockEntry> entries;
+    for (const auto& [slot, patch] : content.slots) {
+        entries.push_back({slot, patch});
+    }
+    const QString what = tr("Bank %1").arg(letter);
+    return start(tr("Sending Bank %1 (%2 bytes; this can take a minute)").arg(letter).arg(content.bytes),
+                 true, waitForReply,
+                 [this, bank, entries, waitForReply, what](device::K5000Session& session) {
+                     const device::SendResult result =
+                         session.sendSingleBank(deviceBank(bank), entries, waitForReply, &cancel_);
+                     return Completion([this, result, what] { return reportSend(result, what); });
+                 });
+}
+
+} // namespace k5000::gui
