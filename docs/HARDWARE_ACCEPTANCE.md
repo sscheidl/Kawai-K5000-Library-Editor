@@ -74,9 +74,16 @@ backup of the instrument's banks first - a bank load replaces RAM):
 - a bank on E or F with an ME-1 fitted, and the error shown without one;
 - a KCA from the corpus loads, and its Multis play the sections the Multis page
   predicts;
-- once a MIDI backend is decided: a one-Single request and a bank request
-  answer as the fake transport expects (dump layout, empty slot = no reply); a
-  sent Single reaches RAM; whether write replies (`0x40`...) are sent at all;
-  the identity reply and its ME-1 byte.
+- over MIDI (SysEx page, decision Q9), in this order - receiving first, because
+  it changes nothing in the instrument:
+  - *Identify Instrument* answers, and names the model and the ME-1 correctly;
+  - *Receive Single* for an occupied slot gives that preset; an empty slot gives
+    "no reply"; a wrong unit channel gives "no reply";
+  - *Receive Bank* gives every preset of the bank at its slot, without "MIDI
+    data was lost" (if it does lose data, note the interface and the bank size);
+  - *Wait for a Dump from the Panel* takes a dump started at the K5000;
+  - after saving what the instrument holds: *Send Slot* reaches the working
+    memory and sounds as in the file; *Send Bank* replaces the bank as described;
+  - whether write replies (`0x40`...) are sent at all.
 
 Until these rows exist, KAA, SysEx and Multi handling stays `Experimental`.

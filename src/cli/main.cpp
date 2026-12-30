@@ -15,6 +15,7 @@
 #include "k5000/sysex/Frames.h"
 
 #include "k5000/core/CommandStack.h"
+#include "k5000/device/MidiPort.h"
 
 #include <filesystem>
 #include <fstream>
@@ -577,9 +578,33 @@ int commandToSyx(const std::vector<std::string>& args) {
     return 0;
 }
 
+/// List the system's MIDI ports. Nothing is opened and nothing is sent.
+int commandMidiPorts() {
+    const std::unique_ptr<k5000::device::MidiPort> port = k5000::device::makeSystemMidiPort();
+    if (!port) {
+        std::cout << "This build has no MIDI port.\n";
+        return 1;
+    }
+    std::cout << port->backendName() << '\n';
+    if (!port->refresh()) {
+        std::cerr << "The MIDI ports could not be listed: " << port->lastError() << '\n';
+        return 1;
+    }
+    std::cout << "Inputs (" << port->inputs().size() << "):\n";
+    for (const std::string& name : port->inputs()) {
+        std::cout << "  " << name << '\n';
+    }
+    std::cout << "Outputs (" << port->outputs().size() << "):\n";
+    for (const std::string& name : port->outputs()) {
+        std::cout << "  " << name << '\n';
+    }
+    return 0;
+}
+
 int usage() {
     std::cerr << "k5000cli - K5000 Librarian diagnostic tool\n\n"
                  "  k5000cli formats\n"
+                 "  k5000cli midi-ports\n"
                  "  k5000cli info <file.KA1|file.KAA>\n"
                  "  k5000cli extract <file.KAA> <output-directory>\n"
                  "  k5000cli img <file.IMG>\n"
@@ -606,6 +631,9 @@ int main(int argc, char** argv) {
 
     if (args[0] == "formats") {
         return commandFormats();
+    }
+    if (args[0] == "midi-ports" && args.size() == 1) {
+        return commandMidiPorts();
     }
 
     if (args[0] == "img" && args.size() == 2) {

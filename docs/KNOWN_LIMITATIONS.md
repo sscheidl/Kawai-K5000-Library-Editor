@@ -31,9 +31,10 @@ A native desktop application (Qt 6 Widgets) for an **offline patch library**:
   (`GoldenTested` since the corpus run of 2026-12-18; the rest `Experimental`); save a bank as KAA or as a SysEx bank dump; export a slot as
   a SysEx dump; build a disk image from the workspace banks; create and edit
   disk images.
-- **K5000 dump protocol** — codecs and a bounded, cancellable request/send
-  protocol, tested against a simulated instrument on a fake transport. There
-  is no real MIDI port.
+- **K5000 over MIDI (Windows)** — the SysEx page: choose the MIDI ports, ask the
+  instrument who it is, receive one Single or a whole bank (or wait for a dump
+  started at the instrument's panel), and send a workspace slot or bank to the
+  instrument's working memory. Tested against a simulated instrument only.
 
 Underneath: the **KA1** parser, **KAA** bank reader, **KC1/KCA** reader and
 **FAT12** reader (`GoldenTested`), and an Experimental reader for K5000 SysEx.
@@ -155,7 +156,29 @@ imported.
 In another dump of this kind the extra patch could lie in between, and the patches
 behind it would be one slot off. The dump cannot show which it is, so it is reported
 as `StructurallyAmbiguous`, or as `Malformed` if its announced slots have a gap.
-No MIDI port is ever opened.
+
+**MIDI: nothing has been tried on a K5000.** The port is the TAUREON MIDI Engine
+with its WinMM transport, pinned to one commit (decision Q9), on Windows only; a
+Linux build has no MIDI port. Listing the ports was run on one machine. Requests,
+dumps and sends were tested against a simulated instrument, which answers the
+way the sources say a K5000 does - that is what hardware must confirm first.
+
+- **Receiving** writes the dump, exactly as it arrived, to a new `.SYX` file
+  you name, and imports that file. Cancel the file dialog and the dump is gone.
+  No reply within the timeout means an empty slot, the wrong unit channel, or
+  no instrument; the protocol cannot tell these apart.
+- **Sending** needs *Enable Bank and SysEx Writing* for the session and is
+  confirmed each time. It goes to the instrument's working memory and replaces
+  what is there; a bank dump replaces the whole bank. There is no undo, no
+  backup and no write to flash from here. "Sent" means the port took the data:
+  the K5000 confirms nothing unless *Wait for the write reply* is on, and whether
+  it sends such replies at all rests on one source.
+- **A running send cannot be cancelled.** Cancel stops waiting for replies; a
+  bank dump the port has taken (up to about a minute at MIDI speed) goes out.
+- **No pacing.** The dump is handed to the driver in one piece. If a K5000 or
+  an interface drops bytes at full speed, this version has no delay setting.
+- **Multis are not requested or sent**, and the identity reply switches nothing.
+- The ports are chosen anew in every session; the choice is not saved.
 
 **In rare banks the wave kits of a preset lie away from its header.** This is the
 case in 4 of 4072 corpus slots, all in one bank. The reader finds them through the
@@ -204,9 +227,9 @@ files - and saved **as a new file**. Limits, all deliberate:
 **Banks E/F need the user's word.** The application cannot detect an ME-1;
 E and F are shown only when the user marks one as installed (Bank menu).
 
-**GUI gaps against `UI_SPEC.md`:** SysEx (device) is visible but disabled - there
-is no MIDI port to drive. The Multis, Disk Images and Settings pages have no
-written layout specification yet; what they do is listed in `UI_SPEC.md`.
+**GUI gaps against `UI_SPEC.md`:** the Multis, Disk Images, SysEx and Settings
+pages have no written layout specification yet; what they do is listed in
+`UI_SPEC.md`.
 
 **Dragging presets out writes temporary copies.** A drag from the Library or a
 bank carries KA1 files for the file manager. They are byte-exact copies, written
@@ -229,7 +252,7 @@ discovery.
 
 ME-1 banks E/F and the K5000 SysEx device protocol were on this list and were
 moved into Version 1 by [decision Q8](OPEN_QUESTIONS.md) (stages E2 and E4).
-Both are implemented as Experimental, without a real MIDI port.
+Both are implemented as Experimental. The real MIDI port followed with [decision Q9](OPEN_QUESTIONS.md).
 
 No deduplication subsystem (§21). Physical deletion of source files is
 deliberately not implemented (§24); "remove from workspace" never touches the

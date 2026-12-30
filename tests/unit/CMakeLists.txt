@@ -34,4 +34,10 @@ target_link_libraries(k5000_unit_tests PRIVATE
     k5000::sysex
     k5000::device)
 
+# The adapter over the TAUREON MIDI Engine exists only in a build with MIDI.
+if(K5000_ENABLE_MIDI)
+    target_sources(k5000_unit_tests PRIVATE test_device_midi_port.cpp)
+    target_link_libraries(k5000_unit_tests PRIVATE k5000::midi)
+endif()
+
 catch_discover_tests(k5000_unit_tests)

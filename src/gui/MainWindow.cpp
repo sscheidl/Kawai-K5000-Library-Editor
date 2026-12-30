@@ -141,6 +141,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     stack_->addWidget(diskPanel_);     // Destination::DiskImages
     stack_->addWidget(multisPanel_);   // Destination::Multis
     stack_->addWidget(settingsPanel_); // Destination::Settings
+    devicePanel_ = new DevicePanel(device_, controller_, body);
+    stack_->addWidget(devicePanel_); // Destination::SysEx
     bodyLayout->addWidget(stack_);
     pageLayout->addWidget(body, 1);
     setCentralWidget(page);
@@ -200,6 +202,23 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         return kaaDropPrompt(file, target);
     };
     connect(multisPanel_, &MultisPanel::filesDropped, this, &MainWindow::openMultiFiles);
+
+    sendConfirmPrompt = [this](const QString& what) {
+        QMessageBox box(QMessageBox::Warning, tr("Send to the Instrument"), what, QMessageBox::NoButton,
+                        this);
+        box.setInformativeText(
+            tr("This cannot be undone from here, and sending has not been tried on a K5000 "
+               "yet. Save what the instrument holds first if you need it."));
+        QAbstractButton* send = box.addButton(tr("Send"), QMessageBox::AcceptRole);
+        box.setDefaultButton(box.addButton(QMessageBox::Cancel));
+        box.exec();
+        return box.clickedButton() == send;
+    };
+    device_.confirmSend = [this](const QString& what) { return sendConfirmPrompt(what); };
+    device_.captureFilePrompt = [this](const QString& suggestion) {
+        return newFilePrompt(tr("Save the Received Dump"), suggestion, tr("SysEx files (*.syx)"),
+                             QStringLiteral("syx"));
+    };
 
     unsavedChangesPrompt = [this] {
         const QString name = controller_.projectPath().isEmpty()
@@ -363,9 +382,7 @@ QWidget* MainWindow::createNavigationBar() {
     layout->addLayout(brand);
     layout->addSpacing(24);
 
-    // The five destinations of the specification. SysEx (the device) needs a
-    // MIDI port, which this version does not have: it is shown disabled
-    // rather than as an empty mock page.
+    // The five destinations of the specification.
     const QStringList destinations{tr("Singles"), tr("Multis"), tr("Disk Images"), tr("SysEx"),
                                    tr("Settings")};
     for (int i = 0; i < destinations.size(); ++i) {
@@ -373,17 +390,14 @@ QWidget* MainWindow::createNavigationBar() {
         tab->setObjectName(QStringLiteral("navTab"));
         tab->setCheckable(true);
         tab->setChecked(i == 0);
-        const bool available = i != 3;
-        tab->setEnabled(available);
-        if (!available) {
-            tab->setToolTip(tr("Not available in this version: it needs a MIDI port."));
-        }
+
         navTabs_.push_back(tab);
         layout->addWidget(tab);
     }
     connect(navTabs_[0], &QPushButton::clicked, this, [this] { showDestination(Destination::Singles); });
     connect(navTabs_[1], &QPushButton::clicked, this, [this] { showDestination(Destination::Multis); });
     connect(navTabs_[2], &QPushButton::clicked, this, [this] { showDestination(Destination::DiskImages); });
+    connect(navTabs_[3], &QPushButton::clicked, this, [this] { showDestination(Destination::SysEx); });
     connect(navTabs_[4], &QPushButton::clicked, this, [this] { showDestination(Destination::Settings); });
     layout->addStretch(1);
     return bar;
@@ -1310,6 +1324,7 @@ void MainWindow::presentDestination(Destination destination) {
     navTabs_[0]->setChecked(destination == Destination::Singles);
     navTabs_[1]->setChecked(destination == Destination::Multis);
     navTabs_[2]->setChecked(destination == Destination::DiskImages);
+    navTabs_[3]->setChecked(destination == Destination::SysEx);
     navTabs_[4]->setChecked(destination == Destination::Settings);
     updateActions();
 }
@@ -1647,6 +1662,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (controller_.importRunning()) {
         controller_.cancelImport();
     }
+    device_.cancel();
     event->accept();
 }
 

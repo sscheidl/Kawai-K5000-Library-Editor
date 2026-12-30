@@ -27,7 +27,8 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 | Single SysEx | yes, `Experimental` | yes | — | — | Decode, encode, re-encode byte for byte on synthetic data. The corpus has no one-Single dump |
 | Bank SysEx | yes, `Experimental` | yes | yes (2026-12-30) | — | Tone map + KA1 images in slot order. 14 of 14 dumps with only `Valid` patches re-encode byte for byte; 13 dumps hold leftover wave-kit blocks, which are skipped and reported (2026-12-19); all 1672 announced Singles are read. 1 dump holds a patch its tone map does not mark; it is reported, not returned, and confirmed by a KAA bank (2026-12-30). Bank B (K5000W ROM) not read |
 | Multi SysEx | partial, `Experimental` | yes | yes, reading bank dumps | — | 8 corpus bank dumps have the documented size, 512 of 512 checksums hold. One-Multi dump from code only |
-| SysEx device protocol (E4) | yes, fake transport only | yes | n/a | — | Requests, bank dumps in pieces, stale/late/foreign replies, cancel, port errors, write replies, identity - all against a simulated K5000. No real port adapter |
+| SysEx device protocol (E4) | yes, simulated instrument only | yes | n/a | — | Requests, bank dumps in pieces, stale/late/foreign replies, cancel, port errors, write replies, identity - all against a simulated K5000 |
+| Real MIDI port (Q9, Windows) | adapter against a scripted engine transport; SysEx page against a scripted K5000 | yes (Windows jobs; the page also on Linux) | n/a | — | Port list, open/refuse, bytes in order, reported data loss = error, send errors; page: connect, identify, receive Single/bank/panel dump into file + Library + slot, cancel, send behind switch and confirmation. Ports of one machine listed with `k5000cli midi-ports`. No real port opened by a test, nothing exchanged with a K5000 |
 | Windows Explorer drag-in | yes | yes | n/a | n/a | Files and folders onto the Library; onto a bank slot (imported and placed from there, one KAA asks first); onto the Multis and Disk Images pages. Tested with synthetic drop events, not with Explorer itself |
 | Internal drag-and-drop | yes | yes | n/a | n/a | Library → slot, slot → slot, across banks; Ctrl copies. Tested through the drop handler and synthetic drop events, not a real mouse drag |
 | Drag-out to Explorer | yes | yes | n/a | n/a | Library rows and bank slots carry byte-exact KA1 copies in a temporary folder, up to 128 per drag. The files and the handlers are tested; a drop in Explorer itself is not |
@@ -54,9 +55,9 @@ Legend: `—` not started · `partial` · `yes` · `n/a`
 
 | Suite | Where | Runs in public CI | Count |
 | --- | --- | --- | --- |
-| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 230 |
+| Unit (Catch2, synthetic fixtures) | `tests/unit` | yes | 236 on Windows (6 for the MIDI port adapter), 230 elsewhere |
 | Golden (Catch2, private corpus) | `tests/golden` | **no - all 33 skip** | 33 (8 parser, 8 library, 5 disk image, 5 KA1 rename, 2 SysEx survey, 5 bank builder / Multi / SysEx) |
-| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 56 cases in one CTest entry |
+| GUI (Qt Test, offscreen platform) | `tests/gui` | yes, where Qt is installed | 60 cases in one CTest entry |
 
 The skipped golden tests are listed by name at the end of every `ctest`
 run. A green public run says nothing about the corpus.

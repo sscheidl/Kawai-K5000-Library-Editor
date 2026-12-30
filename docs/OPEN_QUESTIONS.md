@@ -222,3 +222,27 @@ guessing.
 
 Still excluded from Version 1: a graphical additive/harmonic/formant editor,
 cloud services, automatic categorization, audition.
+
+---
+
+## Q9 — The real MIDI port: TAUREON MIDI Engine, receiving and sending together
+
+**DECIDED 2026-12-30 by the repository owner.** This is the "separate owner
+decision" Q8 left open for the real port adapter.
+
+- **Backend:** the owner's own TAUREON MIDI Engine (MIT), from the
+  [TAUREON Synth Tool V4](https://github.com/sscheidl/TAUREON-Synth-Tool-V4)
+  repository: its Qt-free core and its WinMM transport. It is fetched at
+  configure time and pinned to one commit (`K5000_MIDI_ENGINE_REVISION` in
+  `cmake/Dependencies.cmake`), because the engine promises no compatibility
+  between revisions. RtMidi and a WinMM adapter of our own were the
+  alternatives; neither was chosen.
+- **Platform:** Windows only, because the engine has no transport for another
+  system. A build elsewhere, or with `K5000_ENABLE_MIDI=OFF`, has no MIDI port
+  and says so on the SysEx page; everything else is unchanged.
+- **Scope:** receiving and sending are delivered together, not in two steps.
+
+What does **not** change: Q4. Sending uses the `Experimental` SysEx encoders, so
+it needs the per-session *Enable Bank and SysEx Writing* switch, and each send is
+confirmed. Nothing about the port is `HardwareVerified`; the rows to fill are in
+`HARDWARE_ACCEPTANCE.md`.

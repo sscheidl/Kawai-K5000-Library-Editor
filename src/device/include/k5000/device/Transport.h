@@ -1,9 +1,9 @@
 #pragma once
 
 // The transport contract between the K5000 protocol code and whatever carries
-// the bytes. Stage E4 implements only a deterministic fake; a real MIDI port
-// adapter waits for a separate owner decision (issue 3, E4), and nothing in
-// this module enumerates, opens or writes a real port.
+// the bytes. This header and FakeTransport.h know no real port; the real one
+// is MidiPort.h, implemented over the TAUREON MIDI Engine in src/device/midi
+// (decision Q9).
 //
 // Time is injected through Clock, so every timeout, every late or stale
 // message and every cancellation can be tested deterministically.

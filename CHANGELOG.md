@@ -6,6 +6,23 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added — the K5000 on a real MIDI port (decision Q9)
+
+- **SysEx page (Windows):** choose the MIDI input and output, connect, and
+  *Identify Instrument*.
+- **Receive** one Single, a whole bank, or a dump started at the instrument's
+  panel. The dump is saved exactly as it arrived to a new `.SYX` file and that
+  file is imported; optionally the presets go to the same slots of the
+  workspace, never over an occupied one.
+- **Send** a workspace slot or bank to the instrument's working memory. It needs
+  *Enable Bank and SysEx Writing* for the session and a confirmation each time.
+- The port is the owner's TAUREON MIDI Engine with its WinMM transport, fetched
+  at configure time and pinned to one commit. `-DK5000_ENABLE_MIDI=OFF`, and
+  every build that is not for Windows, has no MIDI port.
+- `k5000cli midi-ports` lists the system's MIDI ports; it opens nothing.
+
+Nothing of this has been tried on a K5000. The tests use a simulated instrument.
+
 ### Added — the remaining GUI items of the UI specification
 
 - **Files dropped on a bank slot are placed there.** They are imported and then

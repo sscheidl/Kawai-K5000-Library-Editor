@@ -15,7 +15,7 @@ the specification; it records how far the code has come.
 | Item | Status |
 | --- | --- |
 | Visual direction (graphite, gold accent, standard desktop behaviour) | implemented, colours taken from `prototype/gui/styles.css` |
-| Main navigation, five destinations | `Singles`, `Multis`, `Disk Images` and `Settings` are enabled; `SysEx` is shown disabled, not mocked - it needs a MIDI port |
+| Main navigation, five destinations | all five are enabled. In a build without a MIDI port the `SysEx` page says so and offers nothing |
 | Singles: Library / Bank A + D / Inspector | implemented |
 | Responsive rule (dual from 1920 px, single below or at Detailed) | implemented, with a View-menu override |
 | Inactive bank as drop target in single-bank mode | hovering a drag over the `A` / `D` switch brings that bank forward |
@@ -38,7 +38,7 @@ the specification; it records how far the code has come.
 | Bank writing (E2c, E4) | Bank menu: Enable Experimental Bank and SysEx Writing (per session), Save Bank as KAA, Save Bank as SysEx, Export Slot as SysEx, SysEx Unit Channel; Disk menu: New Image from Workspace Banks, Extract All into the Library |
 | Banks E/F (ME-1) | Bank menu: ME-1 Memory Expansion Installed; adds E/F switch buttons and Add to Bank E/F; dual layout shows the pair of the shown bank |
 | Settings workspace | the per-session writing switches and the ME-1 switch (the same actions as the menu entries), card density, bank layout, SysEx unit channel. It stores nothing itself |
-| SysEx (device) workspace | not started - no MIDI port in this version |
+| SysEx (device) workspace | MIDI input and output, Connect, Identify Instrument; bank and slot address; Receive Single / Receive Bank / Wait for a Dump from the Panel (saved as a new `.SYX`, imported, optionally placed in the same slot - never over an occupied one); Send Slot / Send Bank (behind the SysEx writing switch, each confirmed); Cancel; a log. One exchange at a time, on a worker thread. Not tried on a K5000 |
 
 Two terms the application keeps apart, because confusing them loses work:
 
