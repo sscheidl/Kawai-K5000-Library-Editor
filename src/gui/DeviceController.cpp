@@ -517,9 +517,15 @@ bool DeviceController::reportSend(const device::SendResult& result, const QStrin
     } else if (!result.message.empty()) {
         text += QStringLiteral(": ") + toQString(result.message);
     }
-    const bool ok = result.outcome == SendOutcome::Sent || result.outcome == SendOutcome::WriteComplete ||
-                    result.outcome == SendOutcome::NoWriteReply;
+    // A reply that was asked for and did not come is not a success: the data
+    // went out, and nothing is known about what the instrument did with it.
+    const bool ok = result.outcome == SendOutcome::Sent || result.outcome == SendOutcome::WriteComplete;
     say(tr("%1: %2.").arg(what, text), !ok);
+    if (result.outcome == SendOutcome::NoWriteReply) {
+        say(tr("The data went out, but it is not known whether the instrument took it. Read the slot or "
+               "bank back to find out."),
+            true);
+    }
     return ok;
 }
 

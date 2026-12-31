@@ -189,7 +189,9 @@ TEST_CASE("sending a Single: port acceptance is not confirmation", "[device][k50
     CHECK(blind.outcome == SendOutcome::Sent);
     CHECK(std::string(toString(blind.outcome)).find("did not confirm") != std::string::npos);
 
-    CHECK(session.sendSingle(SingleBank::A, 3, patch, true).outcome == SendOutcome::NoWriteReply);
+    const SendResult unanswered = session.sendSingle(SingleBank::A, 3, patch, true);
+    CHECK(unanswered.outcome == SendOutcome::NoWriteReply);
+    CHECK(unanswered.message == "the instrument did not answer in time");
 
     k.repliesToWrites = true;
     CHECK(session.sendSingle(SingleBank::A, 3, patch, true).outcome == SendOutcome::WriteComplete);

@@ -2527,6 +2527,14 @@ void GuiTest::sendingNeedsTheSwitchAndAConfirmation() {
     panel->sendSlotButton()->click();
     QVERIFY(finished.wait(5000));
     QCOMPARE(finished.last().first().toBool(), false);
+    // A reply that was asked for and does not come is a warning, not a success.
+    k->repliesToWrites = false;
+    s.window.device().options.writeReply.timeoutMs = 300;
+    s.window.device().options.writeReply.idleTimeoutMs = 300;
+    panel->sendSlotButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), false);
+    QVERIFY(panel->log()->toPlainText().contains(QStringLiteral("not known whether the instrument took it")));
 
     // A bank goes out as one block dump with both presets at their slots.
     k->repliesToWrites = false;
