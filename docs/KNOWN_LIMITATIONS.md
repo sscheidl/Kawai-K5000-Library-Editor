@@ -197,6 +197,13 @@ way the sources say a K5000 does - that is what hardware must confirm first.
   2026-12-30 used `k5000cli` and a script that drives the SysEx page
   (`k5000_gui_hardware_tests`) on a K5000S with ME-1; only Bank A, no K5000W
   or R, no other MIDI interface, and nobody listened to the result.
+- **An unreadable dump is kept for diagnosis only.** When nothing in a received
+  dump reads as a preset or a Multi, it can be saved as it arrived under a
+  name ending in `_unreadable.syx`; it is not imported. A dump that is read in
+  part goes to the import as before, with its report.
+- **The MIDI input is listened to while connected**, not only during an
+  exchange; what arrives in between is dropped before the next exchange and
+  never held beyond 1 MiB (owner's decision, 2026-12-31).
 - **Multis are received, not sent.** *Receive Multis* saves the bank of 64 as it
   arrived and lists it on the Multis page; one Multi alone is not requested
   from the page, and no Multi is sent. The identity reply switches nothing.

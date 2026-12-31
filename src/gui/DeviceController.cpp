@@ -288,6 +288,24 @@ QString DeviceController::saveCapture(const std::vector<std::uint8_t>& bytes, co
     }
 }
 
+bool DeviceController::keepUnreadable(const std::vector<std::uint8_t>& bytes, const QString& suggestion) {
+    say(tr("The dump cannot be read: nothing in it is a preset or a Multi this version understands. It can "
+           "be saved as it arrived, for diagnosis; it will not be imported."),
+        true);
+    QString marked = suggestion;
+    if (marked.endsWith(QLatin1String(".syx"), Qt::CaseInsensitive)) {
+        marked.chop(4);
+    }
+    const QString file = saveCapture(bytes, marked + QStringLiteral("_unreadable.syx"));
+    if (file.isEmpty()) {
+        say(tr("The dump was not saved and is gone."), true);
+    } else {
+        say(tr("Saved the unreadable dump as %1. It was not imported.").arg(QFileInfo(file).fileName()),
+            true);
+    }
+    return false;
+}
+
 bool DeviceController::keepDump(const device::SinglesReply& reply, const QString& suggestion,
                                 std::optional<SlotRef> placeAt, bool keepSourceSlots,
                                 const sysex::Frame& also) {
@@ -297,6 +315,14 @@ bool DeviceController::keepDump(const device::SinglesReply& reply, const QString
     // The bytes as they arrived - not decoded and encoded again.
     std::vector<std::uint8_t> bytes = reply.frame;
     bytes.insert(bytes.end(), also.begin(), also.end());
+    const bool anyReadable =
+        !also.empty() || std::any_of(reply.decoded.singles.begin(), reply.decoded.singles.end(),
+                                     [](const sysex::DumpSingle& s) { return s.structureKnown; });
+    if (!anyReadable) {
+        // Nothing in it reads as a preset. The bytes may still tell what went
+        // wrong, so they can be kept - marked, and never imported.
+        return keepUnreadable(bytes, suggestion);
+    }
     const QString file = saveCapture(bytes, suggestion);
     if (file.isEmpty()) {
         say(tr("The dump was not saved and is gone; nothing was imported."), true);
@@ -364,6 +390,9 @@ bool DeviceController::receiveMultis() {
                 count == 0);
             const QString suggestion =
                 QStringLiteral("K5000_Multis_%1.syx").arg(QDate::currentDate().toString(Qt::ISODate));
+            if (count == 0) {
+                return keepUnreadable(reply.frame, suggestion);
+            }
             // The bytes as they arrived - not decoded and encoded again.
             const QString file = saveCapture(reply.frame, suggestion);
             if (file.isEmpty()) {

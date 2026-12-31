@@ -115,6 +115,9 @@ private:
     /// Asks for a file name until the bytes are saved as a new .syx file; empty
     /// when the user gave up. Never replaces a file.
     QString saveCapture(const std::vector<std::uint8_t>& bytes, const QString& suggestion);
+    /// A dump nothing could be read from: offered for saving under a marked
+    /// name, never imported. Always false, so the exchange ends as a warning.
+    bool keepUnreadable(const std::vector<std::uint8_t>& bytes, const QString& suggestion);
     bool reportSend(const device::SendResult& result, const QString& what);
     [[nodiscard]] QString portError() const;
 
