@@ -70,7 +70,7 @@ for Version 1.5.
 
 ## Technology
 
-- C++20, CMake ≥ 3.24
+- C++20, CMake ≥ 3.25
 - Qt 6 Widgets (desktop GUI; not QML)
 - MSVC / Windows 11 x64 as the primary target
 - Core libraries build and test **without** Qt

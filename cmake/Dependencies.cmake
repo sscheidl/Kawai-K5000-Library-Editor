@@ -110,18 +110,33 @@ function(k5000_provide_midi_engine)
     message(STATUS "MIDI: fetching TAUREON MIDI Engine ${K5000_MIDI_ENGINE_REVISION}")
     # Only the engine and its WinMM transport: no product application, no
     # Windows MIDI Services transport (it needs a preview SDK).
-    set(TAUREON_BUILD_PRODUCT_APP OFF CACHE BOOL "" FORCE)
-    set(TAUREON_BUILD_WINMM_TRANSPORT ON CACHE BOOL "" FORCE)
-    set(TAUREON_ENABLE_WMS_TRANSPORT OFF CACHE BOOL "" FORCE)
-    set(exclude "")
-    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
-        set(exclude EXCLUDE_FROM_ALL) # keeps its install rules out of ours
+    # Plain variables, seen by the engine's option() calls in this scope only:
+    # what a caller has in the cache under these names is not overwritten.
+    set(TAUREON_BUILD_PRODUCT_APP OFF)
+    set(TAUREON_BUILD_WINMM_TRANSPORT ON)
+    set(TAUREON_ENABLE_WMS_TRANSPORT OFF)
+    # EXCLUDE_FROM_ALL keeps the engine's install rules (libraries, headers,
+    # package files) out of this project's install.
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28 AND NOT K5000_MIDI_ENGINE_LEGACY_FETCH)
+        FetchContent_Declare(taureon_midi_engine
+            GIT_REPOSITORY https://github.com/sscheidl/TAUREON-Synth-Tool-V4.git
+            GIT_TAG        ${K5000_MIDI_ENGINE_REVISION}
+            EXCLUDE_FROM_ALL)
+        FetchContent_MakeAvailable(taureon_midi_engine)
+    else()
+        # CMake 3.25 to 3.27 has no EXCLUDE_FROM_ALL for FetchContent: fetch,
+        # then add the directory by hand. K5000_MIDI_ENGINE_LEGACY_FETCH=ON
+        # takes this way on a newer CMake too, to try it out.
+        FetchContent_Declare(taureon_midi_engine
+            GIT_REPOSITORY https://github.com/sscheidl/TAUREON-Synth-Tool-V4.git
+            GIT_TAG        ${K5000_MIDI_ENGINE_REVISION})
+        FetchContent_GetProperties(taureon_midi_engine)
+        if(NOT taureon_midi_engine_POPULATED)
+            FetchContent_Populate(taureon_midi_engine)
+            add_subdirectory("${taureon_midi_engine_SOURCE_DIR}" "${taureon_midi_engine_BINARY_DIR}"
+                             EXCLUDE_FROM_ALL)
+        endif()
     endif()
-    FetchContent_Declare(taureon_midi_engine
-        GIT_REPOSITORY https://github.com/sscheidl/TAUREON-Synth-Tool-V4.git
-        GIT_TAG        ${K5000_MIDI_ENGINE_REVISION}
-        ${exclude})
-    FetchContent_MakeAvailable(taureon_midi_engine)
     if(NOT TARGET TaureonMidiEngine::WinmmTransport)
         message(FATAL_ERROR
             "The TAUREON MIDI Engine at ${K5000_MIDI_ENGINE_REVISION} did not provide its WinMM "

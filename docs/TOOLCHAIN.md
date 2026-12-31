@@ -7,7 +7,7 @@ Visual Studio, CMake or Qt update and update this table.
 
 | Component | Version / path | Status |
 | --- | --- | --- |
-| CMake | 4.4.2 — `C:\Program Files\CMake\bin\cmake.exe` | OK (project requires ≥ 3.24) |
+| CMake | 4.4.2 — `C:\Program Files\CMake\bin\cmake.exe` | OK (project requires ≥ 3.25) |
 | Visual Studio Build Tools 2022 | 17.14.37314.3 — `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools` | OK — **primary toolchain** |
 | MSVC toolset (2022) | 14.44.35207, `cl.exe` 19.44.35227.0, Host x64 / target x64 | OK — C++20 available |
 | Visual Studio Build Tools 18 | 18.9.12105.275, MSVC toolset 14.51.36231 | Present, **not used by default** |

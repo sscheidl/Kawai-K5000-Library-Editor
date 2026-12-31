@@ -19,7 +19,7 @@ DLLs produced by `windeployqt`; Qt sources are not modified.
 
 | Component | Version | License | Purpose |
 | --- | --- | --- | --- |
-| CMake | >= 3.24 | BSD-3-Clause | Build system |
+| CMake | >= 3.25 | BSD-3-Clause | Build system |
 | MSVC Build Tools 2022 | 17.14 | Microsoft | Compiler toolchain |
 | Catch2 | v3.7.1 (pinned) | BSL-1.0 | Test framework (OPEN_QUESTIONS Q6). Fetched via CMake `FetchContent`, or used from a local install. Test-only — not linked into the shipped application. |
 | Qt Test | same as Qt | LGPLv3 / commercial | GUI tests on the offscreen platform. Part of the Qt installation, not a separate download. Test-only. |
