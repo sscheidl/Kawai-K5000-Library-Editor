@@ -59,6 +59,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     cancels what can be cancelled and closes when the exchange has ended.
   - A MIDI output that went away is reported as that and ends sending only; a
     receive on an input that is still there goes on.
+  - CMake 3.25 is the minimum (the MIDI engine needs it). The engine's install
+    rules no longer join this project's install on CMake 3.25 to 3.27, and its
+    build options are no longer forced into the cache.
   - A received dump from which nothing can be read is offered for saving
     under a name ending in `_unreadable.syx`, for diagnosis, and is not
     imported.
