@@ -123,6 +123,13 @@ public:
     SendResult sendSingleBank(sysex::SingleBank bank, std::vector<sysex::BlockEntry> entries,
                               bool waitForReply, const CancelToken* cancel = nullptr);
 
+    /// Send one Multi (exactly 103 bytes) to RAM, to Multi number 0..63.
+    SendResult sendMulti(int number, std::span<const std::uint8_t> multi, bool waitForReply,
+                         const CancelToken* cancel = nullptr);
+    /// Send all 64 Multis (64 x 103 bytes, in order) to RAM.
+    SendResult sendMultiBank(std::span<const std::uint8_t> multis, bool waitForReply,
+                             const CancelToken* cancel = nullptr);
+
     /// Universal identity request; nullopt when nothing answered.
     /// Asks who is there and says why not, when nobody answered.
     IdentityReply requestIdentity(const CancelToken* cancel = nullptr);

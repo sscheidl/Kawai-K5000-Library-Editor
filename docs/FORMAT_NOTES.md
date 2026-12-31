@@ -666,6 +666,14 @@ request `F0 40 cc 00 00 0A 20 00 NN F7` is answered within 41 ms by
 short form `F0 40 cc 01 00 0A 20 F7` gets no reply. After a request the
 instrument does not answer, the next one went unanswered too, twice.
 
+**Writing Multis over MIDI** (`HardwareObserved`, K5000S, 2026-12-31): a
+one-Multi dump and a Multi bank dump sent to the instrument are each answered
+with write complete (`F0 40 cc 40 00 0A F7`), the bank after 2.1 s on the wire.
+The data of Multi 2 written under number 1 read back byte for byte from Multi
+1; the original was then restored and the whole bank read back identical to
+the first capture. The number in a one-Multi dump is not part of the Multi's
+checksum.
+
 **Slots 127 and 128 in a bank dump** (`HardwareObserved`, K5000S with ME-1,
 2026-12-30, banks A, D, E and F):
 

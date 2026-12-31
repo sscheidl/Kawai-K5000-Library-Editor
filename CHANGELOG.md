@@ -20,6 +20,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   run on a K5000S: all steps pass, including Bank A sent as this application
   encodes it and read back byte-identical.
 
+- **Sending Multis** from the Multis page: the selected Multi to its own
+  number, or all 64 of one file as one dump. Same switch and question as for
+  Singles; only Multis whose checksum holds. `k5000cli midi-get … M` receives
+  Multis and `midi-send` takes Multi dumps. Checked on a K5000S.
 - **Receive Multis** on the SysEx page: the bank of 64 Multis is requested,
   saved as it arrived to a new `.SYX` file and listed on the Multis page.
   Checked on a K5000S.

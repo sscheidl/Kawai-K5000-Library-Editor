@@ -148,6 +148,7 @@ public:
     std::map<std::pair<SingleBank, int>, std::vector<std::uint8_t>> singles;
     bool repliesToWrites = false;
     /// The 64 Multis (a KCA's bytes); empty: no answer to a Multi bank request.
+    /// Multi dumps that arrive are written into it, as the instrument would.
     std::vector<std::uint8_t> multis;
     /// A real K5000 never marks slots 127 and 128 in the dump it sends.
     bool leavesLastSlotsUnmarked = false;
@@ -235,6 +236,18 @@ public:
         } else if (c.type == MessageType::MultiBlockRequest) {
             if (!multis.empty()) {
                 reply(k5000::sysex::encodeMultiBlock(channel, multis).frame);
+            }
+        } else if (c.type == MessageType::OneMultiDump || c.type == MessageType::MultiBlockDump) {
+            const k5000::sysex::DecodedMultis in = k5000::sysex::decodeMultis(f);
+            if (multis.size() == k5000::kc1::kBankSize) {
+                for (const auto& m : in.multis) {
+                    std::copy(m.multi.rawPayload.begin(), m.multi.rawPayload.end(),
+                              multis.begin() +
+                                  static_cast<std::ptrdiff_t>(m.number * k5000::kc1::kMultiSize));
+                }
+            }
+            if (repliesToWrites) {
+                reply({0xF0, 0x40, channel, writeReplyCode, 0x00, 0x0A, 0xF7});
             }
         } else if ((c.type == MessageType::OneSingleDump || c.type == MessageType::SingleBlockDump) &&
                    repliesToWrites) {
@@ -361,6 +374,7 @@ private Q_SLOTS:
     void theMultisAreReceivedAndListed();
     void identifyTellsWhyNobodyAnswered();
     void anUnreadableDumpIsKeptForDiagnosisOnly();
+    void multisAreSentOnlyWithSwitchAndConsent();
     void screenshot();
 };
 
@@ -2732,6 +2746,89 @@ void GuiTest::anUnreadableDumpIsKeptForDiagnosisOnly() {
     QTest::qWait(100);
     QCOMPARE(started.count(), 0);
     QCOMPARE(s.window.libraryPanel()->model()->rowCount(), 0);
+}
+
+void GuiTest::multisAreSentOnlyWithSwitchAndConsent() {
+    Session s(false);
+    FakeK5000Port* k = plugInFakeK5000(s.window);
+    k->multis = makeKca(0); // what the instrument holds
+    k->repliesToWrites = true;
+    TempDir dir;
+    const std::vector<std::uint8_t> ours = makeKca(256);
+    const auto kca = dir.write("MULTI.KCA", ours);
+    s.window.multiFilesPrompt = [&] { return QStringList{qpath(kca)}; };
+    s.window.openMultiFiles({qpath(kca)});
+    MultisPanel* page = s.window.multisPanel();
+    QCOMPARE(page->table()->rowCount(), 64);
+    QStringList asked;
+    bool answer = false;
+    s.window.sendConfirmPrompt = [&](const QString& what) {
+        asked << what;
+        return answer;
+    };
+    QSignalSpy finished(&s.window.device(), &DeviceController::finished);
+    const auto multiAt = [&](const std::vector<std::uint8_t>& bank, int number) {
+        const auto from = bank.begin() + number * static_cast<std::ptrdiff_t>(k5000::kc1::kMultiSize);
+        return std::vector<std::uint8_t>(from, from + static_cast<std::ptrdiff_t>(k5000::kc1::kMultiSize));
+    };
+    const std::vector<std::uint8_t> before = k->multis;
+    QVERIFY(multiAt(ours, 4) != multiAt(before, 4));
+
+    // Nothing selected, or writing off: nothing can be sent.
+    QVERIFY(!page->sendMultiButton()->isEnabled());
+    page->table()->selectRow(4);
+    QVERIFY(!page->sendMultiButton()->isEnabled());
+    QVERIFY(!page->sendBankButton()->isEnabled());
+    QVERIFY(!s.window.device().sendMulti(s.window.controller().multiFiles().front().multis[4], 4, false));
+    QVERIFY(asked.isEmpty());
+    QVERIFY(k->received().empty());
+
+    // With the switch on, the question is asked; "no" sends nothing.
+    s.window.controller().setBankWritingEnabled(true);
+    QVERIFY(page->sendMultiButton()->isEnabled());
+    QVERIFY(page->sendBankButton()->isEnabled());
+    page->sendMultiButton()->click();
+    QCOMPARE(asked.size(), 1);
+    QVERIFY(asked.last().contains(QStringLiteral("Multi 5")));
+    QVERIFY(k->received().empty());
+    QVERIFY(k->multis == before);
+
+    // "Yes": exactly that Multi goes to its own number; the others stay.
+    answer = true;
+    s.window.devicePanel()->waitReplyBox()->setChecked(true);
+    page->sendMultiButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), true);
+    QCOMPARE(static_cast<int>(k->received().size()), 1);
+    QVERIFY(k->received().back() == k5000::sysex::encodeOneMulti(0, 4, multiAt(ours, 4)).frame);
+    QVERIFY(multiAt(k->multis, 4) == multiAt(ours, 4));
+    QVERIFY(multiAt(k->multis, 5) == multiAt(before, 5));
+    QVERIFY(s.window.destination() == MainWindow::Destination::SysEx);
+    QVERIFY(s.window.devicePanel()->log()->toPlainText().contains(QStringLiteral("write complete")));
+
+    // The whole file: one bank dump, byte for byte the file's 64 Multis.
+    page->sendBankButton()->click();
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.last().first().toBool(), true);
+    QVERIFY(asked.last().contains(QStringLiteral("All 64 Multis")));
+    QVERIFY(k->received().back() == k5000::sysex::encodeMultiBlock(0, ours).frame);
+    QVERIFY(k->multis == ours);
+
+    // A Multi whose checksum does not hold is never sent.
+    std::vector<std::uint8_t> damaged = ours;
+    damaged[5 * k5000::kc1::kMultiSize + 20] ^= 0x01;
+    const auto bad = dir.write("BAD.KCA", damaged);
+    s.window.openMultiFiles({qpath(bad)});
+    QCOMPARE(page->table()->rowCount(), 128);
+    page->table()->selectRow(64 + 5);
+    QVERIFY(!page->sendMultiButton()->isEnabled());
+    QVERIFY(!page->sendBankButton()->isEnabled());
+    const std::size_t sentSoFar = k->received().size();
+    const auto& badFile = s.window.controller().multiFiles().back();
+    QVERIFY(!s.window.device().sendMulti(badFile.multis[5], 5, false));
+    QVERIFY(
+        !s.window.device().sendMultiBank(badFile.multis, badFile.numbers, QStringLiteral("BAD.KCA"), false));
+    QCOMPARE(k->received().size(), sentSoFar);
 }
 
 void GuiTest::screenshot() {

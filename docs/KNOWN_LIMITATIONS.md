@@ -79,8 +79,9 @@ presets as SysEx (stages E2c, E4).
   is confirmed by 8 corpus files. The identity reply and the write-complete reply were seen on a
   K5000S (2026-12-30); the one-Multi dump and the write-error replies are from code only. A `.SYX` file with Multi dumps is
   opened on the Multis page, not imported as Singles.
-- **Multis are read-only.** No Multi is written or edited; a KC1 is only a
-  byte-exact slice of a KCA. A Multi refers to slots, so moving a preset
+- **Multis are not edited.** No Multi file is written or changed; a KC1 is only
+  a byte-exact slice of a KCA. A Multi can be sent to the instrument as it is
+  (see the SysEx section). A Multi refers to slots, so moving a preset
   changes what it plays - shown on the Multis page and in the status bar, not
   prevented. Multis are not saved in a project.
 - **KRA files** are recognised by extension only.
@@ -204,9 +205,16 @@ way the sources say a K5000 does - that is what hardware must confirm first.
 - **The MIDI input is listened to while connected**, not only during an
   exchange; what arrives in between is dropped before the next exchange and
   never held beyond 1 MiB (owner's decision, 2026-12-31).
-- **Multis are received, not sent.** *Receive Multis* saves the bank of 64 as it
-  arrived and lists it on the Multis page; one Multi alone is not requested
-  from the page, and no Multi is sent. The identity reply switches nothing.
+- **Multis are received and sent as they are, never edited.** *Receive Multis*
+  saves the bank of 64 as it arrived and lists it on the Multis page; one Multi
+  alone is not requested from the page. The Multis page sends the selected
+  Multi to its own number, or all 64 of one file as one dump, under the same
+  switch and question as Singles, and only Multis whose checksum holds. A
+  Multi cannot be sent to another number, and its sections refer to bank slots
+  of the instrument: the Singles they need are not sent along. Checked on a
+  K5000S only by sending back what it had sent, and by writing one Multi to
+  another number with the command-line tool (2026-12-31). The identity reply
+  switches nothing.
 - The ports are chosen anew in every session; the choice is not saved.
 
 **In rare banks the wave kits of a preset lie away from its header.** This is the

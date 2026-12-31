@@ -202,6 +202,37 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         return kaaDropPrompt(file, target);
     };
     connect(multisPanel_, &MultisPanel::filesDropped, this, &MainWindow::openMultiFiles);
+    // Sending a Multi: the page says which, the SysEx page shows what happens.
+    const auto updateMultiSending = [this] {
+        multisPanel_->setSendPossible(device_.connected() && !device_.busy() && device_.canSend() &&
+                                      controller_.bankWritingEnabled());
+    };
+    connect(&device_, &DeviceController::stateChanged, this, updateMultiSending);
+    connect(&controller_, &AppController::bankWritingChanged, this, updateMultiSending);
+    connect(multisPanel_, &MultisPanel::sendMultiRequested, this, [this](int file, int index) {
+        const auto& files = controller_.multiFiles();
+        if (static_cast<std::size_t>(file) >= files.size() ||
+            static_cast<std::size_t>(index) >= files[static_cast<std::size_t>(file)].multis.size()) {
+            return;
+        }
+        const AppController::MultiFile& from = files[static_cast<std::size_t>(file)];
+        if (device_.sendMulti(from.multis[static_cast<std::size_t>(index)],
+                              from.numbers[static_cast<std::size_t>(index)],
+                              devicePanel_->waitReplyBox()->isChecked())) {
+            showDestination(Destination::SysEx);
+        }
+    });
+    connect(multisPanel_, &MultisPanel::sendBankRequested, this, [this](int file) {
+        const auto& files = controller_.multiFiles();
+        if (static_cast<std::size_t>(file) >= files.size()) {
+            return;
+        }
+        const AppController::MultiFile& from = files[static_cast<std::size_t>(file)];
+        if (device_.sendMultiBank(from.multis, from.numbers, toQString(from.path.filename()),
+                                  devicePanel_->waitReplyBox()->isChecked())) {
+            showDestination(Destination::SysEx);
+        }
+    });
 
     sendConfirmPrompt = [this](const QString& what) {
         QMessageBox box(QMessageBox::Warning, tr("Send to the Instrument"), what, QMessageBox::NoButton,

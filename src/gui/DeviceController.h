@@ -68,6 +68,13 @@ public:
     bool receiveMultis();
     bool sendSlot(library::SlotRef slot, bool waitForReply);
     bool sendBank(library::BankId bank, bool waitForReply);
+    /// One Multi to its number (0..63) in the instrument. Only a Multi that
+    /// reads as Valid is sent, after the switch and the question.
+    bool sendMulti(const kc1::Multi& multi, int number, bool waitForReply);
+    /// All 64 Multis of one file, in order, as one bank dump: replaces every
+    /// Multi in the instrument. `numbers` must be 0..63 in order.
+    bool sendMultiBank(const std::vector<kc1::Multi>& multis, const std::vector<int>& numbers,
+                       const QString& fileName, bool waitForReply);
 
     /// Timeouts and limits; the unit channel is taken from the application at
     /// the start of each exchange.
