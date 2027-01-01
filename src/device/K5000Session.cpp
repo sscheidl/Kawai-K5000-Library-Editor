@@ -302,6 +302,44 @@ SendResult K5000Session::sendSingleBank(sysex::SingleBank bank, std::vector<syse
     return sendFrame(encoded.frame, waitForReply, cancel);
 }
 
+SendResult K5000Session::sendMulti(int number, std::span<const std::uint8_t> multi, bool waitForReply,
+                                   const CancelToken* cancel) {
+    // A Multi whose own checksum does not hold is not sent: the instrument
+    // would be handed data this version cannot vouch for.
+    const auto checksum = kc1::computeChecksum(multi);
+    if (!checksum || *checksum != multi.front()) {
+        return {SendOutcome::Refused, MessageType::NotK5000, PortStatus::Ok,
+                "the Multi is not 103 bytes with a checksum that holds"};
+    }
+    const sysex::EncodeResult encoded = sysex::encodeOneMulti(options_.channel, number, multi);
+    if (!encoded.ok) {
+        return {SendOutcome::Refused, MessageType::NotK5000, PortStatus::Ok, encoded.message};
+    }
+    return sendFrame(encoded.frame, waitForReply, cancel);
+}
+
+SendResult K5000Session::sendMultiBank(std::span<const std::uint8_t> multis, bool waitForReply,
+                                       const CancelToken* cancel) {
+    if (multis.size() != kc1::kBankSize) {
+        return {SendOutcome::Refused, MessageType::NotK5000, PortStatus::Ok,
+                "a Multi bank is exactly 64 Multis of 103 bytes"};
+    }
+    for (std::size_t i = 0; i < multis.size(); i += kc1::kMultiSize) {
+        const auto one = multis.subspan(i, kc1::kMultiSize);
+        const auto checksum = kc1::computeChecksum(one);
+        if (!checksum || *checksum != one.front()) {
+            return {SendOutcome::Refused, MessageType::NotK5000, PortStatus::Ok,
+                    "Multi " + std::to_string(i / kc1::kMultiSize + 1) +
+                        " has a checksum that does not hold"};
+        }
+    }
+    const sysex::EncodeResult encoded = sysex::encodeMultiBlock(options_.channel, multis);
+    if (!encoded.ok) {
+        return {SendOutcome::Refused, MessageType::NotK5000, PortStatus::Ok, encoded.message};
+    }
+    return sendFrame(encoded.frame, waitForReply, cancel);
+}
+
 std::optional<sysex::Identity> K5000Session::identify(const CancelToken* cancel) {
     return requestIdentity(cancel).identity;
 }

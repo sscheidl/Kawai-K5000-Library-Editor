@@ -6,8 +6,9 @@
 // SysEx". In short: the header, the one-Single dump and the Single block dump
 // with its tone map agree across Edisyn, KnobKraft and k5ktools/KSynthLib and
 // match three captured K5000R bank dumps (Observed, third-party capture). The
-// Multi dumps, the write replies and the identity reply rest on code only
-// (Hypothesis). Everything is Experimental until the corpus test has run.
+// Multi dumps, the write replies and the identity reply rested on code only;
+// a K5000S has since sent and taken them (docs/HARDWARE_ACCEPTANCE.md).
+// Everything stays Experimental (docs/OPEN_QUESTIONS.md Q4).
 //
 //   header        F0 40 cc ff 00 0A ...          cc = unit channel 0..15
 //   one Single    F0 40 cc 20 00 0A 00 BB NN <KA1 bytes> F7

@@ -241,6 +241,42 @@ TEST_CASE("port failures are reported as such", "[device][k5000]") {
     CHECK(gone.requestSingle(SingleBank::A, 0).outcome == RequestOutcome::PortError);
 }
 
+TEST_CASE("a Multi is sent only when its checksum holds", "[device][k5000]") {
+    FakeClock clock;
+    FakeTransport port(clock);
+    K5000Session session(port, clock);
+    std::vector<std::uint8_t> multi(kc1::kMultiSize, 0x01);
+    multi[0] = *kc1::computeChecksum(multi);
+
+    CHECK(session.sendMulti(3, multi, false).outcome == SendOutcome::Sent);
+    REQUIRE(port.sent().size() == 1);
+    CHECK(port.sent().back() == sysex::encodeOneMulti(0, 3, multi).frame);
+
+    std::vector<std::uint8_t> bank;
+    for (int i = 0; i < kc1::kMultisPerBank; ++i) {
+        bank.insert(bank.end(), multi.begin(), multi.end());
+    }
+    CHECK(session.sendMultiBank(bank, false).outcome == SendOutcome::Sent);
+    CHECK(port.sent().back() == sysex::encodeMultiBlock(0, bank).frame);
+    CHECK(port.sent().back().size() == 6600);
+
+    // Refused before anything goes out.
+    const std::size_t sent = port.sent().size();
+    CHECK(session.sendMulti(64, multi, false).outcome == SendOutcome::Refused);
+    CHECK(session.sendMulti(-1, multi, false).outcome == SendOutcome::Refused);
+    std::vector<std::uint8_t> wrong = multi;
+    wrong[10] ^= 0x01;
+    CHECK(session.sendMulti(3, wrong, false).outcome == SendOutcome::Refused);
+    CHECK(session.sendMulti(3, std::span(multi).first(102), false).outcome == SendOutcome::Refused);
+    std::vector<std::uint8_t> wrongBank = bank;
+    wrongBank[7 * kc1::kMultiSize + 10] ^= 0x01;
+    const SendResult refused = session.sendMultiBank(wrongBank, false);
+    CHECK(refused.outcome == SendOutcome::Refused);
+    CHECK(refused.message == "Multi 8 has a checksum that does not hold");
+    CHECK(session.sendMultiBank(std::span(bank).first(6591), false).outcome == SendOutcome::Refused);
+    CHECK(port.sent().size() == sent);
+}
+
 TEST_CASE("the identity reply tells the model and whether an ME-1 is fitted", "[device][k5000]") {
     FakeK5000 k;
     K5000Session session(k.port, k.clock);

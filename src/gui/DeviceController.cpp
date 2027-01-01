@@ -628,4 +628,70 @@ bool DeviceController::sendBank(BankId bank, bool waitForReply) {
                  });
 }
 
+bool DeviceController::sendMulti(const kc1::Multi& multi, int number, bool waitForReply) {
+    if (!app_.bankWritingEnabled()) {
+        return refuse(tr("Nothing sent: SysEx writing is off. Turn on \"Enable Bank and SysEx Writing\" for "
+                         "this session first."));
+    }
+    if (number < 0 || number >= sysex::kMultisPerBank) {
+        return refuse(tr("Nothing sent: there is no such Multi number."));
+    }
+    if (multi.validationState != ValidationState::Valid || multi.rawPayload.size() != kc1::kMultiSize) {
+        return refuse(tr("Nothing sent: only a Multi that reads as Valid is sent."));
+    }
+    const QString name = toQString(multi.trimmedName());
+    const QString label = tr("Multi %1").arg(number + 1);
+    if (!confirmed(tr("\"%1\" will be sent to %2 of the instrument and replaces what is there in its "
+                      "working memory. Its sections refer to bank slots of the instrument, not to the "
+                      "workspace.")
+                       .arg(name, label))) {
+        return false;
+    }
+    const std::vector<std::uint8_t> bytes = multi.rawPayload;
+    return start(tr("Sending \"%1\" to %2").arg(name, label), true, waitForReply,
+                 [this, number, bytes, waitForReply, label](device::K5000Session& session) {
+                     const device::SendResult result =
+                         session.sendMulti(number, bytes, waitForReply, &cancel_);
+                     return Completion([this, result, label] { return reportSend(result, label); });
+                 });
+}
+
+bool DeviceController::sendMultiBank(const std::vector<kc1::Multi>& multis, const std::vector<int>& numbers,
+                                     const QString& fileName, bool waitForReply) {
+    if (!app_.bankWritingEnabled()) {
+        return refuse(tr("Nothing sent: SysEx writing is off. Turn on \"Enable Bank and SysEx Writing\" for "
+                         "this session first."));
+    }
+    if (multis.size() != static_cast<std::size_t>(sysex::kMultisPerBank) || numbers.size() != multis.size()) {
+        return refuse(tr("Nothing sent: a Multi bank is exactly 64 Multis, and %1 holds %2.")
+                          .arg(fileName)
+                          .arg(multis.size()));
+    }
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(kc1::kBankSize);
+    for (std::size_t i = 0; i < multis.size(); ++i) {
+        if (numbers[i] != static_cast<int>(i)) {
+            return refuse(
+                tr("Nothing sent: the Multis of %1 are not numbered 1 to 64 in order.").arg(fileName));
+        }
+        if (multis[i].validationState != ValidationState::Valid ||
+            multis[i].rawPayload.size() != kc1::kMultiSize) {
+            return refuse(
+                tr("Nothing sent: Multi %1 of %2 does not read as Valid.").arg(i + 1).arg(fileName));
+        }
+        bytes.insert(bytes.end(), multis[i].rawPayload.begin(), multis[i].rawPayload.end());
+    }
+    if (!confirmed(tr("All 64 Multis of %1 will be sent to the instrument and replace every Multi in its "
+                      "working memory.")
+                       .arg(fileName))) {
+        return false;
+    }
+    const QString what = tr("The 64 Multis of %1").arg(fileName);
+    return start(tr("Sending the 64 Multis of %1").arg(fileName), true, waitForReply,
+                 [this, bytes, waitForReply, what](device::K5000Session& session) {
+                     const device::SendResult result = session.sendMultiBank(bytes, waitForReply, &cancel_);
+                     return Completion([this, result, what] { return reportSend(result, what); });
+                 });
+}
+
 } // namespace k5000::gui

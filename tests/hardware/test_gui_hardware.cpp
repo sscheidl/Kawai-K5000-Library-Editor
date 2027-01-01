@@ -21,6 +21,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -55,6 +56,7 @@ private Q_SLOTS:
     void sendBankIsConfirmedAndReadsBackUnchanged();
     void aBankWithOneUnmarkedLastPatchIsCompleted();
     void theMultisAreReceivedAndListed();
+    void theReceivedMultisAreSentBackUnchanged();
 
 private:
     /// Clicks `button` and waits for the exchange; false if it never ended.
@@ -70,6 +72,7 @@ private:
     QString file_;
     QByteArray single_;
     QByteArray bank_;
+    QByteArray multis_;
 };
 
 void GuiHardwareTest::initTestCase() {
@@ -282,10 +285,39 @@ void GuiHardwareTest::theMultisAreReceivedAndListed() {
     const QString file = nextFile(QStringLiteral("multis.syx"));
     QVERIFY(run(panel_->receiveMultisButton(), 30000, &ok));
     QVERIFY(ok);
-    QCOMPARE(bytesOf(file).size(), 6600); // 8 bytes of header, 64 Multis of 103 bytes, F7
+    multis_ = bytesOf(file);
+    QCOMPARE(multis_.size(), 6600); // 7 bytes of header, 64 Multis of 103 bytes, F7
     QCOMPARE(window_->controller().multiFiles().size(), before + 1);
     const auto& listed = window_->controller().multiFiles().back();
     qInfo() << "Multis listed:" << listed.multis.size();
+}
+
+void GuiHardwareTest::theReceivedMultisAreSentBackUnchanged() {
+    if (multis_.isEmpty()) {
+        QSKIP("No Multis were received.");
+    }
+    // What the instrument sent goes back to it unchanged, through the Multis
+    // page: first one Multi, then the whole file.
+    MultisPanel* page = window_->multisPanel();
+    const int rows = page->table()->rowCount();
+    QVERIFY(rows >= 64);
+    page->table()->selectRow(rows - 64); // Multi 1 of the file just received
+    window_->controller().setBankWritingEnabled(false);
+    QVERIFY(!page->sendMultiButton()->isEnabled());
+    window_->controller().setBankWritingEnabled(true);
+    panel_->waitReplyBox()->setChecked(true);
+    bool ok = false;
+    QVERIFY(run(page->sendMultiButton(), 20000, &ok));
+    QVERIFY(ok);
+    QVERIFY(run(page->sendBankButton(), 30000, &ok));
+    QVERIFY(ok);
+    QCOMPARE(panel_->log()->toPlainText().count(QStringLiteral("write complete")) >= 2, true);
+
+    const QString after = nextFile(QStringLiteral("multis_after_send.syx"));
+    QVERIFY(run(panel_->receiveMultisButton(), 30000, &ok));
+    QVERIFY(ok);
+    QCOMPARE(bytesOf(after), multis_);
+    window_->controller().setBankWritingEnabled(false);
 }
 
 QTEST_MAIN(GuiHardwareTest)

@@ -11,12 +11,16 @@
 #include <QFrame>
 #include <QTableView>
 
+#include <optional>
+#include <utility>
+
 class QAction;
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
+class QPushButton;
 class QSpinBox;
 class QTableWidget;
 class QVBoxLayout;
@@ -153,20 +157,35 @@ public:
 
     [[nodiscard]] QTableWidget* table() const noexcept { return table_; }
     [[nodiscard]] QLabel* summary() const noexcept { return summary_; }
+    [[nodiscard]] QPushButton* sendMultiButton() const noexcept { return sendMulti_; }
+    [[nodiscard]] QPushButton* sendBankButton() const noexcept { return sendBank_; }
+    /// Whether anything could be sent now: a MIDI output is open, nothing is
+    /// running, and SysEx writing is on. The page itself knows no device.
+    void setSendPossible(bool possible);
 
 Q_SIGNALS:
     /// Files dropped from the file manager onto the table.
     void filesDropped(const QStringList& paths);
+    /// Send the Multi at `index` of the opened file `file` to its own number.
+    void sendMultiRequested(int file, int index);
+    /// Send all 64 Multis of the opened file `file`.
+    void sendBankRequested(int file);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void refresh();
+    void updateButtons();
+    /// The opened file and the Multi in it that the one selected row shows.
+    [[nodiscard]] std::optional<std::pair<int, int>> selected() const;
 
     AppController& controller_;
     QLabel* summary_;
     QTableWidget* table_;
+    QPushButton* sendMulti_;
+    QPushButton* sendBank_;
+    bool sendPossible_ = false;
 };
 
 /// The Settings destination. It holds no state of its own: every switch is

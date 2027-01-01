@@ -12,17 +12,20 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
 #include <QMimeData>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <algorithm>
 
 namespace k5000::gui {
 
@@ -450,7 +453,8 @@ DiskImagePanel::DiskImagePanel(AppController& controller, QWidget* parent)
 
 MultisPanel::MultisPanel(AppController& controller, QWidget* parent)
     : QFrame(parent), controller_(controller), summary_(makeLabel({}, "panelStat", this)),
-      table_(new QTableWidget(this)) {
+      table_(new QTableWidget(this)), sendMulti_(new QPushButton(tr("Send Multi to Instrument..."), this)),
+      sendBank_(new QPushButton(tr("Send All 64 Multis of This File..."), this)) {
     setObjectName(QStringLiteral("panel"));
     summary_->setWordWrap(true);
     table_->setColumnCount(8);
@@ -458,15 +462,25 @@ MultisPanel::MultisPanel(AppController& controller, QWidget* parent)
                                        tr("Section 2"), tr("Section 3"), tr("Section 4")});
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table_->setSelectionMode(QAbstractItemView::SingleSelection);
     table_->setAlternatingRowColors(true);
     table_->setShowGrid(false);
     table_->verticalHeader()->hide();
     table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     table_->horizontalHeader()->setStretchLastSection(true);
     table_->setAccessibleName(tr("Multis"));
+    sendMulti_->setToolTip(tr("Sends the selected Multi to its own number in the instrument. Needs a "
+                              "connected MIDI output and SysEx writing switched on."));
+    sendBank_->setToolTip(tr("Sends all 64 Multis of the selected Multi's file as one dump. Replaces "
+                             "every Multi in the instrument."));
+    auto* sendRow = new QHBoxLayout;
+    sendRow->addWidget(sendMulti_);
+    sendRow->addWidget(sendBank_);
+    sendRow->addStretch(1);
 
     auto* hint = makeLabel(
-        tr("Multis are shown read-only. A section refers to a bank slot, not to a sound: what it plays is "
+        tr("Multis are shown as they are and cannot be edited. A section refers to a bank slot, not to a "
+           "sound: what it plays is "
            "whatever sits in that slot of the workspace. Sections that point at an empty slot are marked. "
            "Open KCA, KC1 or SysEx files with File \u2192 Open Multis."),
         "hint", this);
@@ -478,10 +492,22 @@ MultisPanel::MultisPanel(AppController& controller, QWidget* parent)
     layout->addWidget(makeLabel(tr("Multis"), "panelTitle", this));
     layout->addWidget(summary_);
     layout->addWidget(table_, 1);
+    layout->addLayout(sendRow);
     layout->addWidget(hint);
 
     table_->viewport()->setAcceptDrops(true);
     table_->viewport()->installEventFilter(this);
+    connect(table_, &QTableWidget::itemSelectionChanged, this, &MultisPanel::updateButtons);
+    connect(sendMulti_, &QPushButton::clicked, this, [this] {
+        if (const auto at = selected()) {
+            Q_EMIT sendMultiRequested(at->first, at->second);
+        }
+    });
+    connect(sendBank_, &QPushButton::clicked, this, [this] {
+        if (const auto at = selected()) {
+            Q_EMIT sendBankRequested(at->first);
+        }
+    });
 
     connect(&controller_, &AppController::multisChanged, this, &MultisPanel::refresh);
     connect(&controller_, &AppController::workspaceChanged, this, &MultisPanel::refresh);
@@ -566,16 +592,55 @@ void SettingsPanel::showValues(int density, int layout, int channel) {
     channel_->setValue(channel);
 }
 
+void MultisPanel::setSendPossible(bool possible) {
+    sendPossible_ = possible;
+    updateButtons();
+}
+
+std::optional<std::pair<int, int>> MultisPanel::selected() const {
+    const QList<QTableWidgetItem*> items = table_->selectedItems();
+    if (items.isEmpty()) {
+        return std::nullopt;
+    }
+    const QTableWidgetItem* first = table_->item(items.first()->row(), 0);
+    return std::pair(first->data(Qt::UserRole).toInt(), first->data(Qt::UserRole + 1).toInt());
+}
+
+void MultisPanel::updateButtons() {
+    bool one = false;
+    bool bank = false;
+    if (const auto at = selected(); at && sendPossible_) {
+        const auto& files = controller_.multiFiles();
+        if (static_cast<std::size_t>(at->first) < files.size()) {
+            const AppController::MultiFile& file = files[static_cast<std::size_t>(at->first)];
+            const auto valid = [](const kc1::Multi& m) {
+                return m.validationState == ValidationState::Valid;
+            };
+            one = static_cast<std::size_t>(at->second) < file.multis.size() &&
+                  valid(file.multis[static_cast<std::size_t>(at->second)]);
+            bank = file.multis.size() == static_cast<std::size_t>(kc1::kMultisPerBank) &&
+                   std::all_of(file.multis.begin(), file.multis.end(), valid);
+        }
+    }
+    sendMulti_->setEnabled(one);
+    sendBank_->setEnabled(bank);
+}
+
 void MultisPanel::refresh() {
     table_->setRowCount(0);
     int rows = 0;
     int problems = 0;
+    int fileIndex = -1;
     for (const AppController::MultiFile& file : controller_.multiFiles()) {
+        ++fileIndex;
         for (std::size_t i = 0; i < file.multis.size(); ++i) {
             const kc1::Multi& multi = file.multis[i];
             const int row = rows++;
             table_->insertRow(row);
-            table_->setItem(row, 0, new QTableWidgetItem(toQString(file.path.filename())));
+            auto* fileItem = new QTableWidgetItem(toQString(file.path.filename()));
+            fileItem->setData(Qt::UserRole, fileIndex);
+            fileItem->setData(Qt::UserRole + 1, static_cast<int>(i));
+            table_->setItem(row, 0, fileItem);
             table_->setItem(row, 1, new QTableWidgetItem(QString::number(file.numbers[i] + 1)));
             table_->setItem(row, 2, new QTableWidgetItem(toQString(multi.trimmedName())));
             table_->setItem(row, 3, new QTableWidgetItem(toQString(k5000::toString(multi.validationState))));
@@ -603,6 +668,7 @@ void MultisPanel::refresh() {
             : tr("%n Multi(s) from %1 file(s); %2 active section(s) point at an empty slot.", nullptr, rows)
                   .arg(controller_.multiFiles().size())
                   .arg(problems));
+    updateButtons();
 }
 
 std::vector<std::size_t> DiskImagePanel::selectedIndexes() const {

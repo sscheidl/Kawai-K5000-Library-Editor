@@ -765,7 +765,58 @@ int commandMidiIdentify(const std::vector<std::string>& args) {
 }
 
 /// Request one Single or a bank and save the dump as it arrived.
+/// `midi-get <in> <out> M <number|all> <new.SYX>`: one Multi or all 64.
+int commandMidiGetMultis(const std::vector<std::string>& args) {
+    const bool whole = args[3] == "all";
+    const auto number = whole ? std::optional(1) : toInt(args[3]);
+    const int channel = channelArg(args, 5);
+    if (!number || *number < 1 || *number > k5000::sysex::kMultisPerBank || channel < 0) {
+        return 2;
+    }
+    const std::filesystem::path target(args[4]);
+    if (std::filesystem::exists(target)) {
+        std::cerr << "Refused: " << target.string() << " exists.\n";
+        return 1;
+    }
+    const auto port = openPorts(args[0], args[1]);
+    if (!port) {
+        return 1;
+    }
+    k5000::device::SteadyClock clock;
+    k5000::device::SessionOptions options;
+    options.channel = static_cast<std::uint8_t>(channel);
+    k5000::device::K5000Session session(*port, clock, options);
+    const std::uint64_t started = clock.nowMs();
+    const k5000::device::MultisReply reply =
+        whole ? session.requestMultiBank() : session.requestMulti(*number - 1);
+    const std::uint64_t took = clock.nowMs() - started;
+    if (reply.outcome != k5000::device::RequestOutcome::Received) {
+        std::cout << k5000::device::toString(reply.outcome);
+        if (reply.outcome == k5000::device::RequestOutcome::PortError) {
+            std::cout << ": " << port->lastError();
+        }
+        std::cout << " (" << took << " ms)\n";
+        return 3;
+    }
+    const k5000::library::ExportResult written = k5000::library::writeNewFileExactly(reply.frame, target);
+    if (!written.ok()) {
+        std::cerr << "Not saved: " << written.message << '\n';
+        return 1;
+    }
+    std::cout << "received " << reply.frame.size() << " bytes in " << took
+              << " ms: " << reply.decoded.multis.size() << " Multi(s), "
+              << k5000::toString(reply.decoded.validationState) << '\n';
+    for (const k5000::sysex::DumpMulti& multi : reply.decoded.multis) {
+        std::cout << "  " << std::setw(2) << multi.number + 1 << "  " << multi.multi.trimmedName() << "  "
+                  << k5000::toString(multi.multi.validationState) << '\n';
+    }
+    return 0;
+}
+
 int commandMidiGet(const std::vector<std::string>& args) {
+    if (args[2] == "M") {
+        return commandMidiGetMultis(args);
+    }
     const auto bank = bankArg(args[2]);
     const bool whole = args[3] == "all";
     const auto slot = whole ? std::optional(1) : toInt(args[3]);
@@ -819,7 +870,7 @@ int commandMidiGet(const std::vector<std::string>& args) {
     return 0;
 }
 
-/// Send the Single dumps of a .SYX file to the instrument, byte for byte as
+/// Send the Single and Multi dumps of a .SYX file to the instrument, byte for byte as
 /// they are in the file. Overwrites the instrument's working memory.
 int commandMidiSend(const std::vector<std::string>& args) {
     bool ok = false;
@@ -836,13 +887,16 @@ int commandMidiSend(const std::vector<std::string>& args) {
     }
     for (const k5000::sysex::Frame& frame : split.frames) {
         const k5000::sysex::MessageType type = k5000::sysex::classify(frame).type;
-        const k5000::sysex::DecodedSingles decoded = k5000::sysex::decodeSingles(frame);
-        if ((type != k5000::sysex::MessageType::OneSingleDump &&
-             type != k5000::sysex::MessageType::SingleBlockDump) ||
-            decoded.validationState != k5000::ValidationState::Valid) {
-            std::cerr << "Refused: only Single dumps that read as Valid are sent ("
-                      << k5000::sysex::toString(type) << ", " << k5000::toString(decoded.validationState)
-                      << ").\n";
+        const bool single = type == k5000::sysex::MessageType::OneSingleDump ||
+                            type == k5000::sysex::MessageType::SingleBlockDump;
+        const bool multi = type == k5000::sysex::MessageType::OneMultiDump ||
+                           type == k5000::sysex::MessageType::MultiBlockDump;
+        const k5000::ValidationState state = single  ? k5000::sysex::decodeSingles(frame).validationState
+                                             : multi ? k5000::sysex::decodeMultis(frame).validationState
+                                                     : k5000::ValidationState::Malformed;
+        if ((!single && !multi) || state != k5000::ValidationState::Valid) {
+            std::cerr << "Refused: only Single and Multi dumps that read as Valid are sent ("
+                      << k5000::sysex::toString(type) << ", " << k5000::toString(state) << ").\n";
             return 1;
         }
     }
@@ -883,6 +937,7 @@ int usage() {
                  "  k5000cli midi-raw <in|-> <out|-> <milliseconds> [hex byte]...\n"
                  "  k5000cli midi-identify <in> <out> [channel]\n"
                  "  k5000cli midi-get <in> <out> <A|D|E|F> <slot|all> <new.SYX> [channel]\n"
+                 "  k5000cli midi-get <in> <out> M <number|all> <new.SYX> [channel]\n"
                  "  k5000cli midi-send --experimental <in|-> <out> <file.SYX> [--wait-reply]\n"
                  "  k5000cli info <file.KA1|file.KAA>\n"
                  "  k5000cli extract <file.KAA> <output-directory>\n"
