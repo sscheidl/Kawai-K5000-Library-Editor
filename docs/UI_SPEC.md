@@ -38,7 +38,7 @@ the specification; it records how far the code has come.
 | Bank writing (E2c, E4) | Bank menu: Enable Experimental Bank and SysEx Writing (per session), Save Bank as KAA, Save Bank as SysEx, Export Slot as SysEx, SysEx Unit Channel; Disk menu: New Image from Workspace Banks, Extract All into the Library |
 | Banks E/F (ME-1) | Bank menu: ME-1 Memory Expansion Installed; adds E/F switch buttons and Add to Bank E/F; dual layout shows the pair of the shown bank |
 | Settings workspace | the per-session writing switches and the ME-1 switch (the same actions as the menu entries), card density, bank layout, SysEx unit channel. It stores nothing itself |
-| SysEx (device) workspace | MIDI input and output, Connect, Identify Instrument; bank and slot address; Receive Single / Receive Bank / Wait for a Dump from the Panel (saved as a new `.SYX`, imported, optionally placed in the same slot - never over an occupied one); Send Slot / Send Bank (behind the SysEx writing switch, each confirmed); Cancel; a log. One exchange at a time, on a worker thread. Not tried on a K5000 |
+| SysEx (device) workspace | MIDI input and output, Connect, Identify Instrument; bank and slot address; Receive Single / Receive Bank / Wait for a Dump from the Panel (saved as a new `.SYX`, imported, optionally placed in the same slot - never over an occupied one); Send Slot / Send Bank (behind the SysEx writing switch, each confirmed); Cancel; a log. One exchange at a time, on a worker thread. Checked on a K5000S, except Wait for a Dump from the Panel |
 
 Two terms the application keeps apart, because confusing them loses work:
 

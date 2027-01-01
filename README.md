@@ -30,17 +30,19 @@ Since the remaining stages (E2c-E5): banks E and F for an ME-1; SysEx files
 imported into the Library; workspace banks saved as KAA or SysEx bank dumps and
 single slots as SysEx; disk images built from the workspace banks; Multis (KCA,
 KC1, SysEx) shown read-only with what each section plays; Deep Extract from an
-image; and the K5000 dump protocol, tested against a simulated instrument.
+image; and the K5000 dump protocol.
 Each of these writers is `Experimental` and off until switched on for the session.
 
 On Windows it also talks to the K5000 over MIDI (SysEx page): receive one Single
 or a whole bank into a `.SYX` file and the Library, and send a workspace slot or
-bank to the instrument's working memory, behind the same switch. The MIDI port
-is the TAUREON MIDI Engine (decision Q9).
+bank to the instrument's working memory, behind the same switch. Multis are
+received and sent the same way. This was checked on one K5000S with ME-1
+(`docs/HARDWARE_ACCEPTANCE.md`); nobody has listened to the result yet. The MIDI
+port is the TAUREON MIDI Engine (decision Q9).
 
-What it does **not** do yet: write or edit a Multi, change any part of a preset
-other than its name, or read KRA files. Nothing has been tested on a real K5000 -
-no file loaded, no byte exchanged over MIDI.
+What it does **not** do yet: write or edit a Multi file, change any part of a
+preset other than its name, or read KRA files. No file it wrote has been loaded
+on a real K5000 from a disk or a Gotek.
 Against the private corpus, 32 of the 33 golden tests pass; the last one needs
 mtools and is skipped on Windows.
 See [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
