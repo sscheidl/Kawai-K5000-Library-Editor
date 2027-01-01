@@ -25,8 +25,8 @@ A native desktop application (Qt 6 Widgets) for an **offline patch library**:
   verified by reading it back before it gets its name. An existing file is
   never overwritten.
 
-- **Multis (read-only)** — KCA, KC1 and SysEx Multi dumps, each section shown
-  with what it plays in the current workspace.
+- **Multis (shown, not edited)** — KCA, KC1 and SysEx Multi dumps, each section
+  shown with what it plays in the current workspace.
 - **Writers, each behind a per-session switch** — rename a KA1 as a new file
   (`GoldenTested` since the corpus run of 2026-12-18; the rest `Experimental`); save a bank as KAA or as a SysEx bank dump; export a slot as
   a SysEx dump; build a disk image from the workspace banks; create and edit
@@ -34,7 +34,9 @@ A native desktop application (Qt 6 Widgets) for an **offline patch library**:
 - **K5000 over MIDI (Windows)** — the SysEx page: choose the MIDI ports, ask the
   instrument who it is, receive one Single or a whole bank (or wait for a dump
   started at the instrument's panel), and send a workspace slot or bank to the
-  instrument's working memory. Tested against a simulated instrument only.
+  instrument's working memory; receive the 64 Multis and send one or all of
+  them. Checked on one K5000S with ME-1, except the dump started at the panel
+  (see "MIDI" below).
 
 Underneath: the **KA1** parser, **KAA** bank reader, **KC1/KCA** reader and
 **FAT12** reader (`GoldenTested`), and an Experimental reader for K5000 SysEx.
@@ -45,7 +47,8 @@ Underneath: the **KA1** parser, **KAA** bank reader, **KC1/KCA** reader and
 payload byte for byte and cannot change one. Every writer is off until the user
 enables it for the session. Renaming a KA1 (stage E2b) is `GoldenTested`, the
 only format for which `isSupportedForWriting()` returns true; a unit test
-asserts that. It keeps its switch because nothing is hardware-tested. The others
+asserts that. It keeps its switch because no renamed KA1 has been loaded on a
+K5000. The others
 are `Experimental`: disk images (stage E3b), and banks as KAA or SysEx and
 presets as SysEx (stages E2c, E4).
 
@@ -77,7 +80,7 @@ presets as SysEx (stages E2c, E4).
 - **SysEx facts are partly unconfirmed.** The Single dump layouts match three
   third-party captures and 20 of 34 corpus bank dumps; 13 more hold leftover blocks, which are skipped, and one lacks a tone-map bit; the Multi bank dump
   is confirmed by 8 corpus files. The identity reply and the write-complete reply were seen on a
-  K5000S (2026-12-30); the one-Multi dump and the write-error replies are from code only. A `.SYX` file with Multi dumps is
+  K5000S (2026-12-30), and so was the one-Multi dump, in both directions (2026-12-30 and 2026-12-31); the write-error replies are from code only. A `.SYX` file with Multi dumps is
   opened on the Multis page, not imported as Singles.
 - **Multis are not edited.** No Multi file is written or changed; a KC1 is only
   a byte-exact slice of a KCA. A Multi can be sent to the instrument as it is
@@ -156,11 +159,13 @@ In another dump of this kind the extra patch could lie in between, and the patch
 behind it would be one slot off. The dump cannot show which it is, so it is reported
 as `StructurallyAmbiguous`, or as `Malformed` if its announced slots have a gap.
 
-**MIDI: nothing has been tried on a K5000.** The port is the TAUREON MIDI Engine
+**MIDI: checked on one K5000S only.** The port is the TAUREON MIDI Engine
 with its WinMM transport, pinned to one commit (decision Q9), on Windows only; a
-Linux build has no MIDI port. Listing the ports was run on one machine. Requests,
-dumps and sends were tested against a simulated instrument, which answers the
-way the sources say a K5000 does - that is what hardware must confirm first.
+Linux build has no MIDI port. Identity, requests, dumps and sends of Singles,
+banks and Multis were measured on that instrument on 2026-12-30 and 2026-12-31
+([`HARDWARE_ACCEPTANCE.md`](HARDWARE_ACCEPTANCE.md)). Write-error replies, lost
+data, a dump started at the panel and most failure cases were tested against a
+simulated instrument only, which answers the way the sources say a K5000 does.
 
 - **Receiving** writes the dump, exactly as it arrived, to a new `.SYX` file
   you name, and imports that file. Cancel the file dialog and the dump is gone.
@@ -195,9 +200,11 @@ way the sources say a K5000 does - that is what hardware must confirm first.
   and ask again. Receiving a bank takes about 35 s, and progress arrives in
   steps several seconds apart.
 - **Tested on one instrument and one interface.** The measurements of
-  2026-12-30 used `k5000cli` and a script that drives the SysEx page
-  (`k5000_gui_hardware_tests`) on a K5000S with ME-1; only Bank A, no K5000W
-  or R, no other MIDI interface, and nobody listened to the result.
+  2026-12-30 and 2026-12-31 used `k5000cli` and a script that drives the SysEx
+  and Multis pages (`k5000_gui_hardware_tests`) on a K5000S with ME-1. Whole
+  banks were sent to Bank A and, with one patch, to Bank F; Bank D was read
+  whole and written in one slot, Bank E only asked while empty. No K5000W or R,
+  no other MIDI interface, and nobody listened to the result.
 - **An unreadable dump is kept for diagnosis only.** When nothing in a received
   dump reads as a preset or a Multi, it can be saved as it arrived under a
   name ending in `_unreadable.syx`; it is not imported. A dump that is read in
@@ -223,7 +230,7 @@ slot's pointers if those lead to a complete, intact set, and reports it. If they
 not, the preset is read as before and shows `ChecksumMismatch`; its kits may then be
 the wrong ones.
 
-**Multis (KC1/KCA) are read-only, arpeggio data (KRA) is not read.** KRA files
+**Multi files (KC1/KCA) are read, never written; arpeggio data (KRA) is not read.** KRA files
 are named in the Import Report as "not read by this version" and otherwise left
 alone.
 
@@ -316,12 +323,12 @@ on Windows only, none fails (see [`TEST_MATRIX.md`](TEST_MATRIX.md)).
 | KCA size, checksum and instrument numbers; Multi bank dumps | The meaning of the other Multi fields |
 | Single bank dumps: decoding, and re-encoding of 14 | Origin of the 42 `.SYX` files, one compilation of unverified source |
 | FAT12 reading, and rebuilding of 6 images | Rebuilding images with long names or subdirectories: refused |
-| | The device protocol: fake transport only |
+| | The device protocol: simulated instrument, and one K5000S |
 
-
-**Nothing is `HardwareVerified`.** No file produced or read by this project has
-been loaded on a real K5000S. Until that happens, every claim here is about
-bytes, not about the instrument.
+**Nothing is `HardwareVerified`.** No file produced by this project has been
+loaded on a real K5000S from a disk or a Gotek. Over MIDI the instrument took
+Singles, banks and Multis and gave back the same bytes; how they sound was not
+checked. Claims about files are about bytes, not about the instrument.
 
 ## Format gaps that constrain the roadmap
 

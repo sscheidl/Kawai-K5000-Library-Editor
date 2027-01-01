@@ -59,15 +59,16 @@ behind it.
 | KAA → KA1 extraction | required | `GoldenTested` | n/a | n/a | byte-exact copy, reported under parsing |
 | Single SysEx (one and bank dump) | required | `Observed`; the documented bank layout holds for 20 of 34 corpus dumps | `Experimental` | `Experimental` | `Experimental` (KA1/KAA ↔ SysEx, framing only) |
 | KC1 / KCA (multi) | required | size and checksum `GoldenTested`, fields `Hypothesis` | `GoldenTested` | `Unsupported` (KC1 = byte-exact slice of a KCA) | `Unsupported` |
-| Multi SysEx | only if verifiable | bank dump `GoldenTested`, one-Multi dump `Hypothesis` | `Experimental` | `Experimental` (wraps KC1/KCA bytes) | n/a |
-| K5000 dump protocol | E4 codecs, fake transport, real MIDI port (Windows) | `Hypothesis` / `Observed` | `Experimental` | `Experimental` | not yet - nothing sent to or received from a K5000 |
+| Multi SysEx | only if verifiable | bank dump `GoldenTested`, one-Multi dump `HardwareObserved` | `Experimental` | `Experimental` (wraps KC1/KCA bytes) | n/a |
+| K5000 dump protocol | E4 codecs, fake transport, real MIDI port (Windows) | `HardwareObserved` on one K5000S; write-error replies `Hypothesis` | `Experimental` | `Experimental` | n/a |
 | KRA (arpeggio) | pass-through only | `Observed` (3 public and 5 corpus files, all 1824 bytes) | `Unsupported` | `Unsupported` | n/a |
 | FAT12 / 1.44 MB IMG | required | `GoldenTested` (15 corpus images) | `GoldenTested` | `Experimental` | n/a |
 | Bank capacity model | required | `VerifiedAgainstCorpus` | `Unsupported` | n/a | n/a |
 
 Only the KA1 name-only writer is `GoldenTested` (corpus run 2026-12-18). No
 writer is on by default: each sits behind its own per-session switch, the KA1
-rename too, by the owner's decision, because nothing is hardware-tested. See
+rename too, by the owner's decision, because no written file has been loaded on a
+K5000. See
 [Stop conditions](#stop-conditions).
 
 ## Sources
@@ -728,13 +729,14 @@ same patches in the same slots and that patch in a later one.
 
 # Multi SysEx
 
-**`Hypothesis`.** One Multi `F0 40 cc 20 00 0A 20 NN <103> F7` (112 bytes, no
+**`HardwareObserved`** (K5000S, 2026-12-30). One Multi `F0 40 cc 20 00 0A 20 NN <103> F7` (112 bytes, no
 bank byte, NN 0..63); Multi bank `F0 40 cc 21 00 0A 20 <64 × 103> F7` (6600
 bytes, no tone map). Three implementations agree.
 
 Corpus run 2026-12-18: the bank dump is confirmed (`GoldenTested`). All 8 corpus
 Multi bank dumps are exactly 6600 bytes, and all 512 Multis in them pass the KC1
-checksum. The corpus has no one-Multi dump, so that form stays a `Hypothesis`.
+checksum. The corpus has no one-Multi dump; that form was confirmed on a K5000S
+(see "Multis over MIDI" above).
 
 # KC1 / KCA — multi
 
@@ -889,14 +891,14 @@ Currently in force:
   `tests/unit/test_verification.cpp` asserts the level.
 - **The KAA builder, the SysEx writers and the dump protocol are
   `Experimental`.** They follow observed files and third-party captures. The
-  corpus tests ran on 2026-12-18 and nothing has been loaded on a K5000. Each is
-  off until enabled for the session.
+  corpus tests ran on 2026-12-18. No built KAA has been loaded on a K5000; SysEx
+  dumps were sent to one K5000S and read back identical. Each is off until
+  enabled for the session.
 - **No Multi writer, no KRA parser.** Only byte-exact slices and SysEx framing
   of existing Multi bytes.
-- **The real MIDI port is untried on hardware.** The protocol is tested against
-  a simulated instrument; the port (TAUREON MIDI Engine, WinMM, decision Q9) has
-  listed this machine's ports and nothing more. No byte has gone to or come from
-  a K5000.
+- **The real MIDI port was used with one K5000S and one interface** (TAUREON
+  MIDI Engine, WinMM, decision Q9; 2026-12-30 and 2026-12-31). Everything else
+  about the protocol rests on a simulated instrument.
 - **Nothing is `HardwareVerified`.** No generated file has been loaded on a real
   K5000S.
 
